@@ -1,0 +1,150 @@
+{
+  "schema": "154v2",
+  "tier": "A",
+  "cases": [
+    {
+      "id": "CAP-12",
+      "tier": "A",
+      "source": "official_engine_bundle",
+      "bundle_module": 3848,
+      "bundle_sha256": "370b22790888f74c3b6838c4e87434ab2b30a15f2e6e117bf8e54370b4a0bd6e",
+      "captured_at": "2026-12-02T15:50:58Z",
+      "moto_id": "apache_160_carburada_abs",
+      "referencia": "APACHE 160 CARBURADA ABS",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "brilla",
+      "months": 12,
+      "down_payment": 964999,
+      "down_payment_ratio": 0.1,
+      "expected": {
+        "cuota_ano_1": 990878,
+        "cuota_ano_2_plus": null,
+        "total_pagado_cliente": 12855523.097731097,
+        "base_interes": 10022250.0,
+        "monto_desembolsado": 10423140,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000,
+        "fng": 0,
+        "gestion": 477250,
+        "cobertura": 400890,
+        "aval_mensual": 33408,
+        "seguro_vida": 15000,
+        "desempleo": 0,
+        "subtotal": 10509999
+      }
+    },
+    {
+      "id": "CAP-24",
+      "tier": "A",
+      "source": "official_engine_bundle",
+      "bundle_module": 3848,
+      "bundle_sha256": "370b22790888f74c3b6838c4e87434ab2b30a15f2e6e117bf8e54370b4a0bd6e",
+      "captured_at": "2026-12-02T15:50:58Z",
+      "moto_id": "apache_160_carburada_abs",
+      "referencia": "APACHE 160 CARBURADA ABS",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "brilla",
+      "months": 24,
+      "down_payment": 964999,
+      "down_payment_ratio": 0.1,
+      "expected": {
+        "cuota_ano_1": 572908,
+        "cuota_ano_2_plus": 539500.0,
+        "total_pagado_cliente": 14313898.340944378,
+        "base_interes": 10022250.0,
+        "monto_desembolsado": 10423140,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000,
+        "fng": 0,
+        "gestion": 477250,
+        "cobertura": 400890,
+        "aval_mensual": 33408,
+        "seguro_vida": 15000,
+        "desempleo": 0,
+        "subtotal": 10509999
+      }
+    },
+    {
+      "id": "CAP-36",
+      "tier": "A",
+      "source": "official_engine_bundle",
+      "bundle_module": 3848,
+      "bundle_sha256": "370b22790888f74c3b6838c4e87434ab2b30a15f2e6e117bf8e54370b4a0bd6e",
+      "captured_at": "2026-12-02T15:50:58Z",
+      "moto_id": "apache_160_carburada_abs",
+      "referencia": "APACHE 160 CARBURADA ABS",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "brilla",
+      "months": 36,
+      "down_payment": 964999,
+      "down_payment_ratio": 0.1,
+      "expected": {
+        "cuota_ano_1": 435949,
+        "cuota_ano_2_plus": 402541.0,
+        "total_pagado_cliente": 15857355.660478719,
+        "base_interes": 10022250.0,
+        "monto_desembolsado": 10423140,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000,
+        "fng": 0,
+        "gestion": 477250,
+        "cobertura": 400890,
+        "aval_mensual": 33408,
+        "seguro_vida": 15000,
+        "desempleo": 0,
+        "subtotal": 10509999
+      }
+    },
+    {
+      "id": "CAP-48",
+      "tier": "A",
+      "source": "official_engine_bundle",
+      "bundle_module": 3848,
+      "bundle_sha256": "370b22790888f74c3b6838c4e87434ab2b30a15f2e6e117bf8e54370b4a0bd6e",
+      "captured_at": "2026-12-02T15:50:58Z",
+      "moto_id": "apache_160_carburada_abs",
+      "referencia": "APACHE 160 CARBURADA ABS",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "brilla",
+      "months": 48,
+      "down_payment": 964999,
+      "down_payment_ratio": 0.1,
+      "expected": {
+        "cuota_ano_1": 369197,
+        "cuota_ano_2_plus": 335789.0,
+        "total_pagado_cliente": 17483748.34347797,
+        "base_interes": 10022250.0,
+        "monto_desembolsado": 10423140,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000,
+        "fng": 0,
+        "gestion": 477250,
+        "cobertura": 400890,
+        "aval_mensual": 33408,
+        "seguro_vida": 15000,
+        "desempleo": 0,
+        "subtotal": 10509999
+      }
+    }
+  ]
+}

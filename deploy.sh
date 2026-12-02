@@ -26,6 +26,28 @@ if [[ "$TARGET_OK" -ne 1 ]]; then
   exit 2
 fi
 
+# [BOT-BUILD-FINANCIAL-PARITY-154V2] Offline parity gate before any cloud call.
+# The gate is deterministic and needs neither Firestore nor network. Override
+# only for an emergency rollback: PARITY_SKIP=1 ./deploy.sh
+if [[ "${PARITY_SKIP:-0}" != "1" ]]; then
+  echo "🧮 [PARITY-GUARD] Verificando paridad financiera 154V2..."
+  run_parity_gate() {
+    if [[ -x "$SCRIPT_DIR/.venv/bin/python" ]]; then
+      "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/infra/parity/parity_gate_154v2.py" --fail-on-divergence
+    else
+      uv run python "$SCRIPT_DIR/infra/parity/parity_gate_154v2.py" --fail-on-divergence
+    fi
+  }
+  if ! run_parity_gate; then
+    echo "🚫 [PARITY-GUARD] Divergencia financiera bot↔web. Deploy abortado." >&2
+    echo "   Refresca los artefactos con: uv run python infra/parity/refresh_154v2.py" >&2
+    echo "   Override de emergencia: PARITY_SKIP=1 ./deploy.sh" >&2
+    exit 2
+  fi
+else
+  echo "⚠️  [PARITY-GUARD] Gate omitido por PARITY_SKIP=1 (solo rollback de emergencia)."
+fi
+
 echo "🔑 Activating Service Account..."
 gcloud auth activate-service-account --key-file=deploy-key.json
 gcloud config set project tiendalasmotos

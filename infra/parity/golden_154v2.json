@@ -1,0 +1,726 @@
+{
+  "schema": "154v2",
+  "tier": "B",
+  "cases": [
+    {
+      "id": "B-apache_160_carburada_abs-brilla-12",
+      "tier": "B",
+      "moto_id": "apache_160_carburada_abs",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "brilla",
+      "months": 12,
+      "down_payment": 964999,
+      "expected": {
+        "cuota_ano_1": 990878.0,
+        "cuota_ano_2_plus": null,
+        "total_pagado_cliente": 12855523.09773109,
+        "base_interes": 10022250.0,
+        "monto_desembolsado": 10423140.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000.0,
+        "fng": 0.0,
+        "gestion": 477250.0,
+        "cobertura": 400890.0,
+        "aval_mensual": 33408.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 10509999.0
+      }
+    },
+    {
+      "id": "B-apache_160_carburada_abs-brilla-24",
+      "tier": "B",
+      "moto_id": "apache_160_carburada_abs",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "brilla",
+      "months": 24,
+      "down_payment": 964999,
+      "expected": {
+        "cuota_ano_1": 572908.0,
+        "cuota_ano_2_plus": 539500.0,
+        "total_pagado_cliente": 14313898.340944378,
+        "base_interes": 10022250.0,
+        "monto_desembolsado": 10423140.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000.0,
+        "fng": 0.0,
+        "gestion": 477250.0,
+        "cobertura": 400890.0,
+        "aval_mensual": 33408.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 10509999.0
+      }
+    },
+    {
+      "id": "B-apache_160_carburada_abs-brilla-36",
+      "tier": "B",
+      "moto_id": "apache_160_carburada_abs",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "brilla",
+      "months": 36,
+      "down_payment": 964999,
+      "expected": {
+        "cuota_ano_1": 435949.0,
+        "cuota_ano_2_plus": 402541.0,
+        "total_pagado_cliente": 15857355.660478719,
+        "base_interes": 10022250.0,
+        "monto_desembolsado": 10423140.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000.0,
+        "fng": 0.0,
+        "gestion": 477250.0,
+        "cobertura": 400890.0,
+        "aval_mensual": 33408.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 10509999.0
+      }
+    },
+    {
+      "id": "B-apache_160_carburada_abs-brilla-48",
+      "tier": "B",
+      "moto_id": "apache_160_carburada_abs",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "brilla",
+      "months": 48,
+      "down_payment": 964999,
+      "expected": {
+        "cuota_ano_1": 369197.0,
+        "cuota_ano_2_plus": 335789.0,
+        "total_pagado_cliente": 17483748.34347797,
+        "base_interes": 10022250.0,
+        "monto_desembolsado": 10423140.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000.0,
+        "fng": 0.0,
+        "gestion": 477250.0,
+        "cobertura": 400890.0,
+        "aval_mensual": 33408.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 10509999.0
+      }
+    },
+    {
+      "id": "B-apache_160_carburada_abs-brilla-60",
+      "tier": "B",
+      "moto_id": "apache_160_carburada_abs",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "brilla",
+      "months": 60,
+      "down_payment": 964999,
+      "expected": {
+        "cuota_ano_1": 330479.0,
+        "cuota_ano_2_plus": 297071.0,
+        "total_pagado_cliente": 19190178.13074152,
+        "base_interes": 10022250.0,
+        "monto_desembolsado": 10423140.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000.0,
+        "fng": 0.0,
+        "gestion": 477250.0,
+        "cobertura": 400890.0,
+        "aval_mensual": 33408.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 10509999.0
+      }
+    },
+    {
+      "id": "B-apache_160_carburada_abs-brilla-72",
+      "tier": "B",
+      "moto_id": "apache_160_carburada_abs",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "brilla",
+      "months": 72,
+      "down_payment": 964999,
+      "expected": {
+        "cuota_ano_1": 305730.0,
+        "cuota_ano_2_plus": 272322.0,
+        "total_pagado_cliente": 20973093.49362362,
+        "base_interes": 10022250.0,
+        "monto_desembolsado": 10423140.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000.0,
+        "fng": 0.0,
+        "gestion": 477250.0,
+        "cobertura": 400890.0,
+        "aval_mensual": 33408.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 10509999.0
+      }
+    },
+    {
+      "id": "B-apache_160_carburada_abs-banco_bogota-12",
+      "tier": "B",
+      "moto_id": "apache_160_carburada_abs",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "banco_bogota",
+      "months": 12,
+      "down_payment": 964999,
+      "expected": {
+        "cuota_ano_1": 912590.0,
+        "cuota_ano_2_plus": null,
+        "total_pagado_cliente": 11916079.09307723,
+        "base_interes": 9545000.0,
+        "monto_desembolsado": 9545000.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000.0,
+        "fng": 0.0,
+        "gestion": 0.0,
+        "cobertura": 0.0,
+        "aval_mensual": 0.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 10509999.0
+      }
+    },
+    {
+      "id": "B-apache_160_carburada_abs-banco_bogota-24",
+      "tier": "B",
+      "moto_id": "apache_160_carburada_abs",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "banco_bogota",
+      "months": 24,
+      "down_payment": 964999,
+      "expected": {
+        "cuota_ano_1": 514524.0,
+        "cuota_ano_2_plus": 514524.0,
+        "total_pagado_cliente": 13313579.324708933,
+        "base_interes": 9545000.0,
+        "monto_desembolsado": 9545000.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000.0,
+        "fng": 0.0,
+        "gestion": 0.0,
+        "cobertura": 0.0,
+        "aval_mensual": 0.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 10509999.0
+      }
+    },
+    {
+      "id": "B-apache_160_carburada_abs-banco_bogota-36",
+      "tier": "B",
+      "moto_id": "apache_160_carburada_abs",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "banco_bogota",
+      "months": 36,
+      "down_payment": 964999,
+      "expected": {
+        "cuota_ano_1": 384086.0,
+        "cuota_ano_2_plus": 384086.0,
+        "total_pagado_cliente": 14792110.105217827,
+        "base_interes": 9545000.0,
+        "monto_desembolsado": 9545000.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000.0,
+        "fng": 0.0,
+        "gestion": 0.0,
+        "cobertura": 0.0,
+        "aval_mensual": 0.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 10509999.0
+      }
+    },
+    {
+      "id": "B-apache_160_carburada_abs-banco_bogota-48",
+      "tier": "B",
+      "moto_id": "apache_160_carburada_abs",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "banco_bogota",
+      "months": 48,
+      "down_payment": 964999,
+      "expected": {
+        "cuota_ano_1": 320513.0,
+        "cuota_ano_2_plus": 320513.0,
+        "total_pagado_cliente": 16349626.946169497,
+        "base_interes": 9545000.0,
+        "monto_desembolsado": 9545000.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000.0,
+        "fng": 0.0,
+        "gestion": 0.0,
+        "cobertura": 0.0,
+        "aval_mensual": 0.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 10509999.0
+      }
+    },
+    {
+      "id": "B-apache_160_carburada_abs-banco_bogota-60",
+      "tier": "B",
+      "moto_id": "apache_160_carburada_abs",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "banco_bogota",
+      "months": 60,
+      "down_payment": 964999,
+      "expected": {
+        "cuota_ano_1": 283640.0,
+        "cuota_ano_2_plus": 283640.0,
+        "total_pagado_cliente": 17983369.600706216,
+        "base_interes": 9545000.0,
+        "monto_desembolsado": 9545000.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000.0,
+        "fng": 0.0,
+        "gestion": 0.0,
+        "cobertura": 0.0,
+        "aval_mensual": 0.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 10509999.0
+      }
+    },
+    {
+      "id": "B-apache_160_carburada_abs-banco_bogota-72",
+      "tier": "B",
+      "moto_id": "apache_160_carburada_abs",
+      "precio": 9649999,
+      "cc": 159.7,
+      "categories": [
+        "motos",
+        "DEPORTIVA"
+      ],
+      "entity": "banco_bogota",
+      "months": 72,
+      "down_payment": 964999,
+      "expected": {
+        "cuota_ano_1": 260069.0,
+        "cuota_ano_2_plus": 260069.0,
+        "total_pagado_cliente": 19689955.660593923,
+        "base_interes": 9545000.0,
+        "monto_desembolsado": 9545000.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 860000.0,
+        "fng": 0.0,
+        "gestion": 0.0,
+        "cobertura": 0.0,
+        "aval_mensual": 0.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 10509999.0
+      }
+    },
+    {
+      "id": "B-tvs_sport_100-brilla-12",
+      "tier": "B",
+      "moto_id": "tvs_sport_100",
+      "precio": 5749999,
+      "cc": 99.7,
+      "categories": [
+        "motos",
+        "URBANA Y/O TRABAJO"
+      ],
+      "entity": "brilla",
+      "months": 12,
+      "down_payment": 574999,
+      "expected": {
+        "cuota_ano_1": 615658.0,
+        "cuota_ano_2_plus": null,
+        "total_pagado_cliente": 7962890.993103212,
+        "base_interes": 6168750.0,
+        "monto_desembolsado": 6415500.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 700000.0,
+        "fng": 0.0,
+        "gestion": 293750.0,
+        "cobertura": 246750.0,
+        "aval_mensual": 20563.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 6449999.0
+      }
+    },
+    {
+      "id": "B-tvs_sport_100-brilla-24",
+      "tier": "B",
+      "moto_id": "tvs_sport_100",
+      "precio": 5749999,
+      "cc": 99.7,
+      "categories": [
+        "motos",
+        "URBANA Y/O TRABAJO"
+      ],
+      "entity": "brilla",
+      "months": 24,
+      "down_payment": 574999,
+      "expected": {
+        "cuota_ano_1": 358396.0,
+        "cuota_ano_2_plus": 337833.0,
+        "total_pagado_cliente": 8929737.986699658,
+        "base_interes": 6168750.0,
+        "monto_desembolsado": 6415500.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 700000.0,
+        "fng": 0.0,
+        "gestion": 293750.0,
+        "cobertura": 246750.0,
+        "aval_mensual": 20563.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 6449999.0
+      }
+    },
+    {
+      "id": "B-tvs_sport_100-brilla-36",
+      "tier": "B",
+      "moto_id": "tvs_sport_100",
+      "precio": 5749999,
+      "cc": 99.7,
+      "categories": [
+        "motos",
+        "URBANA Y/O TRABAJO"
+      ],
+      "entity": "brilla",
+      "months": 36,
+      "down_payment": 574999,
+      "expected": {
+        "cuota_ano_1": 274096.0,
+        "cuota_ano_2_plus": 253533.0,
+        "total_pagado_cliente": 9948953.466245415,
+        "base_interes": 6168750.0,
+        "monto_desembolsado": 6415500.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 700000.0,
+        "fng": 0.0,
+        "gestion": 293750.0,
+        "cobertura": 246750.0,
+        "aval_mensual": 20563.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 6449999.0
+      }
+    },
+    {
+      "id": "B-tvs_sport_100-brilla-48",
+      "tier": "B",
+      "moto_id": "tvs_sport_100",
+      "precio": 5749999,
+      "cc": 99.7,
+      "categories": [
+        "motos",
+        "URBANA Y/O TRABAJO"
+      ],
+      "entity": "brilla",
+      "months": 48,
+      "down_payment": 574999,
+      "expected": {
+        "cuota_ano_1": 233010.0,
+        "cuota_ano_2_plus": 212447.0,
+        "total_pagado_cliente": 11019216.118170047,
+        "base_interes": 6168750.0,
+        "monto_desembolsado": 6415500.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 700000.0,
+        "fng": 0.0,
+        "gestion": 293750.0,
+        "cobertura": 246750.0,
+        "aval_mensual": 20563.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 6449999.0
+      }
+    },
+    {
+      "id": "B-tvs_sport_100-brilla-60",
+      "tier": "B",
+      "moto_id": "tvs_sport_100",
+      "precio": 5749999,
+      "cc": 99.7,
+      "categories": [
+        "motos",
+        "URBANA Y/O TRABAJO"
+      ],
+      "entity": "brilla",
+      "months": 60,
+      "down_payment": 574999,
+      "expected": {
+        "cuota_ano_1": 209180.0,
+        "cuota_ano_2_plus": 188617.0,
+        "total_pagado_cliente": 12138742.04799439,
+        "base_interes": 6168750.0,
+        "monto_desembolsado": 6415500.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 700000.0,
+        "fng": 0.0,
+        "gestion": 293750.0,
+        "cobertura": 246750.0,
+        "aval_mensual": 20563.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 6449999.0
+      }
+    },
+    {
+      "id": "B-tvs_sport_100-brilla-72",
+      "tier": "B",
+      "moto_id": "tvs_sport_100",
+      "precio": 5749999,
+      "cc": 99.7,
+      "categories": [
+        "motos",
+        "URBANA Y/O TRABAJO"
+      ],
+      "entity": "brilla",
+      "months": 72,
+      "down_payment": 574999,
+      "expected": {
+        "cuota_ano_1": 193946.0,
+        "cuota_ano_2_plus": 173383.0,
+        "total_pagado_cliente": 13305345.270302646,
+        "base_interes": 6168750.0,
+        "monto_desembolsado": 6415500.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 700000.0,
+        "fng": 0.0,
+        "gestion": 293750.0,
+        "cobertura": 246750.0,
+        "aval_mensual": 20563.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 6449999.0
+      }
+    },
+    {
+      "id": "B-tvs_sport_100-banco_bogota-12",
+      "tier": "B",
+      "moto_id": "tvs_sport_100",
+      "precio": 5749999,
+      "cc": 99.7,
+      "categories": [
+        "motos",
+        "URBANA Y/O TRABAJO"
+      ],
+      "entity": "banco_bogota",
+      "months": 12,
+      "down_payment": 574999,
+      "expected": {
+        "cuota_ano_1": 567472.0,
+        "cuota_ano_2_plus": null,
+        "total_pagado_cliente": 7384658.041050678,
+        "base_interes": 5875000.0,
+        "monto_desembolsado": 5875000.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 700000.0,
+        "fng": 0.0,
+        "gestion": 0.0,
+        "cobertura": 0.0,
+        "aval_mensual": 0.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 6449999.0
+      }
+    },
+    {
+      "id": "B-tvs_sport_100-banco_bogota-24",
+      "tier": "B",
+      "moto_id": "tvs_sport_100",
+      "precio": 5749999,
+      "cc": 99.7,
+      "categories": [
+        "motos",
+        "URBANA Y/O TRABAJO"
+      ],
+      "entity": "banco_bogota",
+      "months": 24,
+      "down_payment": 574999,
+      "expected": {
+        "cuota_ano_1": 322460.0,
+        "cuota_ano_2_plus": 322460.0,
+        "total_pagado_cliente": 8314036.130190151,
+        "base_interes": 5875000.0,
+        "monto_desembolsado": 5875000.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 700000.0,
+        "fng": 0.0,
+        "gestion": 0.0,
+        "cobertura": 0.0,
+        "aval_mensual": 0.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 6449999.0
+      }
+    },
+    {
+      "id": "B-tvs_sport_100-banco_bogota-36",
+      "tier": "B",
+      "moto_id": "tvs_sport_100",
+      "precio": 5749999,
+      "cc": 99.7,
+      "categories": [
+        "motos",
+        "URBANA Y/O TRABAJO"
+      ],
+      "entity": "banco_bogota",
+      "months": 36,
+      "down_payment": 574999,
+      "expected": {
+        "cuota_ano_1": 242175.0,
+        "cuota_ano_2_plus": 242175.0,
+        "total_pagado_cliente": 9293288.967852775,
+        "base_interes": 5875000.0,
+        "monto_desembolsado": 5875000.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 700000.0,
+        "fng": 0.0,
+        "gestion": 0.0,
+        "cobertura": 0.0,
+        "aval_mensual": 0.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 6449999.0
+      }
+    },
+    {
+      "id": "B-tvs_sport_100-banco_bogota-48",
+      "tier": "B",
+      "moto_id": "tvs_sport_100",
+      "precio": 5749999,
+      "cc": 99.7,
+      "categories": [
+        "motos",
+        "URBANA Y/O TRABAJO"
+      ],
+      "entity": "banco_bogota",
+      "months": 48,
+      "down_payment": 574999,
+      "expected": {
+        "cuota_ano_1": 203045.0,
+        "cuota_ano_2_plus": 203045.0,
+        "total_pagado_cliente": 10321158.16016195,
+        "base_interes": 5875000.0,
+        "monto_desembolsado": 5875000.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 700000.0,
+        "fng": 0.0,
+        "gestion": 0.0,
+        "cobertura": 0.0,
+        "aval_mensual": 0.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 6449999.0
+      }
+    },
+    {
+      "id": "B-tvs_sport_100-banco_bogota-60",
+      "tier": "B",
+      "moto_id": "tvs_sport_100",
+      "precio": 5749999,
+      "cc": 99.7,
+      "categories": [
+        "motos",
+        "URBANA Y/O TRABAJO"
+      ],
+      "entity": "banco_bogota",
+      "months": 60,
+      "down_payment": 574999,
+      "expected": {
+        "cuota_ano_1": 180349.0,
+        "cuota_ano_2_plus": 180349.0,
+        "total_pagado_cliente": 11395944.759994658,
+        "base_interes": 5875000.0,
+        "monto_desembolsado": 5875000.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 700000.0,
+        "fng": 0.0,
+        "gestion": 0.0,
+        "cobertura": 0.0,
+        "aval_mensual": 0.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 6449999.0
+      }
+    },
+    {
+      "id": "B-tvs_sport_100-banco_bogota-72",
+      "tier": "B",
+      "moto_id": "tvs_sport_100",
+      "precio": 5749999,
+      "cc": 99.7,
+      "categories": [
+        "motos",
+        "URBANA Y/O TRABAJO"
+      ],
+      "entity": "banco_bogota",
+      "months": 72,
+      "down_payment": 574999,
+      "expected": {
+        "cuota_ano_1": 165841.0,
+        "cuota_ano_2_plus": 165841.0,
+        "total_pagado_cliente": 12515566.876478711,
+        "base_interes": 5875000.0,
+        "monto_desembolsado": 5875000.0,
+        "tasa_aplicada": 1.91,
+        "matricula": 700000.0,
+        "fng": 0.0,
+        "gestion": 0.0,
+        "cobertura": 0.0,
+        "aval_mensual": 0.0,
+        "seguro_vida": 15000.0,
+        "desempleo": 0.0,
+        "subtotal": 6449999.0
+      }
+    }
+  ]
+}

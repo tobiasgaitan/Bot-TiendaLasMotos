@@ -138,7 +138,7 @@ class JudgeService:
             return False, "C3_HABEAS_DATA_VIOLATION: Intento de perfilamiento financiero sin consentimiento Habeas Data."
 
         # --- CRITERIO 2: Financial Parity (Math) ---
-        # Verification against FinancialService v1.5.0.
+        # Verification against FinancialService v1.6.0 (literal web parity).
         parity_ok, parity_err = self._check_financial_parity(ai_response, prospect_data)
         if not parity_ok:
             return False, f"C2_FINANCIAL_PARITY: {parity_err}"
@@ -282,7 +282,19 @@ class JudgeService:
             )
             expected_cuota = result.get("cuota_mensual", 0)
 
-            if expected_cuota <= 0:
+            # [BOT-BUILD-FINANCIAL-PARITY-154V2] The official web quote is
+            # biphasic: year 1 includes the deferred coverage component, year 2+
+            # drops it. Accept either phase as canonical so the judge does not
+            # reject a transparent two-phase quote.
+            expected_values = []
+            for key in ("cuota_ano_1", "cuota_ano_2_plus"):
+                value = result.get(key)
+                if isinstance(value, (int, float)) and value > 0:
+                    expected_values.append(float(value))
+            if not expected_values and expected_cuota > 0:
+                expected_values.append(float(expected_cuota))
+
+            if not expected_values:
                 # Calculation failed or returned zero — cannot validate, pass through.
                 return True, ""
 
@@ -294,7 +306,7 @@ class JudgeService:
             # We use the price from context to bound the cuota range.
             precio_float = float(precio)
             MAX_CUOTA_BOUND = precio_float * 0.20  # No cuota should exceed 20% of price
-            MIN_CUOTA_BOUND = expected_cuota * 0.05  # Floor: 5% of expected (catches very low)
+            MIN_CUOTA_BOUND = min(expected_values) * 0.05  # Floor: 5% of expected (catches very low)
 
             deviating = []
             for amount in extracted_amounts:
@@ -303,26 +315,27 @@ class JudgeService:
                     # BUT if it's still way too high (e.g. $9.999.999 on a $11M bike),
                     # flag it since no cuota should equal or exceed the price.
                     if amount >= precio_float * 0.80:
-                        deviating.append((amount, 999.0))  # Sentinel: extreme deviation
+                        deviating.append((amount, 999.0, expected_values[0]))  # Sentinel: extreme deviation
                     continue
                 # Skip amounts that are clearly too low to be cuotas
                 if amount < MIN_CUOTA_BOUND:
                     continue
-                deviation_pct = abs(amount - expected_cuota) / expected_cuota * 100
+                nearest = min(expected_values, key=lambda value: abs(amount - value))
+                deviation_pct = abs(amount - nearest) / nearest * 100
                 if deviation_pct > MARGIN_PCT:
-                    deviating.append((amount, deviation_pct))
+                    deviating.append((amount, deviation_pct, nearest))
 
 
             if deviating:
                 worst = max(deviating, key=lambda x: x[1])
                 logger.warning(
                     f"⚖️ [C2] Parity failure: amount=${worst[0]:,.0f} "
-                    f"vs expected=${expected_cuota:,.0f} "
+                    f"vs expected=${worst[2]:,.0f} "
                     f"(deviation={worst[1]:.2f}%)"
                 )
                 return False, (
                     f"Cuota citada (${worst[0]:,.0f}) difiere en {worst[1]:.1f}% "
-                    f"del cálculo real (${expected_cuota:,.0f}). "
+                    f"del cálculo real (${worst[2]:,.0f}). "
                     f"Plazo: {plazo_meses}m."
                 )
 

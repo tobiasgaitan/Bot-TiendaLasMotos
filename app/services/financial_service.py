@@ -1,10 +1,11 @@
 """
 Financial Service
 Core decision engine for credit scoring, routing, and simulation.
-v1.5.0 - Consolidated Service Layer (Parity v1.4.0)
+v1.6.0 - Literal web parity engine (154V2) with matrix-factor rollback.
 """
 
 import logging
+import math
 import re
 from typing import Dict, Any, List, Optional, Union
 from app.services.config_service import config_service
@@ -15,14 +16,14 @@ logger = logging.getLogger(__name__)
 class FinancialService:
     """
     Service for calculating credit scores, determining financing strategies,
-    and performing loan simulations with matrix-aware parity.
+    and performing loan simulations with literal web parity (154V2).
     """
 
     def __init__(self):
         """Initialize with dependencies."""
         self._config_service = config_service
         self._scoring_service = scoring_service
-        logger.info("💰 FinancialService initialized (v1.5.0)")
+        logger.info("💰 FinancialService initialized (v1.6.0)")
 
     @property
     def link_brilla(self) -> str:
@@ -40,163 +41,73 @@ class FinancialService:
             return "#"
 
     def calculate_payment(
-        self, 
-        precio: float, 
-        inicial: float, 
-        plazo_meses: int, 
+        self,
+        precio: float,
+        inicial: float,
+        plazo_meses: int,
         entidad: str = "Brilla de Gases",
         moto_cc: float = 0.0,
-        category: str = "motos"
+        category: str = "motos",
+        *,
+        documentation_fee: float = 0.0,
+        special_adjustment: float = 0.0,
+        exempt_registration: bool = False,
     ) -> Dict[str, Any]:
         """
-        Calculate monthly payment with Matrix-Aware Parity (v1.4.0).
-        Target: Apache 160 -> $589.787 (24m, 1.5M init).
+        Calculate the monthly payment.
+
+        [BOT-BUILD-FINANCIAL-PARITY-154V2] The default engine is a literal port
+        of the official web cascade (`calculateQuote`, bundle module 3848):
+
+            base  = precio - inicial
+            if financeDocsAndSoat: base += matricula + documentationFee
+            if fngRate > 0:        fng = round(base * fngRate / 100); base += fng
+            if managementRate > 0: gestion = round(base * managementRate / 100)
+            P2    = base + gestion
+            if coverageRate > 0:   cobertura = round(P2 * coverageRate / 100)
+            pmt   = annuity(P2, interestRate/100, plazo)   # P2, not P2+cobertura
+            cuota_ano_1      = round(pmt + seguro + desempleo + round(cobertura/12))
+            cuota_ano_2_plus = round(pmt + seguro + desempleo)
+            total            = inicial + (pmt + seguro + desempleo) * plazo + cobertura
+
+        `precio` follows the web convention: the list price WITHOUT registration.
+        `plazo_meses` accepts 12-72 (the gate certifies every required term).
+
+        `parity_engine` (Firestore `global_params.parity_engine`) can be set to
+        "legacy" to restore the previous matrix-factor engine for rollback.
         """
+        engine = "literal"
         try:
-            monto_base = precio - inicial
-            
-            # --- PHASE 1: CONFIG RETRIEVAL ---
-            entity_config = self._config_service.get_financial_entity_config(entidad)
-            row = self._get_matrix_row(entidad, moto_cc, category)
-            
-            # Factor Extraction
-            factor = 0.0
-            if row and "factors" in row:
-                factors_map = row.get("factors", {})
-                factor_val = factors_map.get(str(plazo_meses)) or factors_map.get(int(plazo_meses))
-                if factor_val:
-                    factor = float(factor_val)
-            
-            row_fng = row.get("fngRate") if row else None
-            root_fng_rate = float(entity_config.get("fngRate", 20.66))
-            fng_to_apply = float(row_fng) if row_fng is not None else root_fng_rate
-            
-            # --- PHASE 2: CAPITALIZATION ---
-            row_reg = row.get("registrationCreditGeneral") if row else None
-            entity_reg = entity_config.get("registro") if entity_config else 0
-            registro = float(row_reg if row_reg is not None else (entity_reg or 0))
-            
-            if entidad in ["Brilla de Gases", "Brilla"]:
-                # Precision milimétrica de calculator.ts para Brilla de Gases
-                import math
-                def js_round(val: float) -> int:
-                    return math.floor(val + 0.5)
+            financial_config = self._config_service.get_financial_config() or {}
+            engine = str(financial_config.get("parity_engine") or "literal").strip().lower()
+        except Exception:
+            engine = "literal"
 
-                cc_val = math.floor(float(moto_cc))
-                
-                # SSOT registration cost from config service (matrix/global params).
-                # Si cc es 0 o desconocido, se obtiene el costo de matrícula del bracket default (0-99).
-                # El hardcode de $780.000 fue eliminado en favor de SSOT único.
-                reg_cost = float(self._config_service.get_registration_cost(cc=cc_val, category=category))
-                
-                # Adaptive price adapter to handle net vs. full catalog prices transparently
-                try:
-                    from app.services.catalog_service import catalog_service
-                    catalog_items = catalog_service.get_all_items()
-                    best_item = None
-                    min_diff = float("inf")
-                    
-                    candidate_items = []
-                    if cc_val > 0:
-                        candidate_items = [item for item in catalog_items if item.get("cc") is not None and int(item.get("cc")) == cc_val]
-                    
-                    if not candidate_items:
-                        candidate_items = catalog_items
+        try:
+            if engine == "legacy":
+                result = self._calculate_payment_legacy(
+                    precio=precio,
+                    inicial=inicial,
+                    plazo_meses=plazo_meses,
+                    entidad=entidad,
+                    moto_cc=moto_cc,
+                    category=category,
+                )
+                result["parity_engine"] = "legacy"
+                result["modelo_tasa"] = "matriz"
+                return result
 
-                    for item in candidate_items:
-                        item_cc = item.get("cc")
-                        if item_cc is not None:
-                            item_cc_val = int(item_cc)
-                            item_reg_cost = float(self._config_service.get_registration_cost(cc=item_cc_val, category=category))
-                            
-                            item_price = float(item.get("price", 0))
-                            possible_values = [item_price - item_reg_cost, item_price, item_price + item_reg_cost]
-                            diff = min(abs(precio - v) for v in possible_values)
-                            if diff < min_diff:
-                                min_diff = diff
-                                best_item = item
-
-                    if best_item:
-                        best_item_cc = int(best_item.get("cc", 0))
-                        item_reg_cost = float(self._config_service.get_registration_cost(cc=best_item_cc, category=category))
-                        if 0 < best_item_cc <= 125:
-                            expected_net_price = float(best_item.get("price", 0))
-                            
-                            if precio >= (expected_net_price + item_reg_cost - 10000):
-                                precio = precio - 2 * item_reg_cost
-                                monto_base = precio - inicial
-                            elif precio >= (expected_net_price - 10000):
-                                precio = precio - item_reg_cost
-                                monto_base = precio - inicial
-                except Exception as ex:
-                    logger.warning(f"⚠️ Error in adaptive price adapter: {ex}")
-
-                # Reconstruct catalog price (full price including registration)
-                assetPrice = precio + reg_cost
-                
-                # Check if registration is financed (only for known cc ≤ 125)
-                financeDocs = (0 < cc_val <= 125)
-                docsTotal = reg_cost if financeDocs else 0.0
-                
-                # Next.js pipeline: p1_base = assetPrice - inicial + docsTotal
-                p1_base = assetPrice - inicial + docsTotal
-                
-                brillaManagementRate = float(entity_config.get("brillaManagementRate", 0))
-                vGestion = js_round(p1_base * (brillaManagementRate / 100))
-                
-                p2_intermediate = p1_base + vGestion
-                
-                coverageRate = float(entity_config.get("coverageRate", 4))
-                vCobertura = js_round(p2_intermediate * (coverageRate / 100))
-                
-                cuota_aval_mensual = js_round(vCobertura / 12.0)
-                
-                P_final = p2_intermediate
-            else:
-                capital_inicial = round(monto_base + registro, 0)
-                
-                fng_rate = fng_to_apply
-                fng_cost = round(capital_inicial * (fng_rate / 100), 0)
-                
-                mgmt_rate = float(entity_config.get("brillaManagementRate", 0))
-                mgmt_cost = round((capital_inicial + fng_cost) * (mgmt_rate / 100), 0)
-                
-                P_final = round(capital_inicial + fng_cost + mgmt_cost, 0)
-                
-                cov_rate = float(entity_config.get("coverageRate", 4))
-                base_aval = P_final
-                cov_cost = round(base_aval * (cov_rate / 100), 0)
-                cuota_aval_mensual = round(cov_cost / 12, 0) if cov_cost > 0 else 0
-            
-            # --- PHASE 3: CALCULATION ---
-            seguro_vida = float(entity_config.get("life_insurance_monthly", 15000))                
-            if factor > 0:
-                if entidad in ["Brilla de Gases", "Brilla"]:
-                    cuota_mensual = round((P_final * factor) + seguro_vida + cuota_aval_mensual, 0)
-                else:
-                    cuota_mensual = round((round(P_final, 0) * factor) + seguro_vida, 0)
-                uso_matriz = True
-            else:
-                rate = float(row.get("interestRate") if row else entity_config.get("interest_rate", 2.5))
-                monthly_rate = rate / 100
-                f = (monthly_rate * (1 + monthly_rate) ** plazo_meses) / ((1 + monthly_rate) ** plazo_meses - 1)
-                if entidad in ["Brilla de Gases", "Brilla"]:
-                    basePmt = P_final * f
-                    cuota_mensual = round(basePmt + seguro_vida + cuota_aval_mensual, 0)
-                else:
-                    cuota_mensual = round((P_final * f) + seguro_vida + cuota_aval_mensual, 0)
-                uso_matriz = False
-            
-            return {
-                "cuota_mensual": float(cuota_mensual),
-                "total_pagar": float(cuota_mensual * plazo_meses),
-                "capital_financiado": float(P_final),
-                "seguro_vida": float(seguro_vida),
-                "cuota_aval": float(cuota_aval_mensual),
-                "plazo_meses": plazo_meses,
-                "entidad": entidad,
-                "uso_matriz": uso_matriz
-            }
+            return self._calculate_payment_literal(
+                precio=precio,
+                inicial=inicial,
+                plazo_meses=plazo_meses,
+                entidad=entidad,
+                moto_cc=moto_cc,
+                category=category,
+                documentation_fee=documentation_fee,
+                special_adjustment=special_adjustment,
+                exempt_registration=exempt_registration,
+            )
         except Exception as e:
             # WHY [BOT-FINANCE-ERR-094]: Zero-Silent-Failures — registrar traza forense completa
             # para que Langfuse capture el span. NO se silencia el fallo original.
@@ -205,7 +116,7 @@ class FinancialService:
                 f"entidad={entidad}, plazo={plazo_meses}, precio={precio}, inicial={inicial} | "
                 f"Error: {e}"
             )
-            
+
             # gRPC or NoneType collection failure check
             err_msg = str(e).lower()
             if (
@@ -227,15 +138,33 @@ class FinancialService:
                 f = (rate * (1 + rate) ** plazo_meses) / ((1 + rate) ** plazo_meses - 1)
                 cuota = round((monto_base * f) + seguro_vida, 0)
                 return {
+                    "cuota_ano_1": float(cuota),
+                    "cuota_ano_2_plus": None,
                     "cuota_mensual": float(cuota),
+                    "total_pagado_cliente": float(cuota * plazo_meses),
                     "total_pagar": float(cuota * plazo_meses),
+                    "base_interes": float(monto_base),
                     "capital_financiado": float(monto_base),
-                    "seguro_vida": float(seguro_vida),
+                    "monto_desembolsado": float(monto_base),
+                    "tasa_aplicada": 1.95,
+                    "matricula": 0.0,
+                    "matricula_costo": 0.0,
+                    "documentation_fee": 0.0,
+                    "special_adjustment": 0.0,
+                    "subtotal": float(monto_base),
+                    "fng": 0.0,
+                    "gestion": 0.0,
+                    "cobertura": 0.0,
+                    "aval_mensual": 0.0,
                     "cuota_aval": 0.0,
+                    "seguro_vida": float(seguro_vida),
+                    "desempleo": 0.0,
                     "plazo_meses": plazo_meses,
                     "entidad": entidad,
                     "uso_matriz": False,
-                    "error_matriz": str(e)
+                    "modelo_tasa": "fallback",
+                    "parity_engine": "fallback",
+                    "error_matriz": str(e),
                 }
             except Exception as inner_e:
                 # WHY: Segunda barrera forense — si el fallback mismo falla (ej. monto_base negativo),
@@ -245,17 +174,375 @@ class FinancialService:
                     f"entidad={entidad}, plazo={plazo_meses} | inner_error={inner_e}"
                 )
                 return {
+                    "cuota_ano_1": 0.0,
+                    "cuota_ano_2_plus": None,
                     "cuota_mensual": 0.0,
+                    "total_pagado_cliente": 0.0,
                     "total_pagar": 0.0,
+                    "base_interes": 0.0,
                     "capital_financiado": 0.0,
-                    "seguro_vida": 0.0,
+                    "monto_desembolsado": 0.0,
+                    "tasa_aplicada": 0.0,
+                    "matricula": 0.0,
+                    "matricula_costo": 0.0,
+                    "documentation_fee": 0.0,
+                    "special_adjustment": 0.0,
+                    "subtotal": 0.0,
+                    "fng": 0.0,
+                    "gestion": 0.0,
+                    "cobertura": 0.0,
+                    "aval_mensual": 0.0,
                     "cuota_aval": 0.0,
+                    "seguro_vida": 0.0,
+                    "desempleo": 0.0,
                     "plazo_meses": plazo_meses,
                     "entidad": entidad,
                     "uso_matriz": False,
+                    "modelo_tasa": "fallback",
+                    "parity_engine": "fallback",
                     "error": str(e),
-                    "inner_error": str(inner_e)
+                    "inner_error": str(inner_e),
                 }
+
+    @staticmethod
+    def _js_round(value: float) -> float:
+        """ECMAScript Math.round for the finite doubles used by the web engine."""
+        return float(math.floor(value + 0.5))
+
+    def _calculate_payment_literal(
+        self,
+        precio: float,
+        inicial: float,
+        plazo_meses: int,
+        entidad: str,
+        moto_cc: float,
+        category: str,
+        documentation_fee: float = 0.0,
+        special_adjustment: float = 0.0,
+        exempt_registration: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        [BOT-BUILD-FINANCIAL-PARITY-154V2] Literal port of `calculateQuote`.
+
+        Registration uses the bot SSOT (`get_registration_cost`). For cc=0 the
+        SSOT keeps the 0-99 band (BOT-BUILD-200 guard); the web would pick the
+        highest band because it only checks `cc >= minCC`. The web never
+        receives cc=0, and H1 (Raider helper) is out of scope for this ticket,
+        so the gate documents this bounded exception instead of feeding cc=0.
+        """
+        entity_config = self._config_service.get_financial_entity_config(entidad) or {}
+        global_config = self._config_service.get_financial_config() or {}
+
+        cc_val = math.floor(float(moto_cc or 0))
+        registration_cost = float(
+            self._config_service.get_registration_cost(cc=cc_val, category=category) or 0
+        )
+        matricula = 0.0 if exempt_registration else registration_cost
+
+        finance_docs = entity_config.get("financeDocsAndSoat")
+        if finance_docs is None:
+            finance_docs = entity_config.get("includeDocsInCapital")
+        if finance_docs is None:
+            finance_docs = True
+        finance_docs = bool(finance_docs)
+
+        price = float(precio)
+        down_payment = float(inicial)
+        months = int(plazo_meses)
+        doc_fee = float(documentation_fee or 0)
+        special = float(special_adjustment or 0)
+
+        # subtotal mirrors the web: price + registration + docs + adjustment.
+        # It is computed before `financeDocs` can zero the reported registration.
+        subtotal = price + matricula + doc_fee + special
+
+        base = price + special - down_payment
+        if finance_docs:
+            base += matricula + doc_fee
+
+        fng = 0.0
+        fng_rate = entity_config.get("fngRate") or 0.0
+        if float(fng_rate) > 0:
+            fng = self._js_round(base * (float(fng_rate) / 100.0))
+            base += fng
+
+        gestion = 0.0
+        management_rate = entity_config.get("brillaManagementRate") or 0.0
+        if float(management_rate) > 0:
+            gestion = self._js_round(base * (float(management_rate) / 100.0))
+
+        base_interest = base + gestion
+
+        coverage = 0.0
+        coverage_rate = entity_config.get("coverageRate") or 0.0
+        if float(coverage_rate) > 0:
+            coverage = self._js_round(base_interest * (float(coverage_rate) / 100.0))
+
+        loan_amount = base_interest + coverage
+        amortization_base = base_interest
+        coverage_monthly = 0.0
+        if coverage > 0:
+            coverage_monthly = self._js_round(coverage / 12.0)
+        else:
+            # The web amortizes the loan amount when there is no coverage; with
+            # coverage == 0 both values are identical, so this is the literal
+            # `w > 0 ? _ = round(w/12) : c = d` branch.
+            amortization_base = loan_amount
+
+        mode = global_config.get("life_insurance_mode")
+        if mode == "fixed":
+            value = global_config.get("life_insurance_monthly")
+            life_insurance = 15000.0 if value is None else float(value)
+        else:
+            value = entity_config.get("lifeInsuranceValue")
+            value = 0.1126 if value is None else float(value)
+            insurance_type = entity_config.get("lifeInsuranceType") or "percentage"
+            if insurance_type == "fixed":
+                life_insurance = value
+            elif insurance_type == "fixed_per_million":
+                life_insurance = float(math.ceil((loan_amount / 1_000_000.0) * value))
+            else:
+                life_insurance = self._js_round((value / 100.0) * loan_amount)
+
+        unemployment = 0.0
+        unemployment_value = entity_config.get("unemploymentInsuranceValue")
+        if unemployment_value is not None and float(unemployment_value) > 0:
+            if entity_config.get("unemploymentInsuranceType") == "percentage_monthly":
+                unemployment = self._js_round(
+                    loan_amount * (float(unemployment_value) / 100.0)
+                )
+            else:
+                unemployment = float(unemployment_value)
+
+        rate_value = entity_config.get("interestRate")
+        rate_pct = 2.5 if not rate_value else float(rate_value)
+        monthly_rate = rate_pct / 100.0
+
+        pmt = 0.0
+        if months > 0:
+            if monthly_rate > 0:
+                pmt = (amortization_base * monthly_rate) / (
+                    1.0 - math.pow(1.0 + monthly_rate, -months)
+                )
+            else:
+                pmt = amortization_base / months
+
+        cuota_ano_1 = self._js_round(
+            pmt + life_insurance + unemployment + coverage_monthly
+        )
+        cuota_ano_2_plus = (
+            self._js_round(pmt + life_insurance + unemployment) if months > 12 else None
+        )
+        total = (
+            down_payment
+            + (pmt + life_insurance + unemployment) * months
+            + coverage
+        )
+
+        # The web reports registrationPrice=0 when it is not financed.
+        effective_registration = matricula if finance_docs else 0.0
+
+        return {
+            "cuota_ano_1": float(cuota_ano_1),
+            "cuota_ano_2_plus": (
+                None if cuota_ano_2_plus is None else float(cuota_ano_2_plus)
+            ),
+            # Legacy aliases (compatibility with ai_brain/judge/inventory).
+            "cuota_mensual": float(cuota_ano_1),
+            "total_pagado_cliente": float(total),
+            "total_pagar": float(total),
+            "base_interes": float(base_interest),
+            "capital_financiado": float(base_interest),
+            "monto_desembolsado": float(loan_amount),
+            "tasa_aplicada": float(rate_pct),
+            "matricula": float(effective_registration),
+            "matricula_costo": float(matricula),
+            "documentation_fee": float(doc_fee),
+            "special_adjustment": float(special),
+            "subtotal": float(subtotal),
+            "fng": float(fng),
+            "gestion": float(gestion),
+            "cobertura": float(coverage),
+            "aval_mensual": float(coverage_monthly),
+            "cuota_aval": float(coverage_monthly),
+            "seguro_vida": float(life_insurance),
+            "desempleo": float(unemployment),
+            "plazo_meses": months,
+            "entidad": entidad,
+            "uso_matriz": False,
+            "modelo_tasa": "anualidad",
+            "parity_engine": "literal",
+            "finance_docs": finance_docs,
+        }
+
+    def _calculate_payment_legacy(
+        self,
+        precio: float,
+        inicial: float,
+        plazo_meses: int,
+        entidad: str = "Brilla de Gases",
+        moto_cc: float = 0.0,
+        category: str = "motos",
+    ) -> Dict[str, Any]:
+        """
+        [BOT-BUILD-FINANCIAL-PARITY-154V2] Previous matrix-factor engine.
+
+        Kept verbatim as the rollback path (`global_params.parity_engine =
+        "legacy"`). It is not the parity oracle: factors 24/36/48 were
+        calibrated to 24m and the Brilla branch re-adds registration
+        heuristically. Do not extend it.
+        """
+        monto_base = precio - inicial
+
+        # --- PHASE 1: CONFIG RETRIEVAL ---
+        entity_config = self._config_service.get_financial_entity_config(entidad)
+        row = self._get_matrix_row(entidad, moto_cc, category)
+
+        # Factor Extraction
+        factor = 0.0
+        if row and "factors" in row:
+            factors_map = row.get("factors", {})
+            factor_val = factors_map.get(str(plazo_meses)) or factors_map.get(int(plazo_meses))
+            if factor_val:
+                factor = float(factor_val)
+
+        row_fng = row.get("fngRate") if row else None
+        root_fng_rate = float(entity_config.get("fngRate", 20.66))
+        fng_to_apply = float(row_fng) if row_fng is not None else root_fng_rate
+
+        # --- PHASE 2: CAPITALIZATION ---
+        row_reg = row.get("registrationCreditGeneral") if row else None
+        entity_reg = entity_config.get("registro") if entity_config else 0
+        registro = float(row_reg if row_reg is not None else (entity_reg or 0))
+
+        if entidad in ["Brilla de Gases", "Brilla"]:
+            # Precision milimétrica de calculator.ts para Brilla de Gases
+            def js_round(val: float) -> int:
+                return math.floor(val + 0.5)
+
+            cc_val = math.floor(float(moto_cc))
+
+            # SSOT registration cost from config service (matrix/global params).
+            # Si cc es 0 o desconocido, se obtiene el costo de matrícula del bracket default (0-99).
+            # El hardcode de $780.000 fue eliminado en favor de SSOT único.
+            reg_cost = float(self._config_service.get_registration_cost(cc=cc_val, category=category))
+
+            # Adaptive price adapter to handle net vs. full catalog prices transparently
+            try:
+                from app.services.catalog_service import catalog_service
+                catalog_items = catalog_service.get_all_items()
+                best_item = None
+                min_diff = float("inf")
+
+                candidate_items = []
+                if cc_val > 0:
+                    candidate_items = [item for item in catalog_items if item.get("cc") is not None and int(item.get("cc")) == cc_val]
+
+                if not candidate_items:
+                    candidate_items = catalog_items
+
+                for item in candidate_items:
+                    item_cc = item.get("cc")
+                    if item_cc is not None:
+                        item_cc_val = int(item_cc)
+                        item_reg_cost = float(self._config_service.get_registration_cost(cc=item_cc_val, category=category))
+
+                        item_price = float(item.get("price", 0))
+                        possible_values = [item_price - item_reg_cost, item_price, item_price + item_reg_cost]
+                        diff = min(abs(precio - v) for v in possible_values)
+                        if diff < min_diff:
+                            min_diff = diff
+                            best_item = item
+
+                if best_item:
+                    best_item_cc = int(best_item.get("cc", 0))
+                    item_reg_cost = float(self._config_service.get_registration_cost(cc=best_item_cc, category=category))
+                    if 0 < best_item_cc <= 125:
+                        expected_net_price = float(best_item.get("price", 0))
+
+                        if precio >= (expected_net_price + item_reg_cost - 10000):
+                            precio = precio - 2 * item_reg_cost
+                            monto_base = precio - inicial
+                        elif precio >= (expected_net_price - 10000):
+                            precio = precio - item_reg_cost
+                            monto_base = precio - inicial
+            except Exception as ex:
+                logger.warning(f"⚠️ Error in adaptive price adapter: {ex}")
+
+            # Reconstruct catalog price (full price including registration)
+            assetPrice = precio + reg_cost
+
+            # Check if registration is financed (only for known cc ≤ 125)
+            financeDocs = (0 < cc_val <= 125)
+            docsTotal = reg_cost if financeDocs else 0.0
+
+            # Next.js pipeline: p1_base = assetPrice - inicial + docsTotal
+            p1_base = assetPrice - inicial + docsTotal
+
+            brillaManagementRate = float(entity_config.get("brillaManagementRate", 0))
+            vGestion = js_round(p1_base * (brillaManagementRate / 100))
+
+            p2_intermediate = p1_base + vGestion
+
+            coverageRate = float(entity_config.get("coverageRate", 4))
+            vCobertura = js_round(p2_intermediate * (coverageRate / 100))
+
+            cuota_aval_mensual = js_round(vCobertura / 12.0)
+
+            P_final = p2_intermediate
+        else:
+            capital_inicial = round(monto_base + registro, 0)
+
+            fng_rate = fng_to_apply
+            fng_cost = round(capital_inicial * (fng_rate / 100), 0)
+
+            mgmt_rate = float(entity_config.get("brillaManagementRate", 0))
+            mgmt_cost = round((capital_inicial + fng_cost) * (mgmt_rate / 100), 0)
+
+            P_final = round(capital_inicial + fng_cost + mgmt_cost, 0)
+
+            cov_rate = float(entity_config.get("coverageRate", 4))
+            base_aval = P_final
+            cov_cost = round(base_aval * (cov_rate / 100), 0)
+            cuota_aval_mensual = round(cov_cost / 12, 0) if cov_cost > 0 else 0
+
+        # --- PHASE 3: CALCULATION ---
+        seguro_vida = float(entity_config.get("life_insurance_monthly", 15000))
+        if factor > 0:
+            if entidad in ["Brilla de Gases", "Brilla"]:
+                cuota_mensual = round((P_final * factor) + seguro_vida + cuota_aval_mensual, 0)
+            else:
+                cuota_mensual = round((round(P_final, 0) * factor) + seguro_vida, 0)
+            uso_matriz = True
+        else:
+            # [BOT-BUILD-FINANCIAL-PARITY-154V2] Matrix rows carry factors, not
+            # interestRate; fall back to the entity-level rate before the 2.5%
+            # default so the rollback engine also works at 12/60/72 months.
+            rate_value = row.get("interestRate") if row else None
+            if rate_value is None:
+                rate_value = entity_config.get(
+                    "interestRate", entity_config.get("interest_rate", 2.5)
+                )
+            rate = float(rate_value)
+            monthly_rate = rate / 100
+            f = (monthly_rate * (1 + monthly_rate) ** plazo_meses) / ((1 + monthly_rate) ** plazo_meses - 1)
+            if entidad in ["Brilla de Gases", "Brilla"]:
+                basePmt = P_final * f
+                cuota_mensual = round(basePmt + seguro_vida + cuota_aval_mensual, 0)
+            else:
+                cuota_mensual = round((P_final * f) + seguro_vida + cuota_aval_mensual, 0)
+            uso_matriz = False
+
+        return {
+            "cuota_mensual": float(cuota_mensual),
+            "total_pagar": float(cuota_mensual * plazo_meses),
+            "capital_financiado": float(P_final),
+            "seguro_vida": float(seguro_vida),
+            "cuota_aval": float(cuota_aval_mensual),
+            "plazo_meses": plazo_meses,
+            "entidad": entidad,
+            "uso_matriz": uso_matriz,
+        }
 
     def _get_matrix_row(self, entity_id: str, moto_cc: float, category: str = "motos") -> Optional[Dict[str, Any]]:
         """Lookup the matching row in the financial matrix."""
@@ -523,7 +810,6 @@ Para ofrecerte la mejor opción de financiación, necesito algunos datos:
         if loan_amount <= 0: return f"¡Genial! Con esa inicial cubres el valor total de la {nombre_moto}."
             
         entidad_default = "Brilla de Gases"
-        tasa_mensual = 1.95
         
         reg_cost = float(self._config_service.get_registration_cost(cc=moto_cc, category=category))
         base_price = max(precio_moto - reg_cost, 0.0)
@@ -531,7 +817,18 @@ Para ofrecerte la mejor opción de financiación, necesito algunos datos:
         plan_24 = self.calculate_payment(base_price, inicial, 24, entidad=entidad_default, moto_cc=moto_cc, category=category)
         plan_36 = self.calculate_payment(base_price, inicial, 36, entidad=entidad_default, moto_cc=moto_cc, category=category)
         plan_48 = self.calculate_payment(base_price, inicial, 48, entidad=entidad_default, moto_cc=moto_cc, category=category)
-        
+
+        tasa_mensual = plan_24.get("tasa_aplicada", 1.91)
+
+        def _format_plan(plan: Dict[str, Any]) -> str:
+            """[BOT-BUILD-FINANCIAL-PARITY-154V2] Copy bifásico (opción B):
+            cuota del año 1 como titular + nota explícita del año 2+."""
+            first = plan.get("cuota_mensual", 0)
+            second = plan.get("cuota_ano_2_plus")
+            if second is not None and abs(float(second) - float(first)) >= 1:
+                return f"${first:,.0f} / mes (desde el mes 13: ${second:,.0f})"
+            return f"${first:,.0f} / mes"
+
         return f"""
 🏍️ **Simulación para {nombre_moto}**
 
@@ -540,11 +837,11 @@ Para ofrecerte la mejor opción de financiación, necesito algunos datos:
 📉 **Saldo a financiar:** ${loan_amount:,.0f}
 
 **Opciones de Cuota Mensual** (Aprox.*):
-🗓️ **24 meses:** ${plan_24.get('cuota_mensual', 0):,.0f} / mes
-🗓️ **36 meses:** ${plan_36.get('cuota_mensual', 0):,.0f} / mes
-🗓️ **48 meses:** ${plan_48.get('cuota_mensual', 0):,.0f} / mes
+🗓️ **24 meses:** {_format_plan(plan_24)}
+🗓️ **36 meses:** {_format_plan(plan_36)}
+🗓️ **48 meses:** {_format_plan(plan_48)}
 
-_*Cálculo basado en tasa de {tasa_mensual}% MV. Incluye SOAT y Matrícula._
+_*La cuota de los meses 1–12 incluye la cobertura del crédito; desde el mes 13 se reduce. Cálculo basado en tasa de {tasa_mensual}% MV. Incluye SOAT y Matrícula._
 
 📱 ¿Te gustaría iniciar el estudio de crédito? Responde **SÍ** para continuar.
         """.strip()

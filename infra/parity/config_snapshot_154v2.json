@@ -1,0 +1,256 @@
+{
+  "schema": "154v2",
+  "captured_at": "2026-12-02T15:50:58Z",
+  "source": {
+    "project": "tiendalasmotos",
+    "global_params": "financial_config/general/global_params/global_params",
+    "entities": [
+      "brilla",
+      "banco_bogota"
+    ],
+    "note": "Snapshot offline. El gate nunca consulta Firestore ni red."
+  },
+  "bundle": {
+    "url": "https://tiendalasmotos.com/_next/static/chunks/68b11fb6d3aea1f8.js",
+    "module": 3848,
+    "chunk_file": "engine_chunk_68b11fb6.min.js",
+    "chunk_sha256": "0c89ec07b6ecc8dd8925fc4a9f611f79601a7a48fb09a5ef14c45e52dd96dce0",
+    "module_file": "engine_module_3848.min.js",
+    "module_sha256": "370b22790888f74c3b6838c4e87434ab2b30a15f2e6e117bf8e54370b4a0bd6e"
+  },
+  "global_params": {
+    "rows": [
+      {
+        "registrationCash": 570000,
+        "minCC": 0,
+        "maxCC": 99,
+        "label": "0 - 99 cc",
+        "id": "0-99",
+        "registrationCredit": 700000
+      },
+      {
+        "registrationCash": 645000,
+        "minCC": 100,
+        "maxCC": 124,
+        "label": "100 - 124 cc",
+        "id": "100-124",
+        "registrationCredit": 780000
+      },
+      {
+        "registrationCash": 645000,
+        "minCC": 125,
+        "maxCC": 200,
+        "label": "125 - 200 cc",
+        "id": "125-200",
+        "registrationCredit": 860000
+      },
+      {
+        "registrationCash": 1070000,
+        "minCC": 201,
+        "maxCC": 99999,
+        "label": "Mayor a 200 cc",
+        "id": "gt-200",
+        "registrationCredit": 1340000
+      },
+      {
+        "category": "ELECTRICA",
+        "registrationCash": 420000,
+        "label": "Eléctricas",
+        "id": "electrical",
+        "registrationCredit": 460000
+      },
+      {
+        "category": "MOTOCARRO Y/O MOTOCARGUERO",
+        "minCC": 0,
+        "maxCC": 99999,
+        "registrationCash": 730000,
+        "label": "Motocarros",
+        "id": "motocarro",
+        "registrationCredit": 1050000
+      }
+    ],
+    "lastUpdated": "2026-04-03T22:57:08.315Z"
+  },
+  "entities": {
+    "brilla": {
+      "financeDocs": true,
+      "maxAge": 0.0,
+      "label": "Brilla",
+      "minAge": 0.0,
+      "lifeInsuranceType": "fixed",
+      "includeRegistration": "Sí",
+      "manualOverride": false,
+      "id": "brilla",
+      "unemploymentInsuranceValue": 0.0,
+      "interestRate": 1.91,
+      "syncedWithUsura": false,
+      "minDownPaymentPercentage": 0,
+      "unemploymentInsuranceType": "fixed_monthly",
+      "brillaManagementRate": 5,
+      "financeDocsAndSoat": true,
+      "fngRate": 0,
+      "minInitialPayment": 0,
+      "coverageRate": 4,
+      "active": true,
+      "name": "Brilla",
+      "rows": [
+        {
+          "minCC": 0,
+          "maxCC": 99,
+          "registrationCreditGeneral": 760000,
+          "factors": {
+            "36": 0.041234,
+            "24": 0.0523336,
+            "48": 0.035678
+          },
+          "id": "0-99"
+        },
+        {
+          "minCC": 100,
+          "maxCC": 124,
+          "registrationCreditGeneral": 840000,
+          "factors": {
+            "36": 0.041234,
+            "24": 0.0523336,
+            "48": 0.035678
+          },
+          "id": "100-124"
+        },
+        {
+          "category": "URBANA Y/O TRABAJO",
+          "minCC": 125,
+          "maxCC": 200,
+          "registrationCreditGeneral": 920000,
+          "factors": {
+            "36": 0.041234,
+            "24": 0.0523336,
+            "48": 0.035678
+          },
+          "id": "125-200"
+        },
+        {
+          "minCC": 201,
+          "maxCC": 9999,
+          "registrationCreditGeneral": 1120000,
+          "factors": {
+            "36": 0.041234,
+            "24": 0.0523336,
+            "48": 0.035678
+          },
+          "id": "gt-200"
+        },
+        {
+          "category": "ELECTRICA",
+          "registrationCreditGeneral": 540000,
+          "factors": {
+            "36": 0.041234,
+            "24": 0.0523336,
+            "48": 0.035678
+          },
+          "id": "electrical"
+        },
+        {
+          "category": "MOTOCARRO Y/O MOTOCARGUERO",
+          "registrationCreditGeneral": 950000,
+          "factors": {
+            "36": 0.041234,
+            "24": 0.0523336,
+            "48": 0.035678
+          },
+          "id": "motocarro"
+        }
+      ],
+      "lifeInsuranceValue": 15000
+    },
+    "banco_bogota": {
+      "financeDocs": true,
+      "maxAge": 0.0,
+      "label": "Banco de Bogota",
+      "minAge": 0.0,
+      "lifeInsuranceType": "fixed",
+      "includeRegistration": "Sí",
+      "manualOverride": false,
+      "id": "banco_bogota",
+      "unemploymentInsuranceValue": 0.0,
+      "interestRate": 1.91,
+      "syncedWithUsura": false,
+      "minDownPaymentPercentage": 0,
+      "unemploymentInsuranceType": "fixed_monthly",
+      "financeDocsAndSoat": true,
+      "brillaManagementRate": 0.0,
+      "fngRate": 0,
+      "minInitialPayment": 0,
+      "active": true,
+      "coverageRate": 0.0,
+      "name": "Banco de Bogota",
+      "rows": [
+        {
+          "minCC": 0,
+          "maxCC": 99,
+          "registrationCreditGeneral": 760000,
+          "factors": {
+            "36": 0.041234,
+            "24": 0.0523336,
+            "48": 0.035678
+          },
+          "id": "0-99"
+        },
+        {
+          "minCC": 100,
+          "maxCC": 124,
+          "registrationCreditGeneral": 840000,
+          "factors": {
+            "36": 0.041234,
+            "24": 0.0523336,
+            "48": 0.035678
+          },
+          "id": "100-124"
+        },
+        {
+          "category": "URBANA Y/O TRABAJO",
+          "minCC": 125,
+          "maxCC": 200,
+          "registrationCreditGeneral": 920000,
+          "factors": {
+            "36": 0.041234,
+            "24": 0.0523336,
+            "48": 0.035678
+          },
+          "id": "125-200"
+        },
+        {
+          "minCC": 201,
+          "maxCC": 9999,
+          "registrationCreditGeneral": 1120000,
+          "factors": {
+            "36": 0.041234,
+            "24": 0.0523336,
+            "48": 0.035678
+          },
+          "id": "gt-200"
+        },
+        {
+          "category": "ELECTRICA",
+          "registrationCreditGeneral": 540000,
+          "factors": {
+            "36": 0.041234,
+            "24": 0.0523336,
+            "48": 0.035678
+          },
+          "id": "electrical"
+        },
+        {
+          "category": "MOTOCARRO Y/O MOTOCARGUERO",
+          "registrationCreditGeneral": 950000,
+          "factors": {
+            "36": 0.041234,
+            "24": 0.0523336,
+            "48": 0.035678
+          },
+          "id": "motocarro"
+        }
+      ],
+      "lifeInsuranceValue": 15000
+    }
+  }
+}

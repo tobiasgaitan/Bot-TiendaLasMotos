@@ -327,6 +327,42 @@ async def test_judge_financial_parity_correct_quota_approved(judge_service):
 
 
 @pytest.mark.asyncio
+async def test_judge_financial_parity_accepts_both_biphasic_quotes(judge_service):
+    """
+    [BOT-BUILD-FINANCIAL-PARITY-154V2] La cuota web es bifásica: año 1 incluye
+    la cobertura y año 2+ la descuenta. El Juez debe aceptar cualquiera de las
+    dos fases como canónica, no solo `cuota_mensual`.
+    """
+    with patch("app.services.judge_service.financial_service.calculate_payment") as mock_calc:
+        mock_calc.return_value = {
+            "cuota_mensual": 572908.0,
+            "cuota_ano_1": 572908.0,
+            "cuota_ano_2_plus": 539500.0,
+        }
+        prospect_data = {
+            "ciudad": "Medellín",
+            "habeas_data_accepted": True,
+            "financial_context": {
+                "precio": 11100000,
+                "inicial": 1500000,
+                "plazo_meses": 24
+            }
+        }
+
+        for amount in (572908.0, 539500.0):
+            response = (
+                f"Tu cuota mensual quedaría en ${amount:,.0f} con Crediorbe a 24 meses. "
+                "![moto](https://img.com/apache.jpg)"
+            )
+            approved, reason = await judge_service.analyze_response(
+                "cuanto queda la cuota", response, prospect_data=prospect_data
+            )
+            assert approved, (
+                f"El Juez rechazó la fase ${amount:,.0f} de la cuota bifásica: {reason}"
+            )
+
+
+@pytest.mark.asyncio
 async def test_judge_financial_parity_no_context_passes(judge_service):
     """
     Sin financial_context, el juez no puede validar y debe dejar pasar (no false-positive).

@@ -267,8 +267,8 @@ async def test_raider_125_helper_path_414444():
         category="motos",
         moto_name="TVS RAIDER 125",
     )
-    assert res.get("cuota_mensual") == 414444.0, (
-        f"Raider 125 helper path mismatch: expected 414444, got {res.get('cuota_mensual')}"
+    assert res.get("cuota_mensual") == 414443.0, (
+        f"Raider 125 helper path mismatch: expected 414443, got {res.get('cuota_mensual')}"
     )
     assert round(res.get("capital_financiado", 0)) == 7175591, (
         f"Wrong capital_financiado: {res.get('capital_financiado')}"

@@ -134,8 +134,9 @@ class TestProactiveCredit(unittest.TestCase):
 
     def test_deterministic_insurance_fallback(self):
         """
-        GIVEN: El FinancialService se inicializa.
-        THEN: El seguro de vida debe ser $15,000 por defecto si no hay config.
+        GIVEN: El FinancialService se inicializa con una entidad sin config.
+        THEN: El seguro de vida aplica el default literal del motor web:
+              0.1126% del monto desembolsado (no un hardcode de $15,000).
         """
         # Mock firestore client y config service
         with patch('app.services.financial_service.config_service') as mock_config:
@@ -145,7 +146,9 @@ class TestProactiveCredit(unittest.TestCase):
             service = FinancialService()
             res = service.calculate_payment(5000000, 1000000, 24, entidad="Banco")
             
-            self.assertEqual(res["seguro_vida"], 15000.0, "El seguro de vida debe aplicar el fallback de $15,000.")
+            # [BOT-BUILD-FINANCIAL-PARITY-154V2] Literal web default:
+            # lifeInsuranceValue ?? 0.1126, type ?? "percentage" → round(0.1126% * 4.000.000)
+            self.assertEqual(res["seguro_vida"], 4504.0, "El seguro de vida debe aplicar el default literal de 0.1126%.")
 
 if __name__ == '__main__':
     unittest.main()

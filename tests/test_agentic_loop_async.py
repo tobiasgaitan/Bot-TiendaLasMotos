@@ -434,6 +434,7 @@ async def test_meta_payload_leak_prevention_and_bypass():
         'fngRate': 0.0,
         'coverageRate': 4.0,
         'lifeInsuranceValue': 15000.0,
+        'lifeInsuranceType': 'fixed',
         'brillaManagementRate': 5.0,
         'interestRate': 1.91,
         'rows': [
@@ -497,6 +498,7 @@ async def test_meta_payload_leak_prevention_and_bypass():
          patch.object(config_service, "get_financial_config", return_value=brilla_config), \
          patch.object(config_service, "get_registration_cost", return_value=760000.0), \
          patch("app.services.genai_client_service.genai.Client", return_value=mock_client), \
+         patch("app.services.ai_brain.CerebroIA._call_gemini_with_retry_async", new=AsyncMock(return_value=mock_response)), \
          patch("app.services.ai_brain.SDK_AVAILABLE", True):
          
         mock_settings.whatsapp_app_secret = None  # Bypass signature verification

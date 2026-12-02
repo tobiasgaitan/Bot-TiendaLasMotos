@@ -189,6 +189,7 @@ async def test_habeas_data_gate_before_credit_score():
         'fngRate': 0.0,
         'coverageRate': 4.0,
         'lifeInsuranceValue': 15000.0,
+        'lifeInsuranceType': 'fixed',
         'brillaManagementRate': 5.0,
         'interestRate': 1.91,
         'rows': [
@@ -551,6 +552,7 @@ async def test_habeas_bypass_interrupt_e2e():
         'fngRate': 0.0,
         'coverageRate': 4.0,
         'lifeInsuranceValue': 15000.0,
+        'lifeInsuranceType': 'fixed',
         'brillaManagementRate': 5.0,
         'interestRate': 1.91,
         'rows': [
@@ -1185,8 +1187,12 @@ async def test_router_faq_bypass_propagation_to_judge():
 async def test_brilla_gases_real_firestore_cuotas():
     """
     Verifies that the physical financial_service computes exactly $748.844 COP
-    for Victory Bet ABS (initial = 1,395,000 COP) and $364.825 COP for TVS Sport 100 ELS
+    for Victory Bet ABS (initial = 1,395,000 COP) and $323.910 COP for TVS Sport 100 ELS
     (initial = 665,000 COP) under the real Firestore configuration layout.
+
+    [BOT-BUILD-FINANCIAL-PARITY-154V2] TVS drops from $364.825 to $323.910 because
+    the literal web cascade no longer applies the legacy Brilla price adapter
+    (cc<=125) that double-counted registration.
     """
     from app.core.security import get_firebase_credentials_object
     from google.cloud import firestore
@@ -1194,6 +1200,7 @@ async def test_brilla_gases_real_firestore_cuotas():
     from app.core.config_loader import ConfigLoader
     from app.services.config_service import config_service
     from app.services.catalog_service import catalog_service
+    from app.services.financial_service import financial_service
     from app.services.ai_brain import CerebroIA
 
     # Initialize physical Firestore client
@@ -1242,10 +1249,13 @@ async def test_brilla_gases_real_firestore_cuotas():
         moto_cc=99.7,
         category="motos"
     )
-    assert res_tvs.get("cuota_mensual") == 364825.0, f"TVS Sport 100 ELS cuota mismatch: expected 364825, got {res_tvs.get('cuota_mensual')}"
+    assert res_tvs.get("cuota_mensual") == 323910.0, f"TVS Sport 100 ELS cuota mismatch: expected 323910, got {res_tvs.get('cuota_mensual')}"
 
-    # KYMCO Agility Fusion (inicial = 1,017,900 COP, 24m) - net price
-    res_kymco_net = cerebro._calculate_payment_helper(
+    # KYMCO Agility Fusion (inicial = 1,017,900 COP, 24m) - net price.
+    # [BOT-BUILD-FINANCIAL-PARITY-154V2] Net price is the engine convention:
+    # call calculate_payment directly. The helper expects the catalog FULL
+    # price and strips registration; passing net to the helper double-subtracts.
+    res_kymco_net = financial_service.calculate_payment(
         precio=9399000.0,
         inicial=1017900.0,
         plazo_meses=24,
@@ -1271,8 +1281,14 @@ async def test_brilla_gases_real_firestore_cuotas():
 async def test_agility_fusion_exact_parity():
     """
     [BOT-BACKEND-FINANCIAL-CASCADING-EXACT-PARITY-184]
-    Rigid unit test asserting that passing catalog price ($10.179.000) or net price ($9.399.000)
-    for KYMCO Agility Fusion yields strictly $550.469 COP cuota_mensual.
+    [BOT-BUILD-FINANCIAL-PARITY-154V2] Rigid unit test for KYMCO Agility Fusion.
+
+    The canonical web convention is the NET price ($9.399.000), which yields
+    $550.469. The helper normalizes the catalog full price ($10.179.000) by
+    subtracting registration, so it also yields $550.469. Passing the FULL
+    price directly to the engine is not the web convention: the literal
+    cascade adds registration on top, yielding $596.060 (previously masked by
+    the legacy Brilla adapter).
     """
     from app.services.financial_service import financial_service
     from app.services.ai_brain import CerebroIA
@@ -1322,10 +1338,14 @@ async def test_agility_fusion_exact_parity():
         moto_cc=124.6,
         category="motos"
     )
-    assert res_direct_full.get("cuota_mensual") == 550469.0, f"Direct full cuota mismatch: expected 550469, got {res_direct_full.get('cuota_mensual')}"
+    assert res_direct_full.get("cuota_mensual") == 596060.0, f"Direct full cuota mismatch: expected 596060, got {res_direct_full.get('cuota_mensual')}"
 
     # Scenario 2: Helper calls (passing moto_cc=124.6)
     cerebro = CerebroIA()
+    # [BOT-BUILD-FINANCIAL-PARITY-154V2] The helper expects the catalog FULL
+    # price and subtracts registration to reach the web's net convention.
+    # Passing a net price double-subtracts: 9.399.000 -> 8.619.000 -> 504.878.
+    # This documents the boundary; production always feeds the catalog price.
     res_helper_net = cerebro._calculate_payment_helper(
         precio=9399000.0,
         inicial=1017900.0,
@@ -1334,7 +1354,7 @@ async def test_agility_fusion_exact_parity():
         moto_cc=124.6,
         category="motos"
     )
-    assert res_helper_net.get("cuota_mensual") == 550469.0, f"Helper net cuota mismatch: expected 550469, got {res_helper_net.get('cuota_mensual')}"
+    assert res_helper_net.get("cuota_mensual") == 504878.0, f"Helper net cuota mismatch: expected 504878, got {res_helper_net.get('cuota_mensual')}"
 
     res_helper_full = cerebro._calculate_payment_helper(
         precio=10179000.0,
@@ -1706,8 +1726,9 @@ async def test_raider_125_brilla_post_fix_414444():
     [BOT-BUILD-REGRESSION-FAQ-FIADOR-CUOTA-202]
     [BOT-BUILD-204] El helper normaliza Raider 125 a cc=0 (web parity) y lee
     ahora registrationCredit de la banda 0-99 (700.000) en lugar del override
-    quemado de 780.000. assetPrice resultante = 6.991.896 + 700.000 = 7.691.896;
-    cuota_mensual = 414.444.
+    quemado de 780.000. assetPrice resultante = 6.991.896 + 700.000 = 7.691.896.
+    [BOT-BUILD-FINANCIAL-PARITY-154V2] La anualidad exacta (1.91% MV) reemplaza
+    el factor 0.0523336; cuota_mensual = 414.443 (Δ -1 COP vs. el factor legacy).
     Este test documenta el nuevo valor SSOT; el anti-regresión mantiene el
     path de catálogo (7.799.999).
     """
@@ -1749,8 +1770,8 @@ async def test_raider_125_brilla_post_fix_414444():
         category="motos"
     )
     cuota = res.get("cuota_mensual", 0)
-    assert cuota == 414444.0, (
-        f"Raider 125 post-fix cuota mismatch: expected 414444, got {cuota}"
+    assert cuota == 414443.0, (
+        f"Raider 125 post-fix cuota mismatch: expected 414443, got {cuota}"
     )
     assert round(res.get("capital_financiado", 0)) == 7175591, (
         f"Wrong capital_financiado: {res.get('capital_financiado')}"
@@ -1812,8 +1833,8 @@ async def test_raider_125_anti_regression_416086():
     assert cuota == 416086.0, (
         f"Raider 125 WA regression: expected 416086 (catalog), got {cuota}"
     )
-    assert cuota != 414444.0, (
-        "Anti-regression: catalog path should NOT match official 414444 yet."
+    assert cuota != 414443.0, (
+        "Anti-regression: catalog path should NOT match official 414443 yet."
     )
 
 
