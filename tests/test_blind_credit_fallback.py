@@ -206,6 +206,10 @@ PROSPECT_WITH_CONSENT = {
     "forma_pago": "crédito",
     "habeas_data_accepted": True,
     "moto_interest": "TVS Raider 125",
+    # [BOT-BUILD-PASO1-PRESENTATION-104] Recibo del PASO 1 (Variante A): el
+    # PASO 2 solo corre en el turno N+1 tras presentar imagen + precio + moto.
+    "paso1_delivered_at": "2026-01-01T00:00:00Z",
+    "paso1_delivered_moto": "TVS Raider 125",
 }
 
 

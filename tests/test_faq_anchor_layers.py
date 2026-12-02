@@ -25,7 +25,10 @@ from tests.test_faq_and_location_tools import (
 PRIVACY_LINK = "https://tiendalasmotos.com/politica-de-privacidad"
 
 # Prospecto en PHASE_3 (habeas firmado + link en historial + nombre/ciudad),
-# con la matriz a medias: ocupacion CAPTURADA, ingresos_mensuales PENDIENTE.
+# con la matriz a medias: ocupación y contrato CAPTURADOS, ingresos PENDIENTE.
+# [BOT-BUILD-SCORING-TOOLPATH-103] `contrato` es campo de primera clase: se
+# declara explícito para que la fila 2 quede CAPTURADA. 'Empleado' solo NO
+# captura Contrato (regla de no-inferencia) y cambiaría la pregunta pendiente.
 PHASE3_PROSPECT = {
     "exists": True,
     "nombre": "Carlos",
@@ -35,6 +38,7 @@ PHASE3_PROSPECT = {
     "habeas_data_accepted": True,
     "habeas_data_accepted_sent": True,
     "ocupacion": "Empleado",
+    "contrato": "Indefinido",
 }
 
 PHASE3_HISTORY = [

@@ -50,6 +50,7 @@ from google.cloud import firestore
 from google.api_core import exceptions as gcp_exceptions
 from app.core.utils import PhoneNormalizer
 from app.core.config import settings
+from app.services.scoring_service import SCORING_MODEL_VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -385,6 +386,9 @@ class MemoryService:
                 {
                     "score_resultado": score,
                     "score_resultado_at": firestore.SERVER_TIMESTAMP,
+                    # [BOT-BUILD-SCORING-TOOLPATH-103] Sello post-deploy: solo
+                    # los docs marcados participan en [SCORE-DRIFT].
+                    "scoring_model_version": SCORING_MODEL_VERSION,
                 },
                 merge=True,
             )
@@ -403,6 +407,55 @@ class MemoryService:
             phone=clean_phone,
             label="persist_credit_score_result",
         )
+
+    async def mark_paso1_delivered(
+        self,
+        phone_number: str,
+        moto: str = "",
+        trace_id: Optional[str] = None,
+    ) -> bool:
+        """
+        [BOT-BUILD-PASO1-PRESENTATION-104] Recibo de entrega del PASO 1.
+
+        Lo escribe la INFRAESTRUCTURA de egreso (router) cuando el mensaje
+        enviado califica como PASO 1 (imagen + precio + moto canónica). El LLM
+        nunca lo escribe. Es la evidencia que habilita el PASO 2 en el turno
+        N+1 (Variante A del plan 104).
+
+        Fail-open: cualquier fallo de Firestore se registra con
+        `logger.exception` y retorna False; jamás rompe el egreso del mensaje.
+        """
+        clean_phone = str(phone_number or "").strip()
+        try:
+            clean_phone = PhoneNormalizer.normalize(clean_phone)
+            doc_ref = await self.get_ref(clean_phone)
+            await self._firestore_io(
+                doc_ref.set(
+                    {
+                        "paso1_delivered_at": firestore.SERVER_TIMESTAMP,
+                        "paso1_delivered_moto": str(moto or "").strip(),
+                    },
+                    merge=True,
+                ),
+                phone=clean_phone,
+                label="mark_paso1_delivered",
+            )
+            logger.info(
+                f"[PASO1-RECEIPT] marked phone={clean_phone} "
+                f"moto={str(moto or '').strip()!r} trace_id={trace_id or 'n/a'}"
+            )
+            return True
+        except (asyncio.TimeoutError, gcp_exceptions.ServiceUnavailable, gcp_exceptions.DeadlineExceeded) as e:
+            logger.exception(
+                f"🔌 [NETWORK_ERR] Fallo de red/timeout marcando PASO 1 para "
+                f"{clean_phone}: {e}"
+            )
+            return False
+        except Exception as e:
+            logger.exception(
+                f"❌ [PASO1-RECEIPT] No se pudo marcar el PASO 1 para {clean_phone}: {e}"
+            )
+            return False
 
     async def get_chat_history(self, phone_number: str, limit: int = 10) -> List[Dict[str, Any]]:
         """Retrieve last N messages from historial, ordered ascending."""

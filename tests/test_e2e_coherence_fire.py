@@ -109,6 +109,8 @@ def _memory_mock(prospect: dict, history: list):
     ms.delete_prospect_completely = AsyncMock(return_value=True)
     ms.reset_phase_latches = AsyncMock(return_value=True)
     ms.update_prospect_moto_interest = AsyncMock(return_value=True)
+    # [BOT-BUILD-PASO1-PRESENTATION-104] Recibo de PASO 1 escrito por el egreso.
+    ms.mark_paso1_delivered = AsyncMock(return_value=True)
     return ms
 
 
@@ -224,6 +226,10 @@ async def test_scenario_1_blind_credit_audio_injects_brilla_defaults():
         "exists": True, "status": "IN_PROGRESS", "chatbot_status": "ACTIVE",
         "celular": phone, "human_help_requested": False, "ai_summary": "",
         "moto_interest": "TVS Sport 100",  # moto ya identificada; sin datos personales
+        # [BOT-BUILD-PASO1-PRESENTATION-104] PASO 2 ciego exige el recibo del
+        # PASO 1 (Variante A): el turno previo presentó imagen + precio + moto.
+        "paso1_delivered_at": "2026-01-01T00:00:00Z",
+        "paso1_delivered_moto": "TVS Sport 100",
     }
     history = [{"role": "user", "content": "quiero saber de cuotas"}]
 
@@ -478,7 +484,16 @@ async def test_scenario_4_full_funnel_reset_to_profiling():
         turn3 = await run_router_turn(
             _text_msg(phone, "wamid.fire_s4_cuota", "¿Cuánto sería la cuota?"),
             cerebro_factory=cerebro_factory,
-            prospect={**base, "moto_interest": "Victory MRX 125"},
+            prospect={
+                **base,
+                "moto_interest": "Victory MRX 125",
+                # [BOT-BUILD-PASO1-PRESENTATION-104] El PASO 1 ya se entregó en
+                # el turno 2 (imagen + precio + moto); el recibo lo escribiría
+                # el egreso real. El MemoryService mockeado no persiste, así que
+                # el turno N+1 se siembra con el recibo (Variante A).
+                "paso1_delivered_at": "2026-01-01T00:00:00Z",
+                "paso1_delivered_moto": "Victory MRX 125",
+            },
             history=[{"role": "user", "content": "quiero saber de cuotas"}],
             motor=motor,
         )

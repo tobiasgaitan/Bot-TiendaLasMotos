@@ -1,250 +1,233 @@
-# CRM Memory Integration - Deployment Guide
+# Deployment Guide — Topología 2+2 y protocolo de deploy
 
-## 🎯 Status
-
-**Code Status:** ✅ Ready for deployment (commit `020c102`)  
-**Production Status:** ⚠️ Awaiting deployment
-
----
-
-## 📦 What's Been Updated
-
-### 1. Memory Service (`app/services/memory_service.py`)
-- ✅ Complete implementation with flexible phone matching
-- ✅ Handles `+57` prefix automatically
-- ✅ Updates conversation summaries
-
-### 2. AI Brain (`app/services/ai_brain.py`)
-- ✅ Accepts `prospect_data` parameter
-- ✅ Injects CRM context into system prompt
-- ✅ Personalizes responses with name and motorcycle interest
-
-### 3. WhatsApp Router (`app/routers/whatsapp.py`)
-- ✅ PRE-PROCESSING: Loads prospect data before AI response
-- ✅ POST-PROCESSING: Updates summaries after conversation
-
-### 4. Main App (`app/main.py`)
-- ✅ Initializes memory service on startup
-- ✅ Added robust error handling to prevent silent failures
+> **SSOT:** [`infra/services.yaml`](infra/services.yaml).
+> Si este documento y el YAML discrepan, **gana el YAML**.
+>
+> Ticket: `BOT-INFRA-SERVICE-REGISTRY-149`. La guía anterior (CRM Memory
+> Integration, commit `020c102`) quedó obsoleta y está disponible en el
+> historial de git.
 
 ---
 
-## 🚀 Deployment Instructions
+## 1. Topología certificada 2+2
 
-### Option 1: Deploy from Cloud Shell (Recommended)
+No son 4 servicios del mismo producto: son **dos productos con dos entornos cada uno**.
 
-```bash
-# 1. Open Cloud Shell
-# https://console.cloud.google.com/cloudshell
+| Producto | Entorno | Recurso | Nombre | URL / dominio | Owner | Deploy |
+|---|---|---|---|---|---|---|
+| Bot WhatsApp | prod | Cloud Run | `bot-tiendalasmotos` | `https://bot-tiendalasmotos-mbdlq5hwgq-uc.a.run.app` | bot | `DEPLOY_SERVICE=bot-tiendalasmotos ./deploy.sh` |
+| Bot WhatsApp | beta | Cloud Run | `bot-tiendalasmotos-beta` | `https://bot-tiendalasmotos-beta-mbdlq5hwgq-uc.a.run.app` | bot | `./deploy.sh` (default) |
+| Web Next.js | prod | Function gen2 | `ssrtiendalasmotos` | `https://tiendalasmotos.com` | web | repo web / Firebase Frameworks |
+| Web Next.js | beta | Function gen2 | `ssrtiendalasmotosbeta` | `https://tiendalasmotos-beta.web.app` | web | repo web / Firebase Frameworks |
 
-# 2. Navigate to project directory
-cd ~/Bot-TiendaLasMotos
+### Regla de oro
 
-# 3. Pull latest changes
-git pull origin main
-
-# 4. Verify you have the latest code
-git log -1 --oneline
-# Should show: 89f559a feat: Add robust error handling for Memory Service initialization
-
-# 5. Deploy to Cloud Run
-./deploy.sh
-
-# 6. Wait for deployment to complete (~2-3 minutes)
-```
-
-### Option 2: Deploy via gcloud CLI (Local)
-
-```bash
-# 1. Install gcloud CLI if not installed
-# https://cloud.google.com/sdk/docs/install
-
-# 2. Authenticate
-gcloud auth login
-
-# 3. Set project
-gcloud config set project tiendalasmotos
-
-# 4. Deploy
-./deploy.sh
-```
+- `deploy.sh` es **solo para el bot**. Nunca para `ssr*`.
+- `ssrtiendalasmotos` y `ssrtiendalasmotosbeta` son el **frontend Next.js de producción**, no Cloud Functions legacy. Tienen ~61k y ~10.6k ejecuciones/30d y sirven `tiendalasmotos.com`.
+- El bot se despliega desde este repo. La web se despliega desde el repo web con Firebase. No se cruzan.
 
 ---
 
-## 🔍 Post-Deployment Verification
+## 2. Guardrails de `deploy.sh`
 
-### 1. Check Startup Logs
+`deploy.sh` resuelve el destino así:
 
 ```bash
-gcloud run services logs read bot-tiendalasmotos \
-  --region us-central1 \
-  --project tiendalasmotos \
-  --limit 100
+SERVICE="${DEPLOY_SERVICE:-bot-tiendalasmotos-beta}"
 ```
 
-**Look for these messages:**
-```
-🧠 Initializing Memory Service...
-✅ Memory Service initialized successfully
-```
+Antes de autenticar y desplegar aplica **dos guardrails**:
 
-**If you see this instead:**
-```
-❌ Failed to initialize Memory Service: [error message]
-⚠️  Bot will continue without CRM memory integration
-```
-→ Check the error message and fix the issue
+1. **Offline — SSOT:** el target debe estar en
+   `products.bot.environments.*.name` de `infra/services.yaml`.
+   Lo valida `scripts/service_registry.py` (sin dependencias externas).
+2. **Runtime — label real:** consulta el servicio en Cloud Run y aborta si
+   `metadata.labels.goog-managed-by == cloudfunctions`:
 
-### 2. Test with Capitán Victoria
-
-**Prerequisites:**
-- Firestore must have a document in `prospectos` collection:
-  ```json
-  {
-    "celular": "3192564288",  // WITHOUT country code!
-    "nombre": "Capitán Victoria",
-    "moto_interest": "Victory Black",
-    "ai_summary": "Cliente VIP interesado en Victory Black",
-    "chatbot_status": "PENDING"
-  }
-  ```
-
-**Test Steps:**
-1. Send WhatsApp message from `573192564288`:
-   ```
-   "Hola, quiero información"
-   ```
-
-2. Check logs for memory service activity:
    ```bash
-   gcloud run services logs read bot-tiendalasmotos \
+   gcloud run services describe "$SERVICE" \
      --region us-central1 \
      --project tiendalasmotos \
-     --limit 50 | grep "🧠"
+     --format='value(metadata.labels.goog-managed-by)'
    ```
 
-3. **Expected logs:**
-   ```
-   🔍 Searching for prospect with celular: 3192564288
-   ✅ Prospect found: Capitán Victoria | Interest: Victory Black | Has summary: True
-   🧠 Prospect data loaded for 573192564288: Capitán Victoria
-   💾 Prospect summary updated for 573192564288
-   ```
+Si cualquiera falla, el script termina con código 2 y este mensaje:
 
-4. **Expected bot response:**
-   ```
-   ¡Hola Capitán Victoria! 👋 
-   
-   Vi que te interesa la Victory Black. ¿Sigues buscando información 
-   sobre esta moto ejecutiva?
-   ```
+```text
+🚫 [DEPLOY-GUARD] El servicio <X> no es un destino bot válido. Consulta infra/services.yaml.
+```
+
+**No se debe saltar el guardrail.** Si aparece:
+
+- Verifica que el nombre esté en `infra/services.yaml`.
+- Verifica el label real del servicio (`goog-managed-by`).
+- Si es un servicio web (`ssr*`), usa el pipeline del repo web; no lo fuerces desde aquí.
+
+Este guardrail existe por el incidente del **2026-12-01 04:17 UTC**, cuando se intentó desplegar `bot-tiendalasmotos/{prod,beta}:latest` sobre `ssr*` y ambos quedaron `Ready=False / RevisionFailed`. El sitio no cayó solo porque el tráfico estaba pinned a la última revisión sana.
 
 ---
 
-## 🐛 Troubleshooting
+## 3. Protocolo de deploy del bot
 
-### Issue: Memory Service Not Initializing
+### 3.1 Beta (default)
 
-**Symptoms:**
-- No `🧠 Initializing Memory Service...` in logs
-- No `✅ Memory Service initialized successfully` in logs
-
-**Possible Causes:**
-1. Old code still deployed (need to redeploy)
-2. Import error in `memory_service.py`
-3. Firestore permissions issue
-
-**Solution:**
 ```bash
-# Redeploy with verbose logging
 ./deploy.sh
-
-# Check for import errors
-gcloud run services logs read bot-tiendalasmotos \
-  --region us-central1 \
-  --project tiendalasmotos \
-  --limit 200 | grep -i "error\|import"
 ```
 
-### Issue: Prospect Not Found
+Salida esperada:
 
-**Symptoms:**
-- Logs show: `📭 No prospect found for 3192564288`
-- Bot doesn't personalize greeting
+```text
+🎯 Target service: bot-tiendalasmotos-beta
+🔑 Activating Service Account...
+🚀 Deploying to Cloud Run...
+✅ Deploy completado (bot-tiendalasmotos-beta)...
+```
 
-**Possible Causes:**
-1. Firestore document doesn't exist
-2. `celular` field has wrong format (includes country code)
-3. Phone number mismatch
+### 3.2 Producción (override explícito)
 
-**Solution:**
 ```bash
-# Check Firestore directly
-# Go to: https://console.firebase.google.com/project/tiendalasmotos/firestore
-
-# Verify document exists with:
-# - Collection: prospectos
-# - Field: celular = "3192564288" (NO +57 prefix!)
+DEPLOY_SERVICE=bot-tiendalasmotos ./deploy.sh
 ```
 
-### Issue: Bot Responds But Doesn't Personalize
+Producción **nunca** es el default. El override debe ser deliberado.
 
-**Symptoms:**
-- Bot responds normally
-- No personalized greeting
-- No `🧠 Prospect data loaded` in logs
+### 3.3 Preflight manual (opcional, recomendado)
 
-**Possible Causes:**
-1. `memory_service` is `None` (initialization failed)
-2. Prospect exists but `exists` flag is `False`
-
-**Solution:**
 ```bash
-# Check if memory service initialized
-gcloud run services logs read bot-tiendalasmotos \
-  --region us-central1 \
-  --project tiendalasmotos \
-  --limit 200 | grep "Memory Service"
+python3 scripts/service_registry.py bot-names
+python3 scripts/service_registry.py is-bot "$DEPLOY_SERVICE"
+gcloud run services describe "${DEPLOY_SERVICE:-bot-tiendalasmotos-beta}" \
+  --region us-central1 --project tiendalasmotos \
+  --format='value(metadata.labels.goog-managed-by)'
+```
 
-# Should see:
-# ✅ Memory Service initialized successfully
+### 3.4 Post-deploy
+
+```bash
+gcloud run services describe "${DEPLOY_SERVICE:-bot-tiendalasmotos-beta}" \
+  --region us-central1 --project tiendalasmotos \
+  --format='value(status.conditions[0].status,status.latestReadyRevisionName)'
+```
+
+Luego:
+
+- Revisar logs de arranque (`Memory Service`, errores de import, timeouts).
+- Enviar un mensaje de humo por WhatsApp al número de beta.
+- Confirmar que la revisión nueva está al 100% del tráfico.
+
+---
+
+## 4. Protocolo de deploy web
+
+La web **no se despliega desde este repo**.
+
+1. Ir al repo web (Firebase Frameworks / Next.js).
+2. Ejecutar el pipeline de Firebase Hosting/Frameworks para el site:
+   - prod: `tiendalasmotos`
+   - beta: `tiendalasmotos-beta`
+3. Verificar:
+   ```bash
+   curl -sI https://tiendalasmotos.com | head -5   # 200 + x-powered-by: Next.js
+   curl -sI https://tiendalasmotos-beta.web.app | head -5
+   ```
+4. Verificar que la función gen2 quedó `Ready=True`:
+   ```bash
+   gcloud run services describe ssrtiendalasmotos \
+     --region us-central1 --project tiendalasmotos \
+     --format='value(status.conditions[0].status,status.latestReadyRevisionName)'
+   ```
+
+Rollback: release anterior de Firebase Hosting (segundos). No redeploy de código si el release anterior sigue sano.
+
+---
+
+## 5. Rollback <2 minutos
+
+| Capa | Mecanismo | Tiempo | Precondición |
+|---|---|---|---|
+| Bot prod/beta | `gcloud run services update-traffic <svc> --to-revisions=<anterior>=100` | Segundos | Revisión anterior viva |
+| Web prod/beta | Rollback de release de Firebase Hosting | Segundos | Release anterior conservado |
+| Cloud Run borrado | `gcloud run services replace <yaml>` con el digest de imagen | ~1 min | YAML + imagen retenidos |
+| Función legacy borrada | Re-deploy desde fuente/configuración archivada | **>2 min** (build) | Fuente y config archivadas |
+
+Por eso el retiro de funciones usa **disable-first**: se quitan del deploy
+config, se observan 14 días y solo después se borran. Durante la ventana, el
+rollback es re-habilitar (segundos). Sin drill de rollback en beta, no hay
+autorización de retiro.
+
+---
+
+## 6. Retiro de servicios — gate de evidencia
+
+**Prohibido retirar sin evidencia de cero dependencias.**
+
+Checklist mínimo:
+
+- [ ] 30 días consecutivos con 0 requests/ejecuciones (Cloud Monitoring).
+- [ ] Sin mutaciones de deploy en 30 días (Cloud Audit Logs).
+- [ ] Fuera del deploy config del repo que lo posee (ej. `firebase.json`).
+- [ ] Sin DNS, domain mapping ni backend de Firebase Hosting.
+- [ ] Sin Scheduler, Pub/Sub, Eventarc, load balancer ni API Gateway.
+- [ ] Sin referencias en repos (grep) ni en documentación.
+- [ ] Owner firma el retiro.
+- [ ] Snapshot: `gcloud run services describe <svc> --format=export` + digest de imagen.
+- [ ] 14 días en modo disable/observación antes del borrado.
+
+### Estado actual
+
+| Candidato | Veredicto |
+|---|---|
+| `ssrtiendalasmotos` | **NO RETIRAR** — web prod Next.js, ~61k exec/30d, DNS `tiendalasmotos.com` |
+| `ssrtiendalasmotosbeta` | **NO RETIRAR** — web beta, ~10.6k exec/30d |
+| `hosting`, `hosting_lasmotos`, `hosting_ssr` | Candidatos legacy nodejs8 (0 exec/30d); quitar primero del repo web |
+| `tiendalasmotos-bot-beta` | Candidato (unhealthy, sin URL, 0 req/30d); falta owner |
+| `tiendalasmotos-web` | Candidato (0 req/30d, min=0); falta owner |
+
+---
+
+## 7. Verificación de esta fase (149)
+
+```bash
+pytest tests/test_infra_service_registry_149.py -q
+bash -n deploy.sh
+yq eval . infra/services.yaml
+```
+
+`yq` se instala con `brew install yq`. Alternativa sin yq:
+
+```bash
+python3 scripts/service_registry.py bot-names
+```
+
+Resultado esperado:
+
+```text
+bot-tiendalasmotos
+bot-tiendalasmotos-beta
 ```
 
 ---
 
-## 📋 Deployment Checklist
+## 8. Incidente 2026-12-01 04:17 UTC (contexto del guardrail)
 
-- [ ] Pull latest code from GitHub (`git pull origin main`)
-- [ ] Verify commit is `89f559a` or later
-- [ ] Run `./deploy.sh` from Cloud Shell
-- [ ] Wait for deployment to complete
-- [ ] Check startup logs for `✅ Memory Service initialized successfully`
-- [ ] Verify Firestore has Capitán Victoria's data
-- [ ] Send test message from `573192564288`
-- [ ] Verify personalized greeting in response
-- [ ] Check logs for `🧠 Prospect data loaded`
-- [ ] Verify Firestore updated with new `ai_summary`
-
----
-
-## 🎓 Next Steps After Deployment
-
-1. **Monitor Logs:**
-   - Watch for memory service activity
-   - Track prospect recognition rate
-   - Monitor summary update success
-
-2. **Test Edge Cases:**
-   - Unknown phone numbers (should create new prospects)
-   - Different phone formats (`+57`, `57`, no prefix)
-   - Data extraction (name, moto interest)
-
-3. **Populate Firestore:**
-   - Add more prospect data for testing
-   - Ensure `celular` field is always without country code
-   - Set `chatbot_status` to `PENDING` for new prospects
+- **Qué pasó:** `ReplaceService` manual sobre `ssrtiendalasmotos` y
+  `ssrtiendalasmotosbeta` con imágenes
+  `bot-tiendalasmotos/{prod,beta}:latest` inexistentes.
+- **Impacto:** ambos servicios quedaron `Ready=False / RevisionFailed`; el
+  sitio siguió arriba porque el 100% del tráfico estaba pinned a la última
+  revisión sana (`00565-yof` / `00824-cag`).
+- **Causa raíz:** destino ambiguo + credenciales humanas con permiso de
+  `run.services.replace` sobre servicios gestionados por Cloud Functions.
+- **Fix estructural:** SSOT `infra/services.yaml` + guardrails offline/runtime
+  de `deploy.sh` + este protocolo.
+- **Pendiente:** restaurar `Ready=True` en ambos `ssr*` con el pipeline oficial
+  de Firebase; alerta de audit log para `ReplaceService` humano sobre `ssr*`.
 
 ---
 
-**Status:** ✅ Code ready for deployment  
-**Next Action:** Deploy from Cloud Shell using instructions above
+## 9. Historial
+
+- La guía anterior (CRM Memory Integration, commit `020c102`) describía un
+  flujo prod-only y quedó reemplazada por este documento. Su contenido sigue
+  disponible en el historial de git.

@@ -1,0 +1,80 @@
+# SSOT de topología de servicios — BOT-INFRA-SERVICE-REGISTRY-149
+#
+# Topología certificada 2+2:
+#   - Bot WhatsApp: 2 servicios Cloud Run (prod + beta).
+#   - Web Next.js:  2 funciones gen2 de Firebase Frameworks (prod + beta).
+#
+# Los servicios ssr* NO son legacy: son el frontend Next.js de tiendalasmotos.com.
+# No se despliegan desde deploy.sh; su owner es el repo web.
+#
+# Si este archivo y cualquier script/documento discrepan, gana este archivo.
+
+version: 1
+project: tiendalasmotos
+region: us-central1
+updated: "2026-12-01"
+
+products:
+  bot:
+    owner: bot
+    deploy_entrypoint: ./deploy.sh
+    guardrail: "deploy.sh solo acepta names de products.bot.environments.*.name y rechaza labels goog-managed-by=cloudfunctions"
+    environments:
+      prod:
+        resource: cloud-run
+        name: bot-tiendalasmotos
+        url: https://bot-tiendalasmotos-mbdlq5hwgq-uc.a.run.app
+        workflow: .github/workflows/deploy.yml
+        min_instances: 0
+        max_instances: 10
+        rollback: traffic-shift
+      beta:
+        resource: cloud-run
+        name: bot-tiendalasmotos-beta
+        url: https://bot-tiendalasmotos-beta-mbdlq5hwgq-uc.a.run.app
+        workflow: .github/workflows/deploy-beta.yml
+        min_instances: 1
+        max_instances: 20
+        rollback: traffic-shift
+
+  web:
+    owner: web
+    managed_by: firebase-frameworks
+    deploy_entrypoint: "repo web (firebase deploy / Firebase Frameworks)"
+    note: "Frontend Next.js de tiendalasmotos.com; NUNCA desplegar desde deploy.sh"
+    environments:
+      prod:
+        resource: cloud-function-gen2
+        name: ssrtiendalasmotos
+        site: tiendalasmotos
+        domain: tiendalasmotos.com
+        rollback: hosting-release-rollback
+      beta:
+        resource: cloud-function-gen2
+        name: ssrtiendalasmotosbeta
+        site: tiendalasmotos-beta
+        rollback: hosting-release-rollback
+
+# Candidatos a retiro. Ninguno se borra sin cumplir el gate de evidencia de
+# cero dependencias (30 días sin tráfico, sin deploy config, sin DNS, owner OK).
+decommission_candidates:
+  - name: tiendalasmotos-bot-beta
+    resource: cloud-run
+    reason: "Huérfano unhealthy desde 2026-07-16; sin URL; 0 requests/30d"
+    status: pending_owner_signoff
+  - name: tiendalasmotos-web
+    resource: cloud-run
+    reason: "Huérfano sin tráfico desde 2026-02-13; 0 requests/30d; min=0"
+    status: pending_owner_signoff
+  - name: hosting
+    resource: cloud-function-gen1
+    reason: "nodejs8; 0 ejecuciones/30d; retirar primero del repo web"
+    status: pending_web_repo
+  - name: hosting_lasmotos
+    resource: cloud-function-gen1
+    reason: "nodejs8; 0 ejecuciones/30d; retirar primero del repo web"
+    status: pending_web_repo
+  - name: hosting_ssr
+    resource: cloud-function-gen1
+    reason: "nodejs8; 0 ejecuciones/30d; retirar primero del repo web"
+    status: pending_web_repo

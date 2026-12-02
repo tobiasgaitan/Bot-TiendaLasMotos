@@ -257,6 +257,123 @@ async def test_whatsapp_handle_message_habeas_data_bypass_interrupt():
 
 
 # ============================================================================
+# BOT-BUILD-PASO1-PRESENTATION-104 — Caso preludio (Variante A)
+# El turno N bloqueado por el gate NO es un turno silencioso: el usuario recibe
+# el PASO 1 completo (preludio) y la infraestructura sella el recibo. Cero
+# cuota ciega, cero interrupt de Habeas, cero fallback humano.
+# ============================================================================
+
+PASO1_PRELUDE = (
+    "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. Qué gusto saludarte.\n"
+    "Ficha Tecnica: TVS Raider 125\n"
+    "Precio: $9.999.000\n"
+    "![TVS Raider 125](https://firebasestorage.googleapis.com/v0/b/tiendalasmotos/o/raider125.png?alt=media)\n"
+    "¿Prefieres compra de contado o a crédito?"
+)
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_paso1_prelude_is_delivered_and_receipted():
+    """
+    DADO: prospecto con moto canónica e intención de crédito SIN recibo de PASO 1.
+    CUANDO: el cerebro devuelve el PASO 1 (gate bloqueó la rama ciega).
+    ENTONCES:
+      - El egreso entrega el preludio completo (imagen + precio + moto + cierre).
+      - La infraestructura marca el recibo `mark_paso1_delivered` (turno N+1 habilitado).
+      - No se dispara HabeasDataBypassInterrupt ni fallback humano.
+    """
+    from app.services import paso1_gate
+
+    paso1_gate.reset_paso1_gate_state()
+    msg_data = {
+        "from": "573192564299",
+        "id": "wamid.text_prelude_104",
+        "type": "text",
+        "text": "Hola, quiero la TVS Raider 125 a crédito",
+        "phone_number_id": "1021779847693778",
+    }
+    background_tasks = BackgroundTasks()
+
+    mock_cerebro = MagicMock()
+    mock_cerebro.pensar_respuesta = AsyncMock(return_value=PASO1_PRELUDE)
+
+    prospect = {
+        "exists": True,
+        "status": "IN_PROGRESS",
+        "chatbot_status": "ACTIVE",
+        "celular": "+573192564299",
+        "nombre": "",
+        "ciudad": "",
+        "forma_pago": "credito",
+        "moto_interest": "TVS Raider 125",
+        "habeas_data_accepted": False,
+    }
+
+    mock_ms = AsyncMock()
+    mock_ms.get_prospect_data = AsyncMock(return_value=dict(prospect))
+    mock_ms.get_chat_history = AsyncMock(return_value=[])
+    mock_ms.generate_and_update_summary = AsyncMock()
+    mock_ms.save_message = AsyncMock()
+    mock_ms.create_prospect_if_missing = AsyncMock()
+    mock_ms.update_last_interaction = AsyncMock()
+    mock_ms.transition_to_in_progress = AsyncMock()
+    mock_ms.update_prospect_moto_interest = AsyncMock()
+    mock_ms.mark_paso1_delivered = AsyncMock(return_value=True)
+
+    mock_catalog = MagicMock()
+    mock_catalog.search = MagicMock(return_value=[])
+    mock_catalog.search_items = MagicMock(return_value=[])
+    mock_catalog.get_all_items = MagicMock(return_value=[])
+    mock_catalog._items = []
+
+    mock_judge = AsyncMock()
+    mock_judge.analyze_response = AsyncMock(return_value=(True, ""))
+
+    mock_egress = AsyncMock(return_value=True)
+    mock_wa_service = AsyncMock()
+
+    with patch("app.routers.whatsapp.db", MagicMock(project="tiendalasmotos")), \
+         patch("app.routers.whatsapp.message_buffer") as mock_buffer, \
+         patch("app.routers.whatsapp.config_loader", MagicMock()), \
+         patch("app.routers.whatsapp.catalog_service", mock_catalog), \
+         patch("app.routers.whatsapp.config_service", MagicMock()), \
+         patch("app.routers.whatsapp.judge_service", mock_judge), \
+         patch("app.routers.whatsapp.memory_service_module") as mock_mem_module, \
+         patch("app.routers.whatsapp._send_whatsapp_message") as mock_send_wa, \
+         patch("app.routers.whatsapp.CerebroIA", return_value=mock_cerebro), \
+         patch("app.routers.whatsapp._process_and_send_egress_message", mock_egress), \
+         patch("app.services.whatsapp_service.whatsapp_service", mock_wa_service):
+
+        mock_buffer.add_message = AsyncMock(return_value=True)
+        mock_buffer.clear_messages = AsyncMock()
+        mock_buffer.debounce_seconds = 0
+        mock_buffer.is_task_active = MagicMock(return_value=True)
+        mock_buffer.get_aggregated_message = AsyncMock(return_value=None)
+        mock_buffer.clear_buffer = AsyncMock()
+        mock_mem_module.memory_service = mock_ms
+
+        await _handle_message_background(msg_data, background_tasks)
+
+    egress_text = str(mock_egress.call_args.args[1])
+    assert "Juan Pablo" in egress_text, "El preludio debe presentar a Juan Pablo."
+    assert "$9.999.000" in egress_text, "El preludio debe incluir el precio."
+    assert "Ficha Tecnica:" in egress_text, "El preludio debe incluir la ficha canónica."
+    assert "TVS Raider 125" in egress_text, "El preludio debe nombrar la moto."
+    assert "![" in egress_text, "El preludio debe incluir la imagen de la moto."
+
+    mock_ms.mark_paso1_delivered.assert_awaited_once()
+    receipt_kwargs = mock_ms.mark_paso1_delivered.call_args.kwargs
+    assert receipt_kwargs["moto"] == "TVS Raider 125"
+
+    mock_send_wa.assert_not_called()
+    for call in mock_ms.set_human_help_status.call_args_list:
+        if len(call[0]) >= 2:
+            assert call[0][1] is not True, "El gate no debe degradar a handoff humano."
+
+    paso1_gate.reset_paso1_gate_state()
+
+
+# ============================================================================
 # BOT-AUDIT-ETAPA5-ZSF-001 — Tests de caracterización: helpers de parsing Meta
 # Certifican: (a) fallback intacto (False/None), (b) logger.exception invocado
 # ante payloads malformados, (c) happy path sin logging de excepción.

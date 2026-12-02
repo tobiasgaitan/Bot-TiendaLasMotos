@@ -38,6 +38,24 @@ def _filled(data: dict[str, Any], key: str) -> bool:
     return bool(str(data.get(key) or "").strip())
 
 
+def _contract_row_value(data: dict[str, Any]) -> Optional[Any]:
+    """Réplica de ai_brain._contract_row_value (BOT-BUILD-SCORING-TOOLPATH-103)."""
+    explicit = data.get("contrato")
+    if explicit is not None and str(explicit).strip():
+        return explicit
+    ocupacion = str(data.get("ocupacion") or "").strip()
+    if not ocupacion:
+        return None
+    lowered = ocupacion.lower()
+    contract_tokens = (
+        "indefinid", "fijo", "obra", "termino", "término",
+        "contrato", "independiente", "informal", "desempleado",
+    )
+    if any(token in lowered for token in contract_tokens):
+        return ocupacion
+    return None
+
+
 def evaluate_profiling_matrix(
     prospect_data: Optional[dict[str, Any]],
 ) -> tuple[list[tuple[str, Optional[Any]]], Optional[str]]:
@@ -52,7 +70,7 @@ def evaluate_profiling_matrix(
 
     rows = [
         ("Ocupación", data.get("ocupacion") if _filled(data, "ocupacion") else None),
-        ("Contrato", data.get("ocupacion") if _filled(data, "ocupacion") else None),
+        ("Contrato", _contract_row_value(data)),
         ("Ingresos", data.get("ingresos_mensuales") if _filled(data, "ingresos_mensuales") else None),
         ("Reportes Datacrédito", data.get("datacredito") if _filled(data, "datacredito") else None),
         ("Gastos mensuales", data.get("gastos_mensuales") if _filled(data, "gastos_mensuales") else None),
@@ -131,17 +149,17 @@ def build_user_turn_message(prospect_data: dict[str, Any], user_text: str) -> st
 
 # Secuencia canónica de 8 turnos P3-EXT.
 #
-# Nota de alineación con producción: el checklist marca Contrato como CAPTURADO
-# cuando ocupacion tiene valor (EXTRACTION_SCHEMA fusiona ambos datos). Por eso
-# el turno 1 captura Ocupación+Contrato y el turno 2 pide Ingresos. El turno 8
-# representa la respuesta del usuario al dato 8 con la matriz ya COMPLETA; el
-# asistente debe invocar calculate_credit_score.
+# RE-PIN [BOT-BUILD-SCORING-TOOLPATH-103]: 'Contrato' es un campo de primera
+# clase. El turno 1 aporta ocupación + contrato EXPLÍCITOS en la misma frase
+# ("empleado con contrato indefinido"), de modo que la matriz sigue cubriendo
+# 8 filas en 8 turnos y el turno 8 conserva su rol de CIERRE. No se infiere
+# contrato desde "empleado": el contrato viaja como dato declarado.
 TURNS = [
     {
         "variant": 1,
         "field": "Ocupación",
-        "user_text": "Soy empleado.",
-        "captures": {"ocupacion": "Empleado"},
+        "user_text": "Soy empleado con contrato indefinido.",
+        "captures": {"ocupacion": "Empleado", "contrato": "Indefinido"},
     },
     {
         "variant": 2,

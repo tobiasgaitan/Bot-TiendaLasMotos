@@ -17,6 +17,11 @@ class TestCompetitorProtocol(unittest.TestCase):
         self.cerebro = CerebroIA()
         # Mocking config_loader to avoid Firestore calls
         self.cerebro.config_loader = MockConfigLoader()
+        self.cerebro._config_loader = MockConfigLoader()
+        # [BOT-BUILD-PASO1-PRESENTATION-104] Aislamiento del techo de rebotes
+        # del gate PASO 1 entre casos del mismo proceso.
+        from app.services import paso1_gate
+        paso1_gate.reset_paso1_gate_state()
 
     def test_determine_phase_blocks_competitor(self):
         """Verifica que el funnel NO avance a Fase 2 si hay una marca de competencia."""
@@ -41,7 +46,10 @@ class TestCompetitorProtocol(unittest.TestCase):
             "moto_interest": "TVS Apache 160",
             "moto_confirmada": True,
             "forma_pago": "credito",
-            "interest_confirmed_in_alternative": False
+            "interest_confirmed_in_alternative": False,
+            # [BOT-BUILD-PASO1-PRESENTATION-104] PASO 1 ya entregado.
+            "paso1_delivered_at": "2026-01-01T00:00:00Z",
+            "paso1_delivered_moto": "TVS Apache 160",
         }
         
         phase = self.cerebro._determine_funnel_phase(prospect_data)
@@ -55,7 +63,10 @@ class TestCompetitorProtocol(unittest.TestCase):
             "moto_interest": "NKD 125", # Competencia
             "moto_confirmada": True,
             "forma_pago": "credito",
-            "interest_confirmed_in_alternative": True # Confirmado interés en alternativa
+            "interest_confirmed_in_alternative": True, # Confirmado interés en alternativa
+            # [BOT-BUILD-PASO1-PRESENTATION-104] PASO 1 ya entregado.
+            "paso1_delivered_at": "2026-01-01T00:00:00Z",
+            "paso1_delivered_moto": "NKD 125",
         }
         
         phase = self.cerebro._determine_funnel_phase(prospect_data)

@@ -100,7 +100,11 @@ PHASE2_PROSPECT = {
     "moto_confirmada": True,
     "moto_interest": "Raider 125",
     "forma_pago": "credito",
-    "habeas_data_accepted": False
+    "habeas_data_accepted": False,
+    # [BOT-BUILD-PASO1-PRESENTATION-104] Recibo del PASO 1: el PASO 2 ciego
+    # solo se dispara en el turno N+1, tras presentar imagen + precio + moto.
+    "paso1_delivered_at": "2026-01-01T00:00:00Z",
+    "paso1_delivered_moto": "Raider 125",
 }
 
 

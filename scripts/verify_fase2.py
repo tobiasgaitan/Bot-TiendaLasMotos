@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 sys.path.append(os.getcwd())
 
 from app.services.scoring_service import ScoringService
-from app.services.finance import MotorFinanciero
+from app.services.financial_service import FinancialService
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
@@ -55,16 +55,29 @@ def test_finance_integration():
     mock_loader.get_financial_config.return_value = {"tasa_nmv_banco": 1.5, "tasa_nmv_fintech": 2.5}
     mock_loader.get_partners_config.return_value = {"link_brilla": "http://brilla.com"}
     
-    motor = MotorFinanciero(db=MagicMock(), config_loader=mock_loader)
-    
+    motor = FinancialService()
+    motor._config_service = mock_loader
+
     # Test Evaluation - Bank
-    res_bank = motor.evaluar_perfil("Indefinido", "Al día", "3 millones")
+    res_bank = motor.evaluate_profile(
+        {
+            "ocupacion_y_contrato": "Indefinido",
+            "historial_datacredito": "Al día",
+            "ingresos_demostrables": "3 millones",
+        }
+    )
     logger.info(f"Bank Result: {res_bank['strategy']} - {res_bank['entity']}")
     assert res_bank["strategy"] == "BANCO"
     assert res_bank["requires_aval"] is False
-    
+
     # Test Evaluation - Brilla
-    res_brilla = motor.evaluar_perfil("Informal", "Reportado", "1 SMLV")
+    res_brilla = motor.evaluate_profile(
+        {
+            "ocupacion_y_contrato": "Informal",
+            "historial_datacredito": "Reportado",
+            "ingresos_demostrables": "1 SMLV",
+        }
+    )
     logger.info(f"Brilla Result: {res_brilla['strategy']} - {res_brilla['entity']}")
     assert res_brilla["strategy"] == "BRILLA"
     

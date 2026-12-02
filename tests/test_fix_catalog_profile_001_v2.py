@@ -235,6 +235,11 @@ async def test_fixb_identity_rule_verbatim_outside_phase3():
         "nombre": "Ana",
         "forma_pago": "credito",
         "moto_interest": "TVS SPORT 100 ELS",
+        # [BOT-BUILD-PASO1-PRESENTATION-104] El PASO 2 exige recibo del PASO 1
+        # (Variante A); sin él el turno se quedaría en PHASE_1 y este pin de
+        # PHASE_2 no ejercitaría la regla de identidad.
+        "paso1_delivered_at": "2026-01-01T00:00:00Z",
+        "paso1_delivered_moto": "TVS SPORT 100 ELS",
     }
     prompts2 = []
 

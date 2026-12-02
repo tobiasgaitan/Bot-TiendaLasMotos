@@ -48,7 +48,17 @@ def _block_sockets():
 # orden literal futura que modifique C4.
 # ---------------------------------------------------------------------------
 _C4_PINNED_HASHES: dict[str, str] = {
-    "app/services/ai_brain.py": "e93a87b82949c7af3d2077a6a447dae30936f280aa2bc91d59d2f81ce0f3c9e3",
+    # [BOT-BUILD-SCORING-TOOLPATH-103] Hash actualizado bajo el waiver C4 que
+    # autoriza las 7 ediciones aditivas de contrato/ingresos en ai_brain.py.
+    # [BOT-BUILD-PASO1-PRESENTATION-104] Hash re-pineado bajo el waiver C4 que
+    # autoriza el gate de PASO 1 (import de `paso1_gate`, mandato determinista,
+    # gate en `_determine_funnel_phase`, doble gate de la rama ciega y metadata
+    # de traza `funnel_phase`/`paso1_delivered`). Sin cambios en prompts.py ni
+    # personality.json.
+    # [BOT-INFRA-TAG-DYNAMIC-151] Re-pin bajo la orden literal acotada: el tag
+    # de Langfuse pasa de 'hotfix-v2.5' a `os.getenv("APP_VERSION", "unknown")`
+    # (1 línea, sin cambios en lógica comercial).
+    "app/services/ai_brain.py": "f472efbd3808c650759e12f649190847996303b91b068750d6d190ae45c00762",
     "app/core/prompts.py": "4df9d72898dbe9c11e4425674233cd84d789bc0e113cf7fb87920f415416505e",
     "app/core/personality.json": "c10df9d243498528437a101f0705244388d9e416268017787db94c317df539e3",
 }

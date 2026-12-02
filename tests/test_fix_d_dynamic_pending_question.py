@@ -6,6 +6,13 @@ actual de la matriz y retornar dinámicamente el texto exacto del
 <siguiente_pendiente> del checklist determinista (mapa canónico de 8 entradas),
 erradicando la pregunta genérica hardcoded.
 
+RE-PIN DELIBERADO [BOT-BUILD-SCORING-TOOLPATH-103]: 'Contrato' deja de ser un
+alias de `ocupacion` y pasa a ser un campo de primera clase (`contrato`). El
+paramétrico ahora cubre las 8 filas de forma independiente y el invariante
+"Contrato nunca es el primero" se reemplaza por la semántica correcta:
+`ocupacion='Empleado'` NO captura contrato (regla de no-inferencia), mientras
+que `ocupacion='Independiente'` sí lo captura (señal explícita).
+
 - T1: paramétrico 8×N — para cada dato de la matriz, con todos los anteriores
   capturados, la pregunta retornada es EXACTAMENTE la del mapa canónico.
 - T2: contrato COMPLETO → "" (el freno FAQ emite el mandato de cierre de fase).
@@ -26,9 +33,10 @@ from app.services.ai_brain import CerebroIA
 PHASE_3 = "PHASE_3_CREDIT_PROFILING"
 
 # Campo CRM que llena cada fila de la matriz (paridad con _evaluate_profiling_matrix).
+# [BOT-BUILD-SCORING-TOOLPATH-103] 'Contrato' tiene campo propio (`contrato`).
 ROW_FIELD = {
     "Ocupación": "ocupacion",
-    "Contrato": "ocupacion",  # filas 1-2 comparten campo (EXTRACTION_SCHEMA fusiona)
+    "Contrato": "contrato",
     "Ingresos": "ingresos_mensuales",
     "Reportes Datacrédito": "datacredito",
     "Gastos mensuales": "gastos_mensuales",
@@ -55,10 +63,8 @@ def _prospect_with_prior_rows_filled(target_label: str) -> dict:
 # T1 — Paramétrico: el <siguiente_pendiente> determina la pregunta exacta
 # ---------------------------------------------------------------------------
 
-# La fila "Contrato" comparte campo con "Ocupación": nunca puede ser el primer
-# pendiente (si ocupacion falta, el primer pendiente es Ocupación). Se excluye del
-# paramétrico y se cubre con un test de invariante dedicado.
-REACHABLE_LABELS = [l for l in EXPECTED_QUESTIONS if l != "Contrato"]
+# Las 8 filas son independientes desde el re-pin 103 (Contrato first-class).
+REACHABLE_LABELS = list(EXPECTED_QUESTIONS)
 
 
 @pytest.mark.parametrize("label", REACHABLE_LABELS)
@@ -72,14 +78,26 @@ def test_pending_question_matches_canonical_map(label):
     )
 
 
-def test_contrato_never_first_pending_invariant():
-    """Filas 1-2 comparten `ocupacion`: si falta, el primer pendiente es Ocupación;
-    si está, ambas filas quedan CAPTURADAS. 'Contrato' jamás es <siguiente_pendiente>."""
+def test_contrato_first_class_and_no_inference():
+    """[BOT-BUILD-SCORING-TOOLPATH-103] Re-pin del invariante obsoleto:
+    - 'Empleado' NO infiere contrato (regla de no-inferencia).
+    - 'Independiente' SÍ captura contrato (señal explícita en ocupación).
+    - `contrato` explícito captura la fila sin tocar ocupación."""
     cerebro = CerebroIA()
+
     _, next_empty = cerebro._evaluate_profiling_matrix({})
     assert next_empty == "Ocupación"
-    _, next_filled = cerebro._evaluate_profiling_matrix({"ocupacion": "Empleado"})
-    assert next_filled == "Ingresos"
+
+    _, next_empleado = cerebro._evaluate_profiling_matrix({"ocupacion": "Empleado"})
+    assert next_empleado == "Contrato", "Empleado no debe inferir un contrato"
+
+    _, next_independiente = cerebro._evaluate_profiling_matrix({"ocupacion": "Independiente"})
+    assert next_independiente == "Ingresos", "Independiente sí captura contrato"
+
+    _, next_explicit = cerebro._evaluate_profiling_matrix(
+        {"ocupacion": "Empleado", "contrato": "Indefinido"}
+    )
+    assert next_explicit == "Ingresos"
 
 
 def test_none_prospect_data_asks_first_row():

@@ -18,6 +18,7 @@ from app.core.exceptions import HabeasDataBypassInterrupt
 from app.services.credit_faq_taxonomy import is_abstract_credit_faq, classify_credit_turn, TurnIntent
 from app.services.faq_service import get_faq_answer, get_location_info
 from app.services.scoring_service import is_gas_affirmative
+from app.services import paso1_gate
 from app.services.genai_client_service import format_gemini_error_structured
 from app.services.llm_client_service import get_shared_llm_client, get_active_model_id
 
@@ -26,6 +27,23 @@ logger = logging.getLogger(__name__)
 # [BOT-BUILD-C29-075 / R2] Detector normalizado de mencion SOAT para
 # idempotencia del anchor; cubre variantes de casing/puntuacion del modelo.
 _SOAT_MENTION_RE = re.compile(r"\bsoat\b", re.IGNORECASE)
+
+# [BOT-BUILD-PASO1-PRESENTATION-104] Mandato determinista que reemplaza la
+# cuota ciega + interrupt de Habeas cuando el prospecto aún NO recibió el PASO 1.
+# Se inyecta como function_response de calculate_credit_score para que el LLM
+# complete el contrato de presentación en este mismo turno (Variante A: el
+# PASO 2 se dispara en el turno N+1, tras la respuesta del usuario al PASO 1).
+_PASO1_GATE_MANDATE = (
+    "[SISTEMA — CONTRATO DE PASO 1 (MÁXIMA PRIORIDAD)] El prospecto AÚN NO ha "
+    "recibido el PASO 1 de presentación. Está PROHIBIDO calcular cuota, simular "
+    "financiación o pedir Habeas Data en este turno. Tu única acción permitida es "
+    "ejecutar el PASO 1 completo: 1) saludo cálido y presentación como Juan Pablo, "
+    "asesor de Tienda Las Motos; 2) recomienda la moto de interés con su imagen "
+    "Markdown ![Modelo](URL), su precio exacto con '$' y la línea literal "
+    "'Ficha Tecnica: <modelo>'; 3) cierra con una pregunta abierta de perfilamiento. "
+    "El PASO 2 (cuota + Habeas Data) se ejecutará en el siguiente turno, cuando el "
+    "usuario responda al PASO 1."
+)
 
 # Use the new unified google-genai SDK
 try:
@@ -102,6 +120,10 @@ EXTRACTION_SCHEMA = {
                 "ocupacion": {
                     "type": "STRING",
                     "description": "Ocupación o tipo de contrato laboral si se mencionó (ej. Empleado, Independiente, Estudiante, Pensionado)."
+                },
+                "contrato": {
+                    "type": "STRING",
+                    "description": "Tipo de contrato laboral SOLO si se mencionó explícitamente (ej. Indefinido, Término fijo, Obra labor, Prestación de servicios). PROHIBIDO inferirlo de la ocupación: si dice 'empleado' sin especificar contrato, dejar vacío."
                 },
                 "datacredito": {
                     "type": "STRING",
@@ -199,8 +221,13 @@ BLIND_CREDIT_DEFAULTS: Dict[str, str] = {
 # Aliases consultados (además de la llave canónica) antes de inyectar un default,
 # para no pisar valores ya presentes en f_args (variantes del LLM) o en el CRM.
 _BLIND_CREDIT_ALIASES: Dict[str, tuple] = {
-    "ocupacion_y_contrato": ("ocupacion",),
+    # [BOT-BUILD-SCORING-TOOLPATH-103] `contrato` como llave de primera clase:
+    # si el LLM/CRM ya la trae, no se inyecta el default de ocupación.
+    "ocupacion_y_contrato": ("ocupacion", "contrato"),
     "historial_datacredito": ("datacredito",),
+    # El CRM persiste el ingreso en `ingresos_mensuales`. Sin este alias, el
+    # default "SMLV" pisaría un ingreso real ya capturado.
+    "ingresos_demostrables": ("ingresos_mensuales", "ingresos", "income"),
 }
 
 
@@ -526,6 +553,31 @@ class CerebroIA:
         "Plan celular": "¿Tienes plan celular a tu nombre?",
     }
 
+    def _contract_row_value(self, data: Dict[str, Any]) -> Optional[Any]:
+        """
+        [BOT-BUILD-SCORING-TOOLPATH-103] Valor de la fila 'Contrato' de la matriz.
+
+        Fuente primaria: campo de primera clase `contrato`. Fallback legacy:
+        `ocupacion` cuando contiene una señal explícita de contrato (datos
+        históricos donde EXTRACTION_SCHEMA fusionaba ambos). 'Empleado' solo
+        NO cuenta como contrato capturado (regla de no-inferencia).
+        """
+        explicit = data.get("contrato")
+        if explicit is not None and str(explicit).strip():
+            return explicit
+
+        ocupacion = str(data.get("ocupacion") or "").strip()
+        if not ocupacion:
+            return None
+        lowered = ocupacion.lower()
+        contract_tokens = (
+            "indefinid", "fijo", "obra", "termino", "término",
+            "contrato", "independiente", "informal", "desempleado",
+        )
+        if any(token in lowered for token in contract_tokens):
+            return ocupacion
+        return None
+
     def _evaluate_profiling_matrix(self, prospect_data: Optional[Dict[str, Any]]) -> Tuple[List[Tuple[str, Optional[Any]]], Optional[str]]:
         """
         [BOT-BUILD-FIX-D-DYNAMIC-PENDING-QUESTION] SSOT compartido del estado de
@@ -549,7 +601,7 @@ class CerebroIA:
 
         rows = [
             ("Ocupación", data.get("ocupacion") if _filled("ocupacion") else None),
-            ("Contrato", data.get("ocupacion") if _filled("ocupacion") else None),
+            ("Contrato", self._contract_row_value(data)),
             ("Ingresos", data.get("ingresos_mensuales") if _filled("ingresos_mensuales") else None),
             ("Reportes Datacrédito", data.get("datacredito") if _filled("datacredito") else None),
             ("Gastos mensuales", data.get("gastos_mensuales") if _filled("gastos_mensuales") else None),
@@ -633,7 +685,8 @@ class CerebroIA:
 
         Mapeo de la matriz (prompts.py <MATRIZ_PERFILAMIENTO>):
           1. Ocupación  ← ocupacion
-          2. Contrato   ← ocupacion (el EXTRACTION_SCHEMA fusiona ambos datos)
+          2. Contrato   ← contrato (campo de primera clase; fallback legacy:
+                          ocupacion con señal explícita de contrato)
           3. Ingresos   ← ingresos_mensuales (FIX-4A)
           4. Datacrédito ← datacredito
           5. Gastos     ← gastos_mensuales (FIX-4A)
@@ -1032,7 +1085,7 @@ La FAQ no avanza el embudo. {one_shot}
         
         return any(re.search(pattern, text.lower()) for pattern in profiling_patterns)
 
-    def _determine_funnel_phase(self, prospect_data: Optional[Dict[str, Any]], history: List[Any] = None) -> str:
+    def _determine_funnel_phase(self, prospect_data: Optional[Dict[str, Any]], history: List[Any] = None, *, count_block: bool = False) -> str:
         """
         Deterministic state machine for funnel phase allocation.
         The parent document (prospect_data) is the primary source of truth;
@@ -1130,6 +1183,35 @@ La FAQ no avanza el embudo. {one_shot}
         credit_intent = is_credit or is_financial_intent or bool(prospect_data.get("habeas_data_accepted"))
         
         if credit_intent and has_canonical_moto:
+            # [BOT-BUILD-PASO1-PRESENTATION-104] Contrato de PASO 1: el PASO 2
+            # (cuota ciega + Habeas) solo se dispara en el turno N+1, después
+            # de que el usuario respondió al PASO 1. Sin recibo (ni exención
+            # legacy ni evidencia histórica) el turno permanece en PHASE_1.
+            if not paso1_gate.paso1_satisfied(
+                prospect_data, history, config_loader=self._config_loader
+            ):
+                _gate_phone = prospect_data.get("phone") or prospect_data.get("id", "unknown")
+                _gate_moto = prospect_data.get("moto_interest", "")
+                if count_block:
+                    blocks, _ = paso1_gate.register_block(_gate_phone, _gate_moto)
+                else:
+                    blocks = paso1_gate.get_block_count(_gate_phone)
+                max_blocks = paso1_gate.get_max_blocks()
+                if blocks > max_blocks:
+                    # Techo de rebotes: degradar a la ruta legacy (no perder lead).
+                    logger.warning(
+                        f"[PASO1-GATE] phase_degraded phone={_gate_phone} "
+                        f"moto={_gate_moto!r} blocks={blocks} max={max_blocks} "
+                        f"reason=rebote_ceiling"
+                    )
+                else:
+                    logger.info(
+                        f"[PASO1-GATE] phase_blocked phone={_gate_phone} "
+                        f"moto={_gate_moto!r} blocks={blocks} max={max_blocks} "
+                        f"reason=no_paso1_receipt"
+                    )
+                    return "PHASE_1_PROFILING"
+
             is_accepted = bool(prospect_data.get("habeas_data_accepted"))
             is_sent = bool(prospect_data.get("habeas_data_accepted_sent"))
             
@@ -1214,7 +1296,7 @@ La FAQ no avanza el embudo. {one_shot}
         start_pcc = time.monotonic()
         forced_instruction = None
         forced_temp = None
-        turn_phase = self._determine_funnel_phase(prospect_data, history)
+        turn_phase = self._determine_funnel_phase(prospect_data, history, count_block=True)
 
         # [BOT-PONYTAIL-200] Defensive initialization of parallel Ponytail state
         # Ensures keys exist without altering existing CRM fields or greeting logic
@@ -1235,9 +1317,10 @@ La FAQ no avanza el embudo. {one_shot}
                 langfuse_context.update_current_trace(
                     user_id=_phone,
                     session_id=_session,
-                    tags=[_phase, "juan_pablo_agent", "hotfix-v2.5"],
+                    tags=[_phase, "juan_pablo_agent", os.getenv("APP_VERSION", "unknown")],
                     metadata={
                         "funnel_phase": _phase,
+                        "paso1_delivered": paso1_gate.is_paso1_delivered(prospect_data, history),
                         "nombre": prospect_data.get("nombre", "desconocido"),
                         "ciudad": prospect_data.get("ciudad", ""),
                         "moto_interest": prospect_data.get("moto_interest", ""),
@@ -1686,6 +1769,10 @@ REGLAS ESTRICTAS DE USO:
                         "ocupacion_y_contrato": {
                             "type": "string",
                             "description": "Ocupación y tipo de contrato. Mapeo estricto: Si dice 'informal', 'rebusque', 'cuenta propia', o 'negocio', MÁPEALO a 'Independiente'. Si dice 'empleado', 'trabajo en', 'mensajero' (con empresa), MÁPEALO a 'Empleado fijo'. De lo contrario, extrae la intención más cercana."
+                        },
+                        "contrato": {
+                            "type": "string",
+                            "description": "Tipo de contrato SOLO si el usuario lo dijo explícitamente (Indefinido, Término fijo, Obra labor, Prestación de servicios). PROHIBIDO inferirlo de la ocupación: 'empleado' NO es 'fijo'."
                         },
                         "ingresos_demostrables": {
                             "type": "string",
@@ -2961,8 +3048,14 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         # Mapear la llamada síncrona/bloqueante usando await (asyncio.to_thread) hacia calculate_score y determine_strategy
                                         # de ScoringService, respetando las llaves del EXTRACTION_SCHEMA de Firestore ('ocupacion', 'datacredito')
                                         ocupacion_val = f_args.get("ocupacion") or f_args.get("ocupacion_y_contrato") or (prospect_data or {}).get("ocupacion", "")
+                                        contrato_val = f_args.get("contrato") or (prospect_data or {}).get("contrato", "")
                                         datacredito_val = f_args.get("datacredito") or f_args.get("historial_datacredito") or (prospect_data or {}).get("datacredito", "")
-                                        ingresos_val = str(f_args.get("ingresos_demostrables") or (prospect_data or {}).get("ingresos_demostrables", ""))
+                                        ingresos_val = str(
+                                            f_args.get("ingresos_demostrables")
+                                            or f_args.get("ingresos_mensuales")
+                                            or (prospect_data or {}).get("ingresos_demostrables")
+                                            or (prospect_data or {}).get("ingresos_mensuales", "")
+                                        )
                                         plan_celular_val = f_args.get("plan_celular") or (prospect_data or {}).get("plan_celular", "No")
                                         tiene_gas_val = f_args.get("tiene_gas_natural", False) or (prospect_data or {}).get("tiene_gas_natural", False)
                                         mora_y_paz_val = f_args.get("mora_y_paz_salvo", "") or (prospect_data or {}).get("mora_y_paz_salvo", "")
@@ -2972,7 +3065,8 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                             ocupacion_y_contrato=ocupacion_val,
                                             historial_datacredito=datacredito_val,
                                             ingresos_demostrables=ingresos_val,
-                                            plan_celular=plan_celular_val
+                                            plan_celular=plan_celular_val,
+                                            contrato=contrato_val or None,
                                         )
 
                                         strategy_info = await asyncio.to_thread(
@@ -3027,7 +3121,11 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         # Legacy call to evaluate_profile (keeps tests/mocks passing perfectly)
                                         res = self.motor_financiero.evaluate_profile(
                                             ocupacion_y_contrato=f_args.get("ocupacion_y_contrato", ""),
-                                            ingresos_demostrables=f_args.get("ingresos_demostrables", ""),
+                                            contrato=f_args.get("contrato") or (prospect_data or {}).get("contrato", ""),
+                                            ingresos_demostrables=(
+                                                f_args.get("ingresos_demostrables")
+                                                or f_args.get("ingresos_mensuales", "")
+                                            ),
                                             historial_datacredito=f_args.get("historial_datacredito", ""),
                                             mora_y_paz_salvo=f_args.get("mora_y_paz_salvo", ""),
                                             gastos_vivienda=f_args.get("gastos_vivienda", ""),
@@ -3144,6 +3242,26 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         )
                                 elif is_accepted and not self.motor_financiero:
                                     credit_res = "Error: Motor financiero no conectado."
+                                elif not paso1_gate.paso1_satisfied(
+                                    prospect_data, history, config_loader=self._config_loader
+                                ):
+                                    # [BOT-BUILD-PASO1-PRESENTATION-104] Gate de la rama
+                                    # ciega: sin recibo de PASO 1 no hay cuota ni interrupt
+                                    # de Habeas. Se devuelve el mandato determinista para que
+                                    # el LLM complete la presentación en este turno.
+                                    _gate_phone = (prospect_data or {}).get("phone") or (prospect_data or {}).get("id", "unknown")
+                                    _gate_moto = (prospect_data or {}).get("moto_interest", "")
+                                    logger.warning(
+                                        f"[PASO1-GATE] blind_branch_blocked phone={_gate_phone} "
+                                        f"moto={_gate_moto!r} reason=no_paso1_receipt"
+                                    )
+                                    if prospect_data is not None:
+                                        prospect_data["_credit_tool_rejected_this_turn"] = True
+                                    response_parts.append(types.Part.from_function_response(
+                                        name="calculate_credit_score",
+                                        response={"result": _PASO1_GATE_MANDATE},
+                                    ))
+                                    continue
                                 else:
                                     # --- RAMA CIEGA: Sin Habeas Data → simulación ciega + HabeasDataBypassInterrupt ---
                                     # [BOT-BRAIN-FINANCE-086] Flujo lineal directo (elimina colisión PermissionError)
@@ -3210,7 +3328,26 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                 credit_res = "Error calculando el crédito."
 
                             is_accepted = (prospect_data or {}).get("habeas_data_accepted") is True
-                            if not is_accepted:
+                            if not is_accepted and not paso1_gate.paso1_satisfied(
+                                prospect_data, history, config_loader=self._config_loader
+                            ):
+                                # [BOT-BUILD-PASO1-PRESENTATION-104] Segundo gate de la
+                                # rama ciega (bloque post-handler): sin recibo de PASO 1
+                                # no se emite cuota ni se interrumpe por Habeas.
+                                _gate_phone = (prospect_data or {}).get("phone") or (prospect_data or {}).get("id", "unknown")
+                                _gate_moto = (prospect_data or {}).get("moto_interest", "")
+                                logger.warning(
+                                    f"[PASO1-GATE] blind_branch_blocked phone={_gate_phone} "
+                                    f"moto={_gate_moto!r} reason=no_paso1_receipt"
+                                )
+                                if prospect_data is not None:
+                                    prospect_data["_credit_tool_rejected_this_turn"] = True
+                                response_parts.append(types.Part.from_function_response(
+                                    name="calculate_credit_score",
+                                    response={"result": _PASO1_GATE_MANDATE},
+                                ))
+                                continue
+                            elif not is_accepted:
                                 # [CORRECCIÓN QUIRÚRGICA: PASO 4 CON EMOJI INMUTABLE 👍]
                                 _phone = (prospect_data or {}).get("phone") or (prospect_data or {}).get("id", "unknown")
                                 logger.warning(f"SECURITY ALERT [Habeas Data Gate]: Financial profiling without consent. Phone: {_phone}")

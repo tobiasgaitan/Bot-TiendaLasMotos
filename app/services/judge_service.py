@@ -12,7 +12,7 @@ from typing import Dict, Any, Optional, List, Tuple
 from datetime import datetime
 
 from app.services.financial_service import financial_service
-from app.services.scoring_service import scoring_service
+from app.services.scoring_service import scoring_service, SCORING_MODEL_VERSION
 from app.core.config import settings
 from app.services.llm_client_service import get_shared_llm_client, get_active_model_id
 
@@ -356,6 +356,22 @@ class JudgeService:
             except Exception as e:
                 logger.exception(f"❌ [C6] Error recomputando score: {e}")
                 return True, ""
+
+        # [BOT-BUILD-SCORING-TOOLPATH-103 / OBL-103-A] [SCORE-DRIFT] solo para
+        # documentos sellados post-deploy con la versión vigente del modelo.
+        # Los docs legacy (sin marca) quedan exentos para no generar ruido.
+        if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool):
+            persisted_version = prospect_data.get("scoring_model_version")
+            if persisted_version == SCORING_MODEL_VERSION:
+                try:
+                    recomputed, _ = scoring_service.score_from_prospect_data(prospect_data)
+                    if int(recomputed) != int(score):
+                        logger.warning(
+                            f"[SCORE-DRIFT] persisted={score} recomputed={recomputed} "
+                            f"model_version={persisted_version}"
+                        )
+                except Exception as e:
+                    logger.exception(f"❌ [SCORE-DRIFT] Error recomputando score: {e}")
 
         # 2. Gas: dato crudo tal como lo recibe resolve_cierre_route.
         tiene_gas_natural = prospect_data.get("tiene_gas_natural") or prospect_data.get("has_gas_natural")

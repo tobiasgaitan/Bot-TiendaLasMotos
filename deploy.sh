@@ -1,9 +1,52 @@
 #!/bin/bash
+# [BOT-INFRA-DEPLOY-ALIGN-148] Default = entorno de validación (beta):
+# el webhook de Meta y .github/workflows/deploy-beta.yml apuntan a beta.
+# Producción exige override EXPLÍCITO: DEPLOY_SERVICE=bot-tiendalasmotos ./deploy.sh
+SERVICE="${DEPLOY_SERVICE:-bot-tiendalasmotos-beta}"
+echo "🎯 Target service: $SERVICE"
+
+# [BOT-INFRA-SERVICE-REGISTRY-149] Guardrail offline: el destino debe ser un
+# bot canónico de infra/services.yaml. Esto bloquea el incidente 2026-12-01
+# 04:17 UTC (deploy de imágenes bot a ssr*, que son el frontend Next.js).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if ! BOT_NAMES="$(python3 "$SCRIPT_DIR/scripts/service_registry.py" bot-names 2>/dev/null)"; then
+  echo "🚫 [DEPLOY-GUARD] No se pudo leer $SCRIPT_DIR/infra/services.yaml. Abortando." >&2
+  exit 2
+fi
+
+TARGET_OK=0
+while IFS= read -r name; do
+  if [[ "$name" == "$SERVICE" ]]; then
+    TARGET_OK=1
+  fi
+done <<< "$BOT_NAMES"
+
+if [[ "$TARGET_OK" -ne 1 ]]; then
+  echo "🚫 [DEPLOY-GUARD] El servicio $SERVICE no es un destino bot válido. Consulta infra/services.yaml." >&2
+  exit 2
+fi
+
 echo "🔑 Activating Service Account..."
 gcloud auth activate-service-account --key-file=deploy-key.json
 gcloud config set project tiendalasmotos
+
+# [BOT-INFRA-SERVICE-REGISTRY-149] Guardrail runtime: verifica el label real
+# del servicio (no solo el YAML). Los ssr* tienen goog-managed-by=cloudfunctions.
+if ! MANAGED_BY="$(gcloud run services describe "$SERVICE" \
+      --region us-central1 \
+      --project tiendalasmotos \
+      --format='value(metadata.labels.goog-managed-by)' 2>/dev/null)"; then
+  echo "🚫 [DEPLOY-GUARD] No se pudo verificar $SERVICE en Cloud Run. Abortando." >&2
+  exit 2
+fi
+
+if [[ "$MANAGED_BY" == "cloudfunctions" ]]; then
+  echo "🚫 [DEPLOY-GUARD] El servicio $SERVICE no es un destino bot válido. Consulta infra/services.yaml." >&2
+  exit 2
+fi
+
 echo "🚀 Deploying to Cloud Run..."
-uvx google-agents-cli run deploy bot-tiendalasmotos --source . --region us-central1 --min-instances=1 --allow-unauthenticated
+uvx google-agents-cli run deploy "$SERVICE" --source . --region us-central1 --min-instances=1 --allow-unauthenticated
 
 # [BOT-PLAN-CICD-IAM-205] El bloque de grant IAM fue ERRADICADO: apuntaba a la SA
 # compute default mientras prod corre con SA personalizada, y era redundante — ambas
@@ -29,10 +72,10 @@ if ! gcloud secrets versions access latest --secret=WHATSAPP_TOKEN --project=tie
   exit 1
 fi
 echo "🔑 Binding WHATSAPP_TOKEN=WHATSAPP_TOKEN:latest"
-gcloud run services update bot-tiendalasmotos \
+gcloud run services update "$SERVICE" \
   --region us-central1 \
   --project tiendalasmotos \
   --update-secrets="WHATSAPP_TOKEN=WHATSAPP_TOKEN:latest" \
   --update-env-vars="GEMINI_COLD_CALL_TIMEOUT_S=30" || {
-  echo "❌ FORENSIC: fallo --update-secrets en bot-tiendalasmotos (revisar IAM de la SA de runtime y existencia del servicio)"; exit 1; }
-echo "✅ Deploy completado: WHATSAPP_TOKEN respaldado por Secret Manager, GEMINI_COLD_CALL_TIMEOUT_S=30."
+  echo "❌ FORENSIC: fallo --update-secrets en $SERVICE (revisar IAM de la SA de runtime y existencia del servicio)"; exit 1; }
+echo "✅ Deploy completado ($SERVICE): WHATSAPP_TOKEN respaldado por Secret Manager, GEMINI_COLD_CALL_TIMEOUT_S=30."

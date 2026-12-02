@@ -1551,6 +1551,18 @@ async def _pipeline_media_vision(
                                 await _process_and_send_egress_message(
                                     user_phone, final_response, phone_number_id=phone_number_id
                                 )
+
+                            # [BOT-BUILD-PASO1-PRESENTATION-104] Recibo del PASO 1
+                            # para turnos multimodales (visión): la infraestructura
+                            # sella la entrega de imagen + precio + moto DESPUÉS del
+                            # envío exitoso (un envío fallido no produce recibo).
+                            await _maybe_mark_paso1_delivered(
+                                user_phone,
+                                final_response,
+                                prospect_data=prospect_data,
+                                catalog=catalog,
+                                trace_id=(msg_data or {}).get("id"),
+                            )
                             return
 
                 except Exception as inner_e:
@@ -2229,6 +2241,54 @@ async def _pipeline_text_cognitive(
     return response_text, prospect_data
 
 
+async def _maybe_mark_paso1_delivered(
+    user_phone: str,
+    response_text: str,
+    *,
+    prospect_data: Optional[Dict[str, Any]] = None,
+    catalog=None,
+    trace_id: Optional[str] = None,
+    image_delivered: bool = False,
+) -> None:
+    """
+    [BOT-BUILD-PASO1-PRESENTATION-104] Recibo de entrega del PASO 1 escrito por
+    la infraestructura de egreso (nunca por el LLM).
+
+    Califica solo cuando el mensaje enviado tiene imagen + precio + moto
+    canónica; el script de cuota + Habeas (sin imagen) NO califica. Fail-open:
+    un fallo de Firestore se registra y jamás interrumpe el egreso.
+    """
+    try:
+        from app.services import paso1_gate
+
+        memory_service = memory_service_module.memory_service
+        if memory_service is None:
+            return
+        if not paso1_gate.is_gate_enabled(config_loader):
+            return
+        moto = (prospect_data or {}).get("moto_interest") or ""
+        if not str(moto).strip():
+            return
+        if not paso1_gate.is_paso1_candidate(
+            response_text, moto, image_delivered=image_delivered
+        ):
+            return
+        if not paso1_gate.is_canonical_moto(moto, catalog):
+            return
+        marked = await memory_service.mark_paso1_delivered(
+            user_phone, moto=moto, trace_id=trace_id
+        )
+        if marked:
+            # El PASO 1 ya se entregó: el techo de rebotes de este teléfono
+            # arranca limpio si más adelante cambia de moto.
+            paso1_gate.clear_phone_state(user_phone)
+    except Exception:
+        logger.exception(
+            f"❌ [PASO1-RECEIPT] No se pudo marcar el PASO 1 para {user_phone}; "
+            f"el egreso continúa (fail-open)."
+        )
+
+
 async def _pipeline_egress(
     response_text: str,
     image_url=None,
@@ -2347,6 +2407,17 @@ async def _pipeline_egress(
                                     turn_id=turn_id,
                                 )
 
+                                # [BOT-BUILD-PASO1-PRESENTATION-104] Recibo del PASO 1
+                                # (imagen nativa + precio + moto) ANTES de cerrar el turno.
+                                await _maybe_mark_paso1_delivered(
+                                    user_phone,
+                                    caption,
+                                    prospect_data=prospect_data,
+                                    catalog=catalog,
+                                    trace_id=turn_id,
+                                    image_delivered=True,
+                                )
+
                                 # Save to history and stop
                                 if memory_service_module.memory_service:
                                     if score_marker:
@@ -2434,6 +2505,18 @@ async def _pipeline_egress(
                     phone_number_id=phone_number_id,
                     turn_id=turn_id,
                 )
+
+                # [BOT-BUILD-PASO1-PRESENTATION-104] Recibo del PASO 1: la imagen
+                # se entrega como payload nativo (caption sin token Markdown).
+                await _maybe_mark_paso1_delivered(
+                    user_phone,
+                    caption,
+                    prospect_data=prospect_data,
+                    catalog=catalog,
+                    trace_id=turn_id,
+                    image_delivered=True,
+                )
+
                 if memory_service_module.memory_service:
                     if score_marker:
                         await memory_service_module.memory_service.persist_credit_score_result(user_phone, score_marker, response_text)
@@ -2450,7 +2533,19 @@ async def _pipeline_egress(
             extra["score_persist"] = score_marker
         if catalog_top_name:
             extra["recommended_model"] = catalog_top_name
+
+        # [BOT-BUILD-PASO1-PRESENTATION-104] Recibo del PASO 1 en el egreso
+        # unificado: se sella DESPUÉS del envío exitoso (imagen Markdown + precio
+        # + moto canónica). Un fallo de envío no produce recibo falso.
         await _process_and_send_egress_message(user_phone, response_text, phone_number_id=phone_number_id, **extra)
+
+        await _maybe_mark_paso1_delivered(
+            user_phone,
+            response_text,
+            prospect_data=prospect_data,
+            catalog=catalog,
+            trace_id=turn_id,
+        )
 
 
 # ============================================================================

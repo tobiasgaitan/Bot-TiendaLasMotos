@@ -7,8 +7,13 @@ P1-HAPPY-E2E:    /reset -> "doble proposito a credito" -> Turn 1 search_catalog,
 P2-FASE-CONGELADA: fuerza CATALOG_VALIDATION_FAIL en attempt 1;
                    attempt 2 preserva <fase_actual>PHASE_1_PROFILING y NO contiene
                    instruccion de Habeas; spy call_count == 3 (C5-034 pendiente).
-P3-CLASIFICADOR:   control positivo: turno fresco con moto_interest canonico + credito
-                   -> avanza a PHASE_2.
+P3-CLASIFICADOR:   RE-PIN [BOT-BUILD-PASO1-PRESENTATION-104] — el turno
+                   "fresco" con moto canónica + crédito SIN recibo de PASO 1
+                   permanece en PHASE_1 (el PASO 2 espera al turno N+1).
+                   P3b: con recibo vigente (`paso1_delivered_at` +
+                   `paso1_delivered_moto`) avanza a PHASE_2. P3c: la evidencia
+                   histórica (model: precio + Ficha Tecnica + moto) exime a los
+                   prospectos pre-deploy.
 P4-NO-UTC:         assert config.tools en llamadas 2/3/4; nudge contiene
                    prohibicion dual; len(gemini_calls)==4; resultado happy path.
 P6-FLAG-ONE-SHOT:  en turno con mencion crediticia, calculate_credit_score se
@@ -222,6 +227,13 @@ async def test_p2_fase_congelada_attempt2_freeze():
 # --------------- P3-CLASIFICADOR ---------------
 
 def test_p3_classifier_positivo_avanza_ph2_nuevo_turno():
+    """RE-PIN 104: sin recibo de PASO 1 el turno permanece en PHASE_1.
+
+    El historial contiene un PASO 1 de OTRA moto (VICTORY MRX 125) mientras el
+    CRM pide la APACHE, por lo que la evidencia histórica no aplica: el bot
+    debe presentar primero la moto correcta y el PASO 2 se dispara en el
+    turno N+1 (Variante A).
+    """
     cerebro, _ = _build_cerebro()
 
     pros = {
@@ -236,8 +248,47 @@ def test_p3_classifier_positivo_avanza_ph2_nuevo_turno():
     ]
 
     phase = cerebro._determine_funnel_phase(pros, history)
+    assert phase == "PHASE_1_PROFILING", (
+        f"Sin recibo de PASO 1 el turno no debe avanzar a PHASE_2, obtuvo {phase}"
+    )
+
+
+def test_p3b_classifier_avanza_ph2_con_recibo_paso1():
+    """P3b: con el recibo vigente del PASO 1 el turno N+1 avanza a PHASE_2."""
+    cerebro, _ = _build_cerebro()
+
+    pros = {
+        "exists": True,
+        "moto_interest": "TVS APACHE RTR 200 4V XC FI ABS",
+        "phone": PHONE_E164,
+        "paso1_delivered_at": "2026-01-01T00:00:00Z",
+        "paso1_delivered_moto": "TVS APACHE RTR 200 4V XC FI ABS",
+    }
+    history = [{"role": "user", "content": "Si, a credito"}]
+
+    phase = cerebro._determine_funnel_phase(pros, history)
     assert phase == "PHASE_2_HABEAS_DATA", (
-        f"Turno nuevo con moto canonica + credito debe avanzar a PHASE_2, no {phase}"
+        f"Con recibo de PASO 1 el turno debe avanzar a PHASE_2, obtuvo {phase}"
+    )
+
+
+def test_p3c_classifier_avanza_ph2_con_evidencia_historica():
+    """P3c: prospecto pre-deploy sin recibo, pero con PASO 1 en el historial."""
+    cerebro, _ = _build_cerebro()
+
+    pros = {
+        "exists": True,
+        "moto_interest": "VICTORY MRX 125",
+        "phone": PHONE_E164,
+    }
+    history = [
+        {"role": "assistant", "content": HAPPY_TEXT},
+        {"role": "user", "content": "Si, a credito"},
+    ]
+
+    phase = cerebro._determine_funnel_phase(pros, history)
+    assert phase == "PHASE_2_HABEAS_DATA", (
+        f"La evidencia histórica del PASO 1 debe eximir el recibo, obtuvo {phase}"
     )
 
 

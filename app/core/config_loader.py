@@ -219,6 +219,17 @@ class ConfigLoader:
         config = config_service.get_partners_config()
         return config if config else self._get_default_partners_config()
     
+    def get_paso1_gate_enabled(self) -> bool:
+        """
+        [BOT-BUILD-PASO1-PRESENTATION-104] Flag de despliegue del gate PASO 1.
+
+        Activo por defecto (el plan lo valida en staging). Kill-switch de
+        rollback vía `PASO1_GATE_ENABLED=false` sin redeploy de código.
+        """
+        import os
+        raw = os.getenv("PASO1_GATE_ENABLED", "true")
+        return str(raw).strip().lower() in {"1", "true", "yes", "si", "sí", "on", "enabled"}
+
     def refresh(self) -> None:
         """
         Refresh all configurations from Firestore.

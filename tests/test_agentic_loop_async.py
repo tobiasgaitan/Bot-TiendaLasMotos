@@ -396,7 +396,11 @@ async def test_meta_payload_leak_prevention_and_bypass():
         "celular": user_phone,
         "habeas_data_accepted": False, # Triggers the blind simulation flow!
         "moto_interest": "Raider 125",
-        "forma_pago": "credito"
+        "forma_pago": "credito",
+        # [BOT-BUILD-PASO1-PRESENTATION-104] PASO 2 ciego exige recibo previo
+        # del PASO 1 (Variante A: turno N presenta, turno N+1 simula).
+        "paso1_delivered_at": "2026-01-01T00:00:00Z",
+        "paso1_delivered_moto": "Raider 125",
     })
     mock_memory_service.get_chat_history = AsyncMock(return_value=[])
     mock_memory_service.create_prospect_if_missing = AsyncMock()

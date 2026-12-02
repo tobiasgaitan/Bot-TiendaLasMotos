@@ -383,10 +383,16 @@ def test_fix4b_checklist_render_partial():
 
 def test_fix4b_checklist_render_complete_and_empty():
     """Render completo → siguiente_pendiente=COMPLETO. Render vacío (None) →
-    las 8 filas PENDIENTE y siguiente_pendiente=Ocupación (primera de la matriz)."""
+    las 8 filas PENDIENTE y siguiente_pendiente=Ocupación (primera de la matriz).
+
+    RE-PIN [BOT-BUILD-SCORING-TOOLPATH-103]: 'Contrato' es campo de primera clase;
+    el fixture completo debe aportar `contrato` explícito. 'Empleado' solo ya no
+    captura la fila Contrato (regla de no-inferencia).
+    """
     cerebro = CerebroIA()
     full = cerebro._build_profiling_checklist({
         "ocupacion": "Empleado",
+        "contrato": "Indefinido",
         "ingresos_mensuales": "1705905",
         "datacredito": "Al día",
         "gastos_mensuales": "800000",

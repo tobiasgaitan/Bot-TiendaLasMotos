@@ -314,12 +314,19 @@ class FinancialService:
         # [BOT-QA-REVISION-099] Align parameters to EXTRACTION_SCHEMA strict keys: 'ocupacion' and 'datacredito'
         ocupacion = data.get("ocupacion", data.get("ocupacion_y_contrato", data.get("labor_type", "")))
         datacredito = data.get("datacredito", data.get("historial_datacredito", data.get("credit_history", "")))
+        # [BOT-BUILD-SCORING-TOOLPATH-103] Contrato como campo de primera clase.
+        contrato = data.get("contrato", data.get("tipo_contrato", data.get("tipo_de_contrato", "")))
 
+        ingresos = data.get(
+            "ingresos_demostrables",
+            data.get("ingresos_mensuales", data.get("income", "")),
+        )
         score = self._scoring_service.calculate_score(
             ocupacion_y_contrato=ocupacion,
             historial_datacredito=datacredito,
-            ingresos_demostrables=str(data.get("ingresos_demostrables", data.get("income", ""))),
-            plan_celular=data.get("plan_celular", data.get("phone_plan", ""))
+            ingresos_demostrables=str(ingresos),
+            plan_celular=data.get("plan_celular", data.get("phone_plan", "")),
+            contrato=contrato or None,
         )
         
         strategy_info = self._scoring_service.determine_strategy(

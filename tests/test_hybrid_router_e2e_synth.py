@@ -262,7 +262,7 @@ class TestHappyPath:
         captured_counts = [r.args[2] for r in route_records]
 
         assert providers == ["deepseek"] * 6 + ["gemini"] * 2
-        # El campo Ocupación captura también Contrato, por eso el turno 2 inicia con 2 CAPTURADO.
+        # [103] El turno 1 captura Ocupación + Contrato explícitos, por eso el turno 2 inicia con 2 CAPTURADO.
         assert reasons[:6] == [
             "turno_1_profiling",
             "turno_3_profiling",
@@ -569,17 +569,35 @@ class TestFaultInjection:
 # ---------------------------------------------------------------------------
 class TestReplay:
     def test_replay_p3ext_trace_ce_272a446742f54cf0(self, caplog: pytest.LogCaptureFixture) -> None:
+        """Replay determinista de la traza live ce-272a446742f54cf0.
+
+        RE-PIN [BOT-BUILD-SCORING-TOOLPATH-103]: los snapshots de la traza son
+        previos a `contrato` como campo de primera clase (el contrato vivía
+        fusionado en `ocupacion`). La expectativa de ruteo se calcula ahora
+        sobre la progresión canónica vigente de P3-EXT —que declara ocupación y
+        contrato explícitos en el turno 1—, no sobre los snapshots históricos,
+        que subcontabilizarían la fila Contrato. El contenido grabado de cada
+        turno se reproduce byte-idéntico y la secuencia sigue siendo
+        6 DeepSeek + 2 Gemini con el backstop del turno 7 intacto.
+        """
         caplog.set_level(logging.INFO, logger="app.services.hybrid_llm_router")
         fixture_path = Path(__file__).parent / "fixtures" / "hybrid_replay_p3ext_20260824.json"
         fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
         assert fixture["trace_id"] == "ce-272a446742f54cf0"
 
+        # Estado canónico por turno (el mismo que recibe el router en el drive).
+        states: list[dict[str, Any]] = []
+        simulated: dict[str, Any] = _initial_prospect()
+        for turn in TURNS:
+            states.append(dict(simulated))
+            simulated.update(turn.get("captures", {}))
+
         deepseek_script: list[dict[str, Any]] = []
         gemini_script: list[_ResponseShim] = []
         expected_providers: list[str] = []
 
-        for turn in fixture["turns"]:
-            rows, next_pending = evaluate_profiling_matrix(turn["prospect_data_snapshot"])
+        for turn, state in zip(fixture["turns"], states):
+            rows, next_pending = evaluate_profiling_matrix(state)
             captured_count = sum(1 for _, v in rows if v)
             if captured_count >= 7 or next_pending is None:
                 provider = "gemini"
@@ -638,15 +656,12 @@ class TestReplay:
                 )
 
         router = _make_router(deepseek_script, gemini_script)
-        prospect: dict[str, Any] = _initial_prospect()
         final_shims: list[_ResponseShim] = []
-        for idx, turn in enumerate(fixture["turns"]):
-            msg = build_user_turn_message(prospect, turn["user_text"])
+        for turn, state in zip(fixture["turns"], states):
+            msg = build_user_turn_message(state, turn["user_text"])
             final_shims.append(
                 router.models.generate_content(model="any-model", contents=_contents(msg), config=None)
             )
-            # Avanzamos la matriz con las capturas canónicas de P3-EXT (igual que happy path).
-            prospect.update(TURNS[idx].get("captures", {}))
 
         route_records = _hybrid_route_records(caplog)
         actual_providers = [r.args[0] for r in route_records]
