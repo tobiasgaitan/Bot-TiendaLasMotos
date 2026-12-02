@@ -1112,18 +1112,10 @@ async def _handle_message_background_impl(
 
             # [BOT-BUILD-FIRSTMSG-FALLBACK-103] El cortocircuito de Habeas
             # puede traer un segundo payload (PASO 3/4). Se envía después del
-            # PASO 1 canónico y se persiste como mensaje del modelo.
-            followup = ""
-            if prospect_data and isinstance(prospect_data, dict):
-                followup = str(prospect_data.pop("_habeas_followup", "") or "")
-            if followup:
-                await _send_whatsapp_message(
-                    user_phone, followup, phone_number_id=phone_number_id
-                )
-                if memory_service_module.memory_service:
-                    await memory_service_module.memory_service.save_message(
-                        user_phone, "model", followup
-                    )
+            # PASO 1 canónico, con el delay de orden percibido 103B.
+            await _send_habeas_followup(
+                user_phone, prospect_data, phone_number_id=phone_number_id
+            )
 
     except Exception as e:
         import traceback
@@ -1392,11 +1384,14 @@ async def _pipeline_media_vision(
                             else:
                                 await ms.save_message(user_phone, "model", final_response)
 
-                            # [BOT-BUILD-FIRSTMSG-FALLBACK-103] Segundo payload
-                            # (PASO 3/4) después del PASO 1 canónico.
+                            # [BOT-BUILD-PAYLOAD-ORDER-103B] Segundo payload
+                            # (PASO 3/4) después del PASO 1, con delay de orden.
                             if followup:
-                                await _send_whatsapp_message(user_phone, followup, phone_number_id=phone_number_id)
-                                await ms.save_message(user_phone, "model", followup)
+                                await _send_habeas_followup(
+                                    user_phone,
+                                    {"_habeas_followup": followup},
+                                    phone_number_id=phone_number_id,
+                                )
                             return
 
                     # 2. Default: Handle Moto Detection (Legacy / Main Vision Logic)
@@ -1950,6 +1945,72 @@ async def _split_habeas_bypass(hdbi: HabeasDataBypassInterrupt) -> tuple:
     primary = str(args[0]) if args else ""
     followup = str(args[1]) if len(args) > 1 else ""
     return primary, followup
+
+
+# [BOT-BUILD-PAYLOAD-ORDER-103B] Delay de orden percibido en WhatsApp.
+# Meta asigna el timestamp de procesamiento, no el de la llamada HTTP: la imagen
+# PASO 1 puede quedar timestampada después del texto PASO 3/4 si se envía sin
+# separación. Un delay configurable (default 3s) reduce la inversión percibida.
+PAYLOAD_ORDER_DELAY_DEFAULT_S = 3.0
+
+
+def _payload_order_delay_s() -> float:
+    """Resuelve PAYLOAD_ORDER_DELAY_S (default 3s; 0 desactiva el delay)."""
+    raw = os.getenv("PAYLOAD_ORDER_DELAY_S")
+    if raw is None:
+        return PAYLOAD_ORDER_DELAY_DEFAULT_S
+    try:
+        return max(0.0, float(str(raw).strip()))
+    except (TypeError, ValueError):
+        logger.warning(
+            f"[PAYLOAD-ORDER] PAYLOAD_ORDER_DELAY_S inválido ({raw!r}); "
+            f"usando default {PAYLOAD_ORDER_DELAY_DEFAULT_S:g}s"
+        )
+        return PAYLOAD_ORDER_DELAY_DEFAULT_S
+
+
+async def _apply_payload_order_delay() -> float:
+    """
+    Aplica el delay entre la imagen PASO 1 y el followup PASO 3/4.
+
+    Fail-open: si el sleep se interrumpe/timeout, el followup se envía igual.
+    """
+    delay = _payload_order_delay_s()
+    if delay <= 0:
+        return 0.0
+    logger.info(f"[PAYLOAD-ORDER] delay_applied_s={delay:g}")
+    try:
+        await asyncio.wait_for(asyncio.sleep(delay), timeout=delay + 1.0)
+    except asyncio.TimeoutError:
+        logger.warning(
+            "[PAYLOAD-ORDER] delay timeout; enviando followup fail-open"
+        )
+    return delay
+
+
+async def _send_habeas_followup(
+    user_phone: str,
+    prospect_data: Optional[Dict[str, Any]],
+    phone_number_id: Optional[str] = None,
+) -> bool:
+    """
+    Envía el segundo payload (PASO 3/4) después del PASO 1, aplicando el delay
+    de orden percibido. Consume `_habeas_followup` del prospecto.
+    """
+    followup = ""
+    if prospect_data and isinstance(prospect_data, dict):
+        followup = str(prospect_data.pop("_habeas_followup", "") or "")
+    if not followup:
+        return False
+    await _apply_payload_order_delay()
+    await _send_whatsapp_message(
+        user_phone, followup, phone_number_id=phone_number_id
+    )
+    if memory_service_module.memory_service:
+        await memory_service_module.memory_service.save_message(
+            user_phone, "model", followup
+        )
+    return True
 
 
 async def _pipeline_text_cognitive(
@@ -3263,8 +3324,17 @@ async def _send_whatsapp_image(
     if caption:
         caption = _coerce_caption_price_lock(caption, turn_id=turn_id)
     try:
-        await meta_sender.send_image_message(to_phone, image_url, caption, phone_number_id=phone_number_id)
-        return True
+        data = await meta_sender.send_image_message(
+            to_phone, image_url, caption, phone_number_id=phone_number_id
+        )
+        # [BOT-BUILD-PAYLOAD-ORDER-103B] Devolver el wamid de la imagen cuando
+        # Meta lo expone; preservar `True` para el contrato histórico/tests.
+        wamid = ""
+        if isinstance(data, dict):
+            messages = data.get("messages") or []
+            if messages and isinstance(messages[0], dict):
+                wamid = str(messages[0].get("id") or "")
+        return wamid or True
     except httpx.HTTPStatusError as e:
         # [ETAPA-5 / ZSF-G2] logger.exception: stack trace forense + volcado de e.response.text.
         logger.exception(f"❌ Error HTTP ({e.response.status_code}): El mensaje se persistirá en Firestore pero falló la entrega a Meta. Detalle: {e.response.text}")
