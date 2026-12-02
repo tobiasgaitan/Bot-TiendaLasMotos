@@ -1197,6 +1197,20 @@ class DualProviderChat:
                     else:
                         msg["content"] = None
                     if tool_calls:
+                        # [BOT-BUILD-FIRSTMSG-FALLBACK-103] El historial híbrido
+                        # puede traer function calls de Gemini sin `id`. Sintetizar
+                        # un id determinista evita el KeyError en la ruta DeepSeek.
+                        normalized_calls = []
+                        for _idx, _tc in enumerate(tool_calls):
+                            _name = _tc.get("name", "")
+                            _tc_id = _tc.get("id") or f"call_{len(messages)}_{_idx}_{_name}"
+                            normalized_calls.append(
+                                {
+                                    "id": _tc_id,
+                                    "name": _name,
+                                    "args": _tc.get("args", {}),
+                                }
+                            )
                         msg["tool_calls"] = [
                             {
                                 "id": tc["id"],
@@ -1206,9 +1220,9 @@ class DualProviderChat:
                                     "arguments": json.dumps(tc["args"]),
                                 },
                             }
-                            for tc in tool_calls
+                            for tc in normalized_calls
                         ]
-                        pending_assistant_calls = list(tool_calls)
+                        pending_assistant_calls = list(normalized_calls)
                     elif func_parts:
                         synthetic = []
                         pending_assistant_calls = []

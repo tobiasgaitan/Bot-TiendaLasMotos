@@ -1110,6 +1110,21 @@ async def _handle_message_background_impl(
                 catalog=catalog,
             )
 
+            # [BOT-BUILD-FIRSTMSG-FALLBACK-103] El cortocircuito de Habeas
+            # puede traer un segundo payload (PASO 3/4). Se envía después del
+            # PASO 1 canónico y se persiste como mensaje del modelo.
+            followup = ""
+            if prospect_data and isinstance(prospect_data, dict):
+                followup = str(prospect_data.pop("_habeas_followup", "") or "")
+            if followup:
+                await _send_whatsapp_message(
+                    user_phone, followup, phone_number_id=phone_number_id
+                )
+                if memory_service_module.memory_service:
+                    await memory_service_module.memory_service.save_message(
+                        user_phone, "model", followup
+                    )
+
     except Exception as e:
         import traceback
         tb_list = traceback.extract_tb(e.__traceback__)
@@ -1348,6 +1363,7 @@ async def _pipeline_media_vision(
 
                             if prospect_data: prospect_data["phone"] = user_phone
 
+                            followup = ""
                             try:
                                 skip_greeting = _evaluate_skip_greeting(current_history, prospect_data, current_message_saved=False)
                                 final_response = await cerebro_ia.pensar_respuesta(
@@ -1359,7 +1375,7 @@ async def _pipeline_media_vision(
                                 )
                             except HabeasDataBypassInterrupt as hdbi:
                                 logger.info("🛡️ [HABEAS-BYPASS-STICKER] Cortocircuito limpio capturado en el router de WhatsApp (Sticker). Aprobación inmediata.")
-                                final_response = str(hdbi.args[0])
+                                final_response, followup = await _split_habeas_bypass(hdbi)
 
                             if not final_response:
                                 final_response = "¡Estuvo bueno! 😅 Pero cuéntame, ¿en qué moto estabas pensando?"
@@ -1375,6 +1391,12 @@ async def _pipeline_media_vision(
                                 await ms.persist_credit_score_result(user_phone, score_marker, final_response)
                             else:
                                 await ms.save_message(user_phone, "model", final_response)
+
+                            # [BOT-BUILD-FIRSTMSG-FALLBACK-103] Segundo payload
+                            # (PASO 3/4) después del PASO 1 canónico.
+                            if followup:
+                                await _send_whatsapp_message(user_phone, followup, phone_number_id=phone_number_id)
+                                await ms.save_message(user_phone, "model", followup)
                             return
 
                     # 2. Default: Handle Moto Detection (Legacy / Main Vision Logic)
@@ -1771,7 +1793,9 @@ async def _pipeline_audio(
                     )
                 except HabeasDataBypassInterrupt as hdbi:
                     logger.info("🛡️ [HABEAS-BYPASS-AUDIO] Cortocircuito limpio capturado en el router de WhatsApp (Audio). Aprobación inmediata.")
-                    response_text = str(hdbi.args[0])
+                    response_text, followup = await _split_habeas_bypass(hdbi)
+                    if prospect_data is not None and followup:
+                        prospect_data["_habeas_followup"] = followup
                     is_approved = True
                     break
 
@@ -1914,6 +1938,18 @@ async def _pipeline_reaction_debounce(
             if hasattr(fut, "__await__"):
                 await fut
     return message_body
+
+
+async def _split_habeas_bypass(hdbi: HabeasDataBypassInterrupt) -> tuple:
+    """
+    [BOT-BUILD-FIRSTMSG-FALLBACK-103] Descompone el cortocircuito de Habeas en
+    dos payloads: PASO 1 canónico (imagen + caption) y PASO 3/4 (cuota + script).
+    Compatible con el contrato histórico de un solo argumento.
+    """
+    args = getattr(hdbi, "args", None) or ()
+    primary = str(args[0]) if args else ""
+    followup = str(args[1]) if len(args) > 1 else ""
+    return primary, followup
 
 
 async def _pipeline_text_cognitive(
@@ -2077,7 +2113,9 @@ async def _pipeline_text_cognitive(
                 )
             except HabeasDataBypassInterrupt as hdbi:
                 logger.info("🛡️ [HABEAS-BYPASS] Cortocircuito limpio capturado en el router de WhatsApp. Aprobación inmediata.")
-                response_text = str(hdbi.args[0])
+                response_text, followup = await _split_habeas_bypass(hdbi)
+                if prospect_data is not None and followup:
+                    prospect_data["_habeas_followup"] = followup
                 is_approved = True
                 break
 
@@ -2272,8 +2310,16 @@ async def _maybe_mark_paso1_delivered(
         if not paso1_gate.is_paso1_candidate(
             response_text, moto, image_delivered=image_delivered
         ):
+            logger.info(
+                f"[PASO1-RECEIPT-REJECT] phone={user_phone} moto={moto!r} "
+                f"reason=degraded_or_noncanonical_copy trace_id={trace_id or 'n/a'}"
+            )
             return
         if not paso1_gate.is_canonical_moto(moto, catalog):
+            logger.info(
+                f"[PASO1-RECEIPT-REJECT] phone={user_phone} moto={moto!r} "
+                f"reason=noncanonical_moto trace_id={trace_id or 'n/a'}"
+            )
             return
         marked = await memory_service.mark_paso1_delivered(
             user_phone, moto=moto, trace_id=trace_id

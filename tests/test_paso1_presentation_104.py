@@ -146,15 +146,25 @@ def _text_response(text):
 # ──────────────────────────────────────────────────────────────────────
 
 def test_n1_turno_fresco_sin_recibo_permanece_en_phase_1(caplog):
-    """Turno N sin recibo: el PASO 2 no se dispara (PHASE_1 + log del gate)."""
+    """Turno N sin recibo: reglas 104 (sin crédito y con rollback del flag)."""
     cerebro = CerebroIA()
 
+    # Primer mensaje sin intención crediticia: PHASE_1 por defecto.
     with caplog.at_level(logging.INFO, logger="app.services.ai_brain"):
         phase = cerebro._determine_funnel_phase(
+            _prospect(forma_pago="contado"), [{"role": "user", "content": "quiero una moto"}]
+        )
+    assert phase == "PHASE_1_PROFILING"
+
+    # Primer mensaje con crédito pero excepción 103 apagada: vuelve el gate 104
+    # (PHASE_1 + log phase_blocked). Es el rollback sin redeploy.
+    paso1_gate.reset_paso1_gate_state()
+    with caplog.at_level(logging.INFO, logger="app.services.ai_brain"), \
+         patch.dict("os.environ", {"PASO1_CREDIT_EXCEPTION_ENABLED": "false"}):
+        blocked_phase = cerebro._determine_funnel_phase(
             _prospect(), [{"role": "user", "content": "quiero una moto a credito"}]
         )
-
-    assert phase == "PHASE_1_PROFILING"
+    assert blocked_phase == "PHASE_1_PROFILING"
     assert "[PASO1-GATE] phase_blocked" in caplog.text
     assert "reason=no_paso1_receipt" in caplog.text
 
@@ -168,6 +178,8 @@ def test_n1_turno_fresco_sin_recibo_permanece_en_phase_1(caplog):
 def test_n1b_techo_de_rebotes_degrada_a_ruta_legacy(caplog, monkeypatch):
     """Tras N bloqueos del mismo teléfono el gate degrada a la ruta legacy (no pierde lead)."""
     monkeypatch.setenv("PASO1_GATE_MAX_BLOCKS", "2")
+    # La excepción 103 se apaga para ejercitar el techo del gate 104.
+    monkeypatch.setenv("PASO1_CREDIT_EXCEPTION_ENABLED", "false")
     cerebro = CerebroIA()
     prospect = _prospect()
 
@@ -404,15 +416,15 @@ async def test_n10_router_no_inyecta_prelude_paso1():
 
 @pytest.mark.asyncio
 async def test_n11_replay_incidente_turno_1_paso_1_turno_2_cuota_habeas():
-    """Replay end-to-end: turno 1 = PASO 1; turno 2 = cuota + Habeas."""
+    """Replay 104 (sin crédito en el primer mensaje): turno 1 PASO 1; turno 2 cuota."""
     cerebro = CerebroIA(catalog_service=_catalog_with_moto())
     motor = MagicMock()
     motor.calculate_payment.return_value = {"cuota_mensual": 450000}
     cerebro.motor_financiero = motor
-    prospect = _prospect()
+    prospect = _prospect(forma_pago="contado")
 
-    # --- TURNO 1: el usuario menciona crédito en el primer mensaje ---
-    turn1_history = [{"role": "user", "content": "Hola, quiero la TVS Raider 125 a crédito"}]
+    # --- TURNO 1: primer mensaje sin mención de crédito (contrato 104 N+1) ---
+    turn1_history = [{"role": "user", "content": "Hola, quiero la TVS Raider 125"}]
     assert cerebro._determine_funnel_phase(prospect, turn1_history) == "PHASE_1_PROFILING"
 
     # El egreso del turno 1 entrega el PASO 1 y sella el recibo.

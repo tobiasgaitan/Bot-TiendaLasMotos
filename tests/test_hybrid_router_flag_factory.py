@@ -58,7 +58,11 @@ _C4_PINNED_HASHES: dict[str, str] = {
     # [BOT-INFRA-TAG-DYNAMIC-151] Re-pin bajo la orden literal acotada: el tag
     # de Langfuse pasa de 'hotfix-v2.5' a `os.getenv("APP_VERSION", "unknown")`
     # (1 línea, sin cambios en lógica comercial).
-    "app/services/ai_brain.py": "f472efbd3808c650759e12f649190847996303b91b068750d6d190ae45c00762",
+    # [BOT-BUILD-FIRSTMSG-FALLBACK-103] Re-pin bajo la orden literal del ticket:
+    # la excepción de crédito en primer contacto exige editar `ai_brain.py`
+    # (predicado de fase, permiso del tool, composición PASO 1 + PASO 3/4 y
+    # fallback canónico). `prompts.py` y `personality.json` permanecen intactos.
+    "app/services/ai_brain.py": "597432a8b8db586a39fb01e3caa3a3d2e74b687e3722243271a8cffc885399a9",
     "app/core/prompts.py": "4df9d72898dbe9c11e4425674233cd84d789bc0e113cf7fb87920f415416505e",
     "app/core/personality.json": "c10df9d243498528437a101f0705244388d9e416268017787db94c317df539e3",
 }

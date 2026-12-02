@@ -1085,7 +1085,7 @@ La FAQ no avanza el embudo. {one_shot}
         
         return any(re.search(pattern, text.lower()) for pattern in profiling_patterns)
 
-    def _determine_funnel_phase(self, prospect_data: Optional[Dict[str, Any]], history: List[Any] = None, *, count_block: bool = False) -> str:
+    def _determine_funnel_phase(self, prospect_data: Optional[Dict[str, Any]], history: List[Any] = None, *, count_block: bool = False, texto: str = "") -> str:
         """
         Deterministic state machine for funnel phase allocation.
         The parent document (prospect_data) is the primary source of truth;
@@ -1093,6 +1093,10 @@ La FAQ no avanza el embudo. {one_shot}
         """
         if not prospect_data:
             return "PHASE_1_PROFILING"
+
+        # [BOT-BUILD-FIRSTMSG-FALLBACK-103] El flag de excepción es efímero:
+        # se recalcula en cada turno y nunca debe filtrarse desde el anterior.
+        prospect_data.pop("_paso1_credit_exception", None)
 
         # --- BLOQUEO PROTOCOLO COMPETENCIA (Directiva 2026) ---
         # Bloqueamos el avance a fase legal si la moto es de la competencia.
@@ -1181,7 +1185,32 @@ La FAQ no avanza el embudo. {one_shot}
         # [BOT-BUILD-CLASSIFIER-011] habeas_data_accepted latcheado en el padre
         # actúa como intención crediticia confirmada, dominante sobre el historial.
         credit_intent = is_credit or is_financial_intent or bool(prospect_data.get("habeas_data_accepted"))
-        
+
+        # [BOT-BUILD-FIRSTMSG-FALLBACK-103] Excepción de crédito en primer
+        # contacto. El prompt (PASO 1 / PASO 2) ordena ejecutar PASO 2 en el
+        # mismo turno, DESPUÉS de presentar la moto, cuando el usuario menciona
+        # "financiar", "crédito" o "cuotas". El gate 104 lo bloqueaba. Aquí se
+        # permite sin perder el contrato PASO 1: la rama ciega compone el
+        # caption canónico + la cuota/Habeas y el egreso envía dos payloads.
+        if (
+            credit_intent
+            and has_canonical_moto
+            and paso1_gate.is_gate_enabled(self._config_loader)
+            and paso1_gate.is_credit_exception_enabled(self._config_loader)
+            and paso1_gate.is_first_contact_credit_exception(
+                prospect_data, texto, history, self._catalog_service
+            )
+        ):
+            prospect_data["_paso1_credit_exception"] = True
+            _gate_phone = prospect_data.get("phone") or prospect_data.get("id", "unknown")
+            _credit_source = "forma_pago" if paso1_gate.normalize_text(prospect_data.get("forma_pago")) == "credito" else "texto"
+            logger.info(
+                f"[PASO1-CREDIT-EXCEPTION] phone={_gate_phone} "
+                f"moto={prospect_data.get('moto_interest', '')!r} "
+                f"source={_credit_source}"
+            )
+            return "PHASE_1_PROFILING"
+
         if credit_intent and has_canonical_moto:
             # [BOT-BUILD-PASO1-PRESENTATION-104] Contrato de PASO 1: el PASO 2
             # (cuota ciega + Habeas) solo se dispara en el turno N+1, después
@@ -1296,7 +1325,7 @@ La FAQ no avanza el embudo. {one_shot}
         start_pcc = time.monotonic()
         forced_instruction = None
         forced_temp = None
-        turn_phase = self._determine_funnel_phase(prospect_data, history, count_block=True)
+        turn_phase = self._determine_funnel_phase(prospect_data, history, count_block=True, texto=texto)
 
         # [BOT-PONYTAIL-200] Defensive initialization of parallel Ponytail state
         # Ensures keys exist without altering existing CRM fields or greeting logic
@@ -1313,14 +1342,28 @@ La FAQ no avanza el embudo. {one_shot}
                 _phone = prospect_data.get("phone") or prospect_data.get("id", "unknown")
                 _phase = turn_phase
                 _session = f"wa_{_phone}"  # Stable session key per WhatsApp thread
-                
+                _paso1_exception = bool(prospect_data.get("_paso1_credit_exception"))
+                _credit_source = (
+                    "forma_pago"
+                    if paso1_gate.normalize_text(prospect_data.get("forma_pago")) == "credito"
+                    else "texto"
+                )
+                _extra_tags = (
+                    ["paso1_credit_exception", "paso2_same_turn"]
+                    if _paso1_exception
+                    else []
+                )
+
                 langfuse_context.update_current_trace(
                     user_id=_phone,
                     session_id=_session,
-                    tags=[_phase, "juan_pablo_agent", os.getenv("APP_VERSION", "unknown")],
+                    tags=[_phase, "juan_pablo_agent", os.getenv("APP_VERSION", "unknown"), *_extra_tags],
                     metadata={
                         "funnel_phase": _phase,
                         "paso1_delivered": paso1_gate.is_paso1_delivered(prospect_data, history),
+                        "first_contact": not paso1_gate.is_paso1_delivered(prospect_data, history),
+                        "paso1_credit_exception": _paso1_exception,
+                        "credit_intent_source": _credit_source if _paso1_exception else "",
                         "nombre": prospect_data.get("nombre", "desconocido"),
                         "ciudad": prospect_data.get("ciudad", ""),
                         "moto_interest": prospect_data.get("moto_interest", ""),
@@ -1692,7 +1735,7 @@ La FAQ no avanza el embudo. {one_shot}
         logger.info("🛡️ [FIX-B] Saludo de apertura suprimido coercitivamente (ocupacion truthy).")
         return stripped
 
-    def _create_tools(self, prospect_data: Optional[Dict[str, Any]] = None, omit_credit: bool = False) -> Optional[List[types.Tool]]:
+    def _create_tools(self, prospect_data: Optional[Dict[str, Any]] = None, omit_credit: bool = False, texto: str = "", history: Optional[List[Any]] = None) -> Optional[List[types.Tool]]:
         """
         Create tools for function calling (human handoff).
         Returns: Tool object with function declarations, or None if not available
@@ -1854,7 +1897,7 @@ REGLAS ESTRICTAS DE USO:
             # [BOT-BUILD-REGRESSION-FAQ-FALLBACK-201]
             # En turnos de FAQ abstracta de credito, se omite calculate_credit_score
             # del payload expuesto al LLM para prevenir simulaciones ciegas y Habeas forzado.
-            phase = self._determine_funnel_phase(prospect_data)
+            phase = self._determine_funnel_phase(prospect_data, history, texto=texto)
             moto_confirmada = prospect_data.get("moto_confirmada") is True if prospect_data else False
             
             if not omit_credit:
@@ -1891,7 +1934,7 @@ REGLAS ESTRICTAS DE USO:
         turn_intent = classify_credit_turn([texto])
 
         # 1. Deterministic state evaluation (forced_phase congela el turno; ver C-23)
-        phase = forced_phase or self._determine_funnel_phase(prospect_data, history)
+        phase = forced_phase or self._determine_funnel_phase(prospect_data, history, texto=texto)
         
         # --- HOT SEARCH GREETING BYPASS (BOT-BACKEND-BUGFIX-CATALOG-PERIMETER-187) ---
         is_mock_search = False
@@ -2114,7 +2157,7 @@ REGLAS ESTRICTAS DE USO:
         for attempt in range(max_retries):
             try:
                 # 1. DYNAMIC TOOLS
-                dynamic_tools = self._create_tools(prospect_data, omit_credit=omit_credit_this_turn)
+                dynamic_tools = self._create_tools(prospect_data, omit_credit=omit_credit_this_turn, texto=texto, history=history)
                 
                 # 2. CONSOLIDATE XML PROMPT
                 user_name = prospect_data.get("nombre", "desconocido") if prospect_data else "desconocido"
@@ -2448,6 +2491,10 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                 catalog_models_found = []
                 response_parts = []
                 credit_tool_rejected_this_turn = False
+                # [BOT-BUILD-FIRSTMSG-FALLBACK-103] Excepción de crédito en
+                # primer contacto: el tool se permite y la rama ciega compone
+                # PASO 1 + PASO 3/4 en el mismo turno.
+                credit_exception = bool((prospect_data or {}).get("_paso1_credit_exception"))
                 _greeting_clause = (
                     "Si es el primer contacto del usuario, saluda cálidamente presentándote como Juan Pablo "
                     "antes de la información de la moto. "
@@ -2544,6 +2591,13 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                     _top_name = _top.get("name", "")
                                     _top_image = _top.get("image_url") or _top.get("imagen_url") or ""
                                     _top_price = CerebroIA._canonical_top_price(_top)
+                                    if credit_exception or (prospect_data and prospect_data.get("_credit_tool_rejected_this_turn")):
+                                        return self._build_canonical_paso1_caption(
+                                            top_name=_top_name,
+                                            top_price=_top_price,
+                                            top_image=_top_image,
+                                            user_name=(prospect_data or {}).get("nombre", ""),
+                                        )
                                     return self._build_pcc_fallback(
                                         texto, history,
                                         top_name=_top_name,
@@ -2960,7 +3014,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                             # Si calculate_credit_score es invocada prematuramente en PHASE_1_PROFILING,
                             # retornamos un JSON/dict de error indicando al LLM que la acción está denegada
                             # y obligándolo a usar search_catalog y mostrar precio/imagen.
-                            if phase == "PHASE_1_PROFILING":
+                            if phase == "PHASE_1_PROFILING" and not credit_exception:
                                 if credit_tool_rejected_this_turn:
                                     logger.warning("🔄 [TOOL REJECTION] Repeated calculate_credit_score attempt — forcing text completion.")
                                     response_parts.append(types.Part.from_function_response(
@@ -3242,7 +3296,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         )
                                 elif is_accepted and not self.motor_financiero:
                                     credit_res = "Error: Motor financiero no conectado."
-                                elif not paso1_gate.paso1_satisfied(
+                                elif not credit_exception and not paso1_gate.paso1_satisfied(
                                     prospect_data, history, config_loader=self._config_loader
                                 ):
                                     # [BOT-BUILD-PASO1-PRESENTATION-104] Gate de la rama
@@ -3320,6 +3374,11 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         name="calculate_credit_score",
                                         response={"result": credit_res_for_llm}
                                     ))
+                                    if credit_exception:
+                                        _paso1_primary, _paso1_followup = self._compose_paso1_plus_credit(
+                                            prospect_data, credit_res
+                                        )
+                                        raise HabeasDataBypassInterrupt(_paso1_primary, _paso1_followup)
                                     raise HabeasDataBypassInterrupt(credit_res)
                             except HabeasDataBypassInterrupt:
                                 raise
@@ -3328,7 +3387,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                 credit_res = "Error calculando el crédito."
 
                             is_accepted = (prospect_data or {}).get("habeas_data_accepted") is True
-                            if not is_accepted and not paso1_gate.paso1_satisfied(
+                            if not is_accepted and not credit_exception and not paso1_gate.paso1_satisfied(
                                 prospect_data, history, config_loader=self._config_loader
                             ):
                                 # [BOT-BUILD-PASO1-PRESENTATION-104] Segundo gate de la
@@ -3399,6 +3458,11 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                     name="calculate_credit_score",
                                     response={"result": credit_res_for_llm}
                                 ))
+                                if credit_exception:
+                                    _paso1_primary, _paso1_followup = self._compose_paso1_plus_credit(
+                                        prospect_data, credit_res
+                                    )
+                                    raise HabeasDataBypassInterrupt(_paso1_primary, _paso1_followup)
                                 raise HabeasDataBypassInterrupt(credit_res)
 
                             credit_res += f"\n\n{funnel_instruction}"
@@ -3467,6 +3531,13 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                 logger.error(f"🚨 [AI FALLBACK REASON]: Tool loop exited without generating text in {turns} turns for {user_name}")
                 if search_catalog_called and catalog_returned_results and matches:
                     _top = matches[0]
+                    if credit_exception or (prospect_data and prospect_data.get("_credit_tool_rejected_this_turn")):
+                        return self._build_canonical_paso1_caption(
+                            top_name=_top.get("name", ""),
+                            top_price=CerebroIA._canonical_top_price(_top),
+                            top_image=_top.get("image_url") or _top.get("imagen_url") or "",
+                            user_name=(prospect_data or {}).get("nombre", ""),
+                        )
                     return self._build_pcc_fallback(
                         texto, history,
                         top_name=_top.get("name", ""),
@@ -3818,6 +3889,53 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
             return str(price)
         return str(item.get("precio") or "")
 
+    def _compose_paso1_plus_credit(
+        self,
+        prospect_data: Optional[Dict[str, Any]],
+        credit_text: str,
+    ) -> tuple:
+        """
+        [BOT-BUILD-FIRSTMSG-FALLBACK-103] Build the two same-turn payloads:
+        PASO 1 canonical caption (image + Ficha + price + closing question) and
+        the PASO 3/4 follow-up (cuota + Habeas script).
+
+        The Top Result is resolved from the ephemeral catalog stash first; if
+        the model called calculate_credit_score before search_catalog, a fresh
+        catalog lookup by moto_interest supplies the canonical values.
+        """
+        data = prospect_data or {}
+        top_name = str(data.get("_catalog_top_name") or data.get("moto_interest") or "")
+        top_image = str(data.get("_catalog_top_image") or "")
+        top_price = str(data.get("_catalog_top_price") or "")
+
+        if top_name and self._catalog_service and (not top_image or not top_price):
+            try:
+                matches = self._catalog_service.search_items(top_name)
+                if matches:
+                    item = matches[0]
+                    top_name = str(item.get("name") or top_name)
+                    top_image = top_image or str(
+                        item.get("image_url") or item.get("imagen_url") or ""
+                    )
+                    top_price = top_price or self._canonical_top_price(item)
+            except Exception:
+                logger.exception(
+                    f"⚠️ [PASO1-COMPOSE] No se pudo resolver el Top Result para {top_name!r}"
+                )
+
+        paso1 = self._build_canonical_paso1_caption(
+            top_name=top_name,
+            top_price=top_price,
+            top_image=top_image,
+            user_name=str(data.get("nombre") or ""),
+        )
+        phone = data.get("phone") or data.get("id", "unknown")
+        logger.info(
+            f"[PASO1-COMPOSE] phone={phone} moto={top_name!r} "
+            f"payloads=2 has_image={bool(top_image)} has_price={bool(top_price)}"
+        )
+        return paso1, str(credit_text or "")
+
     def _build_canonical_paso1_caption(
         self,
         top_name: str = "",
@@ -3827,32 +3945,17 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
     ) -> str:
         """
         [BOT-BUILD-PCC-VALID-026 / Palanca b] [BOT-BUILD-SALVAGE-CAP-028]
-        Canonical PASO 1 caption rebuilt deterministically from the Top Result
-        stash when the post-rejection C-23 text turn fails PCC validation.
-
-        Includes the literal 'Ficha Tecnica:' prefix and Markdown image.
-        The currency price line is included when the Top Result stash provides
-        a non-empty price; otherwise omitted. (run_checker is not re-run on
-        this last-resort path — the validation budget is already exhausted.)
-
-        Saludo cálido canónico de Juan Pablo se presenta SIEMPRE (personalizado
-        si tenemos nombre, genérico en primer contacto). Joiner "\\n" mantiene
-        paridad con Fix-3 de BOT-BUILD-EMPTY-CANDIDATE-021 y asegura que el
-        caption canónico entra en el contrato 4 líneas/350 chars post-egreso.
+        [BOT-BUILD-FIRSTMSG-FALLBACK-103] Delegates to the shared pure builder
+        so `ai_brain` and the WhatsApp router emit byte-identical PASO 1 copy.
         """
-        parts = []
-        if user_name and user_name != "desconocido":
-            parts.append(f"¡Hola {user_name}! Soy Juan Pablo, asesor de Tienda Las Motos.")
-        else:
-            parts.append("¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos.")
-        if top_name:
-            parts.append(f"Ficha Tecnica: {top_name}")
-        if top_price:
-            parts.append(f"💰 Precio: {top_price}")
-        if top_image:
-            parts.append(f"![{top_name}]({top_image})")
-        parts.append("¿Con quién tengo el gusto?")
-        return "\n".join(parts)
+        from app.services.paso1_presentation import build_canonical_paso1_caption
+
+        return build_canonical_paso1_caption(
+            top_name=top_name,
+            top_price=top_price,
+            top_image=top_image,
+            user_name=user_name,
+        )
 
     def _build_pcc_fallback(
         self,

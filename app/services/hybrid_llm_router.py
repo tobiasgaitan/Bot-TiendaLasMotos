@@ -369,7 +369,17 @@ def _response_to_shim(response: Any) -> _ResponseShim:
                     except Exception:
                         args = {}
                 parts.append({"type": "function_call", "_function_call": {"name": name, "args": args}})
-                tool_calls.append({"name": name, "args": args})
+                # [BOT-BUILD-FIRSTMSG-FALLBACK-103] El historial híbrido se
+                # convierte a OpenAI en el turno siguiente; sin `id`, la ruta
+                # DeepSeek falla con KeyError. Sintetizamos un id estable por
+                # function call (Gemini no lo entrega).
+                call_id = f"call_{len(parts)}_{name}"
+                tool_calls.append({"id": call_id, "name": name, "args": args})
+                logger.info(
+                    "[HYBRID-TOOLCALL-ID] synthesized id=%s name=%s",
+                    call_id,
+                    name,
+                )
             elif getattr(part, "text", None):
                 parts.append({"type": "text", "text": part.text})
 

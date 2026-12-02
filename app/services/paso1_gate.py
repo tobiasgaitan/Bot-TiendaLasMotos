@@ -34,12 +34,23 @@ logger = logging.getLogger(__name__)
 
 # Flag de despliegue: activo por defecto (el plan lo valida en staging).
 PASO1_GATE_ENABLED_DEFAULT = True
+# [BOT-BUILD-FIRSTMSG-FALLBACK-103] Excepción de crédito en primer contacto:
+# permite PASO 2 en el mismo turno que el PASO 1 cuando el usuario pide crédito
+# explícitamente. Rollback sin redeploy vía Firestore/env.
+PASO1_CREDIT_EXCEPTION_ENABLED_DEFAULT = True
 # Techo de rebotes: tras N bloqueos del mismo teléfono se degrada a la ruta
 # actual (legacy) para no perder el lead.
 PASO1_GATE_MAX_BLOCKS_DEFAULT = 3
 
 RECEIPT_AT_FIELD = "paso1_delivered_at"
 RECEIPT_MOTO_FIELD = "paso1_delivered_moto"
+
+# Centinela del fallback degradado: nunca califica como PASO 1 canónico.
+FALLBACK_SENTINEL = "tuve un inconveniente procesando esa busqueda"
+# Marca canónica del PASO 1 (juan_pablo_personality).
+CANONICAL_PASO1_MARKER = "juan pablo"
+# Keywords de la excepción de crédito del prompt (PASO 1/PASO 2).
+CREDIT_EXCEPTION_KEYWORDS = ("financ", "credito", "cuota")
 
 # Imagen: Markdown canónico ![Modelo](URL) o token legacy [IMAGE: URL].
 IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\([^)]+\)|\[IMAGE:\s*https?://[^\]]+\]")
@@ -150,6 +161,54 @@ def get_max_blocks() -> int:
         return PASO1_GATE_MAX_BLOCKS_DEFAULT
 
 
+def is_credit_exception_enabled(config_loader: Any = None) -> bool:
+    """
+    [BOT-BUILD-FIRSTMSG-FALLBACK-103] Rollback flag de la excepción de crédito.
+
+    Orden: método dedicado del loader → get_config → routing_rules → env →
+    default True. Mantiene el mismo patrón fail-open que `is_gate_enabled`.
+    """
+    try:
+        if config_loader is not None:
+            dedicated = getattr(config_loader, "get_paso1_credit_exception_enabled", None)
+            if callable(dedicated):
+                return _coerce_bool(
+                    dedicated(), PASO1_CREDIT_EXCEPTION_ENABLED_DEFAULT
+                )
+            generic = getattr(config_loader, "get_config", None)
+            if callable(generic):
+                try:
+                    return _coerce_bool(
+                        generic(
+                            "PASO1_CREDIT_EXCEPTION_ENABLED",
+                            PASO1_CREDIT_EXCEPTION_ENABLED_DEFAULT,
+                        ),
+                        PASO1_CREDIT_EXCEPTION_ENABLED_DEFAULT,
+                    )
+                except TypeError:
+                    return _coerce_bool(
+                        generic("PASO1_CREDIT_EXCEPTION_ENABLED"),
+                        PASO1_CREDIT_EXCEPTION_ENABLED_DEFAULT,
+                    )
+            rules_getter = getattr(config_loader, "get_routing_rules", None)
+            if callable(rules_getter):
+                rules = rules_getter() or {}
+                if isinstance(rules, dict) and "paso1_credit_exception_enabled" in rules:
+                    return _coerce_bool(
+                        rules.get("paso1_credit_exception_enabled"),
+                        PASO1_CREDIT_EXCEPTION_ENABLED_DEFAULT,
+                    )
+    except Exception:
+        logger.exception(
+            "❌ [PASO1-GATE] Error resolviendo PASO1_CREDIT_EXCEPTION_ENABLED; "
+            "degradando al default."
+        )
+    return _coerce_bool(
+        os.getenv("PASO1_CREDIT_EXCEPTION_ENABLED"),
+        PASO1_CREDIT_EXCEPTION_ENABLED_DEFAULT,
+    )
+
+
 # ──────────────────────────────────────────────────────────────────────
 # Predicados del PASO 1
 # ──────────────────────────────────────────────────────────────────────
@@ -180,15 +239,24 @@ def is_paso1_candidate(
     image_delivered: bool = False,
 ) -> bool:
     """
-    Predicado de calificación del PASO 1 (plan 104):
-    imagen + precio + moto canónica, excluyendo el link de privacidad.
+    Predicado de calificación del PASO 1 (plan 104 + 103):
+    imagen + precio + moto canónica + marca 'Juan Pablo', excluyendo el link de
+    privacidad y el centinela del fallback degradado.
 
     El link de privacidad NUNCA cuenta como imagen: un egreso de cuota ciega
     con script de Habeas (`... $450.000 ... politica-de-privacidad`) no
     califica porque no trae imagen de la moto.
+
+    [BOT-BUILD-FIRSTMSG-FALLBACK-103] El fallback "¡Qué pena! ..." + Ficha +
+    precio + imagen NO es un PASO 1 canónico: el recibo debe rechazarse.
     """
     text = str(content or "")
     if not text.strip():
+        return False
+    normalized = normalize_text(text)
+    if FALLBACK_SENTINEL in normalized:
+        return False
+    if CANONICAL_PASO1_MARKER not in normalized:
         return False
     if not has_image(text, image_delivered=image_delivered):
         return False
@@ -348,6 +416,55 @@ def paso1_satisfied(
     if not is_gate_enabled(config_loader):
         return True
     return is_paso1_delivered(prospect_data, history)
+
+
+def is_first_contact_credit_exception(
+    prospect_data: Optional[Dict[str, Any]],
+    texto: Any = "",
+    history: Any = None,
+    catalog: Any = None,
+) -> bool:
+    """
+    [BOT-BUILD-FIRSTMSG-FALLBACK-103] Excepción de crédito en primer contacto.
+
+    True cuando:
+      - el prospecto aún NO recibió el PASO 1 (sin recibo/evidencia/exención),
+      - hay una moto de interés canónica,
+      - y la intención crediticia es explícita por `forma_pago` o por el texto
+        actual/historial reciente ("financiar", "crédito", "cuotas").
+
+    Es un predicado puro: el flag de despliegue se evalúa en el caller con
+    `is_credit_exception_enabled`. No muta estado ni escribe el recibo.
+    """
+    if not prospect_data:
+        return False
+    if is_paso1_delivered(prospect_data, history):
+        return False
+
+    moto_interest = prospect_data.get("moto_interest")
+    if not moto_interest or not is_canonical_moto(moto_interest, catalog):
+        return False
+
+    forma_pago = normalize_text(prospect_data.get("forma_pago"))
+    if forma_pago == "credito":
+        return True
+
+    candidates: List[str] = [str(texto or "")]
+    for message in history or []:
+        if isinstance(message, dict) and message.get("role") == "user":
+            candidates.append(str(message.get("content") or ""))
+        elif getattr(message, "role", None) == "user":
+            content = getattr(message, "content", "") or ""
+            parts = getattr(message, "parts", None)
+            if parts:
+                content = "".join(getattr(p, "text", "") or "" for p in parts)
+            candidates.append(str(content))
+
+    for candidate in candidates:
+        normalized = normalize_text(candidate)
+        if any(keyword in normalized for keyword in CREDIT_EXCEPTION_KEYWORDS):
+            return True
+    return False
 
 
 # ──────────────────────────────────────────────────────────────────────
