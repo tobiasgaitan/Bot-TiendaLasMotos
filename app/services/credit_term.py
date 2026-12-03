@@ -11,6 +11,13 @@ Reglas:
   - "¿y a 36 cuotas?" / "mejor a 48 meses" / "en 12 meses" → 36 / 48 / 12.
   - Un número fuera de 12–72 cae a 24 y se registra `[TERM] default_24`.
   - Precios, montos y frases como "a 36 millones" no son plazos.
+
+[BOT-BUILD-CREDIT-TERM-CONTEXT-182AB] Un número de meses NO siempre es un
+plazo de crédito: "término fijo a 3 meses" describe un contrato laboral.
+`is_credit_term_request` exige contexto de crédito (cuota, crédito, plazo,
+financiación, simulación) o una corrección corta dedicada ("mejor a 36"),
+y rechaza las frases laborales. `extract_requested_term` se conserva intacto
+para no romper los pines de 177.
 """
 
 from __future__ import annotations
@@ -49,6 +56,31 @@ _TERM_CONTEXT_RE = re.compile(
 _SHORT_BARE_RE = re.compile(
     r"^\s*(?:mejor|y|pero|entonces|ser[ií]a|seria)\s+"
     r"(?:a|en)?\s*(\d{1,3})\s*$",
+    re.IGNORECASE,
+)
+
+# [BOT-BUILD-CREDIT-TERM-CONTEXT-182AB] Contexto laboral: el número de meses
+# describe el contrato de trabajo, no el plazo de financiación.
+_LABOR_CONTRACT_RE = re.compile(
+    r"\b(?:t[eé]rmino\s+fijo|contrato|contratad[oa]|indefinid[oa]|"
+    r"obra\s+labor|prestaci[oó]n\s+de\s+servicios)\b",
+    re.IGNORECASE,
+)
+
+# Contexto explícito de crédito: el número de meses sí es un plazo financiero.
+# `plazo fijo` se excluye porque en Colombia es una modalidad de contrato
+# laboral ("contrato a plazo fijo de 3 meses"), no un plazo de financiación.
+_CREDIT_TERM_CONTEXT_RE = re.compile(
+    r"\b(?:cuotas?|cr[eé]dito|plazo(?!\s+fijo)|financiaci[oó]n|financiar|"
+    r"simulaci[oó]n|simular|mensualidad(?:es)?)\b",
+    re.IGNORECASE,
+)
+
+# Corrección corta dedicada a mover el plazo: "mejor a 36", "¿y a 48?",
+# "sería a 60 meses". El mensaje completo debe ser la corrección.
+_SHORT_CORRECTION_RE = re.compile(
+    r"^[\s¿¡]*(?:mejor|y|pero|entonces|ser[ií]a|seria|ahora)\s+"
+    r"(?:a|en)?\s*(\d{1,3})\s*(?:meses?|cuotas?)?\s*[?.!]*\s*$",
     re.IGNORECASE,
 )
 
@@ -116,6 +148,54 @@ def has_explicit_term_request(
         message_text = _message_user_text(message)
         if message_text and _find_raw_term(message_text) is not None:
             return True
+    return False
+
+
+def _term_bearing_user_text(
+    text: Any, history: Optional[Iterable[Any]] = None
+) -> str:
+    """
+    Texto del usuario que aporta el plazo: el mensaje actual manda; si no trae
+    número, se usa el mensaje de usuario más reciente del historial que sí lo
+    traiga. Devuelve "" si no hay ningún plazo.
+    """
+    current = str(text or "")
+    if _find_raw_term(current) is not None:
+        return current
+    for message in reversed(list(history or [])):
+        message_text = _message_user_text(message)
+        if message_text and _find_raw_term(message_text) is not None:
+            return message_text
+    return ""
+
+
+def is_credit_term_request(
+    text: Any, history: Optional[Iterable[Any]] = None
+) -> bool:
+    """
+    [BOT-BUILD-CREDIT-TERM-CONTEXT-182AB] ¿El plazo detectado es de crédito?
+
+    True solo si el texto que aporta el número (mensaje actual o, en su
+    defecto, el último mensaje de usuario del historial) contiene:
+      - contexto explícito de crédito ("cuotas", "crédito", "plazo",
+        "financiación", "simulación", "mensualidad"), o
+      - una corrección corta dedicada ("mejor a 36", "¿y a 48?").
+
+    False para frases laborales ("término fijo a 3 meses", "contrato a 3
+    meses", "a 3 meses de contrato") y para números de meses sin contexto
+    financiero. No altera `extract_requested_term` (177 conserva su default 24).
+    """
+    candidate = _term_bearing_user_text(text, history)
+    if not candidate:
+        return False
+    if _CREDIT_TERM_CONTEXT_RE.search(candidate):
+        return True
+    if _SHORT_CORRECTION_RE.match(candidate):
+        return True
+    if _LABOR_CONTRACT_RE.search(candidate):
+        # Frase laboral ("término fijo a 3 meses"): el número describe el
+        # contrato de trabajo, no el plazo de financiación.
+        return False
     return False
 
 

@@ -69,7 +69,10 @@ _C4_PINNED_HASHES: dict[str, str] = {
     # [BOT-BUILD-DATACREDITO-EXTRACTION-178] Re-pin bajo la orden literal C4 del
     # ticket: schema de datacredito, regla 5 del prompt extractor y guard
     # determinista de negaciones/desconocimientos.
-    "app/services/ai_brain.py": "952264b8fa5eb6a07fd979347971319adaea8c7290a0d7f806073088fe7e881a",
+    # [BOT-BUILD-CREDIT-TERM-CONTEXT-182AB] Re-pin bajo la orden literal C4 del
+    # ticket: gate de contexto de crédito en `term_intercept` y herencia en el
+    # turno forzado. `prompts.py` y `personality.json` permanecen intactos.
+    "app/services/ai_brain.py": "0b4c8f9a71a08a074d5a82453138c7ab9941627c380a0b7f931dd68f9d5bacd3",
     "app/core/prompts.py": "4df9d72898dbe9c11e4425674233cd84d789bc0e113cf7fb87920f415416505e",
     "app/core/personality.json": "c10df9d243498528437a101f0705244388d9e416268017787db94c317df539e3",
 }

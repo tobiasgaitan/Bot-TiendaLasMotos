@@ -1993,14 +1993,25 @@ REGLAS ESTRICTAS DE USO:
         # [BOT-BUILD-204] Deterministic credit turn intent from the raw user text.
         turn_intent = classify_credit_turn([texto])
 
+        # 1. Deterministic state evaluation (forced_phase congela el turno; ver C-23)
+        phase = forced_phase or self._determine_funnel_phase(prospect_data, history, texto=texto)
+
         # [BOT-BUILD-BLINDSTUDY-TERM-177] Intercepto determinista de plazo:
         # el mensaje actual manda. Si el cliente pide 36/48/60..., el turno debe
         # recalcular con ese plazo y no desviarse a identidad/Habeas.
+        # [BOT-BUILD-CREDIT-TERM-CONTEXT-182AB] El intercepto solo se activa si
+        # el número es realmente un plazo de crédito (`is_credit_term_request`).
+        # En PHASE_3, mientras la matriz tenga un campo pendiente (Contrato,
+        # Ocupación, Ingresos...), el usuario está respondiendo el perfilamiento:
+        # el intercepto NUNCA secuestra ese turno.
         requested_term = credit_term.extract_requested_term(texto, history)
-        current_term_request = credit_term.has_explicit_term_request(texto)
-        term_request_known = credit_term.has_explicit_term_request(texto, history)
+        current_term_request = credit_term.is_credit_term_request(texto)
+        term_request_known = credit_term.is_credit_term_request(texto, history)
+        next_pending = None
+        if phase == "PHASE_3_CREDIT_PROFILING":
+            _, next_pending = self._evaluate_profiling_matrix(prospect_data)
         term_intercept = ""
-        if current_term_request:
+        if current_term_request and next_pending is None:
             term_intercept = (
                 "[CAMBIO DE PLAZO DETECTADO: El cliente solicitó "
                 f"{requested_term} meses. Tu ÚNICA acción permitida es invocar "
@@ -2015,9 +2026,18 @@ REGLAS ESTRICTAS DE USO:
                 texto[:80],
                 requested_term,
             )
-
-        # 1. Deterministic state evaluation (forced_phase congela el turno; ver C-23)
-        phase = forced_phase or self._determine_funnel_phase(prospect_data, history, texto=texto)
+        elif current_term_request:
+            logger.info(
+                "[TERM] intercept_suppressed phase=%s siguiente_pendiente=%s text=%s",
+                phase,
+                next_pending,
+                texto[:80],
+            )
+        elif credit_term.has_explicit_term_request(texto):
+            logger.info(
+                "[TERM] ignored_raw_term reason=not_credit_request text=%s",
+                texto[:80],
+            )
         
         # --- HOT SEARCH GREETING BYPASS (BOT-BACKEND-BUGFIX-CATALOG-PERIMETER-187) ---
         is_mock_search = False
