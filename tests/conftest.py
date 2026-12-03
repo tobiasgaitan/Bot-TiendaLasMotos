@@ -8,6 +8,35 @@ pytest_plugins = ["tests.conftest_chaos"]
 # Asegurar que el path del proyecto esté disponible
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+# [BOT-BUILD-COLLECTION-ERRORS-181] Semilla de entorno a NIVEL DE MÓDULO.
+# WHY: `app.core.config.Settings()` valida 4 credenciales al importarse. Los
+# módulos de test que importan `app.*` en cabecera disparan ese singleton
+# durante la COLECCIÓN, antes de que cualquier fixture autouse (incluido
+# `mock_env_vars`) pueda inyectar nada. En un checkout limpio (sin `.env`)
+# eso abortaba la colección con RuntimeError antes de recolectar un solo test.
+# `load_dotenv()` conserva la precedencia actual de desarrollo (no sobreescribe
+# variables ya presentes) y `setdefault` solo rellena lo que falte.
+_CRITICAL_TEST_ENV = {
+    "GOOGLE_APPLICATION_CREDENTIALS": "/tmp/fake-key.json",
+    "WHATSAPP_TOKEN": "TEST_WHATSAPP_TOKEN_PLACEHOLDER_197",
+    "PHONE_NUMBER_ID": "1234567890",
+    "ADMIN_API_KEY": "test_admin_key_not_a_real_secret_197",
+    "WEBHOOK_VERIFY_TOKEN": "test_verify_token_197",
+    "WHATSAPP_APP_SECRET": "test_app_secret_197",
+}
+
+
+def _seed_collection_environment() -> None:
+    """Carga `.env` (si existe) y completa credenciales críticas para colección."""
+    from dotenv import load_dotenv
+
+    load_dotenv()
+    for key, value in _CRITICAL_TEST_ENV.items():
+        os.environ.setdefault(key, value)
+
+
+_seed_collection_environment()
+
 
 @pytest.fixture(scope="session")
 def _canonical_sys_modules():
@@ -65,20 +94,14 @@ def mock_env_vars():
     tests pasaban en CI/CD porque la suite importaba 'settings' como singleton ya inicializado
     desde el .env local, nunca verificando el RuntimeError de arranque con vars ausentes.
     """
-    with patch.dict(os.environ, {
-        "GOOGLE_APPLICATION_CREDENTIALS": "/tmp/fake-key.json",
-        # [Incidente H-A · HA-2] Las variables de modo de pruebas y el mínimo de
-        # catálogo forzado a 0 fueron erradicados del arnés global: el guard es
-        # estricto y los tests lo satisfacen vía fixtures dinámicos
-        # (dynamic_catalog / catalog_guard_ready).
-        # Credenciales críticas — requeridas por Settings()._validate_config()
-        # Valores de prueba seguros, nunca tokens reales de producción.
-        "WHATSAPP_TOKEN": "TEST_WHATSAPP_TOKEN_PLACEHOLDER_197",
-        "PHONE_NUMBER_ID": "1234567890",
-        "ADMIN_API_KEY": "test_admin_key_not_a_real_secret_197",
-        "WEBHOOK_VERIFY_TOKEN": "test_verify_token_197",
-        "WHATSAPP_APP_SECRET": "test_app_secret_197",
-    }):
+    # [Incidente H-A · HA-2] Las variables de modo de pruebas y el mínimo de
+    # catálogo forzado a 0 fueron erradicados del arnés global: el guard es
+    # estricto y los tests lo satisfacen vía fixtures dinámicos
+    # (dynamic_catalog / catalog_guard_ready).
+    # Credenciales críticas — requeridas por Settings()._validate_config().
+    # [BOT-BUILD-COLLECTION-ERRORS-181] Misma fuente de verdad que la semilla
+    # de colección (_CRITICAL_TEST_ENV); valores de prueba, nunca reales.
+    with patch.dict(os.environ, dict(_CRITICAL_TEST_ENV)):
         yield
 
 
