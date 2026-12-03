@@ -1929,7 +1929,7 @@ async def _pipeline_reaction_debounce(
             fut = ms_instance.update_prospect_summary(user_phone, "", {
                 "habeas_data_accepted": True,
                 "ponytail_status": "PENDING"
-            })
+            }, last_user_text="👍")
             if hasattr(fut, "__await__"):
                 await fut
     return message_body

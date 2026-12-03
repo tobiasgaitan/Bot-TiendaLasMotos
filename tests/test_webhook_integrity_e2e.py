@@ -423,7 +423,7 @@ async def test_e2e_reaction_positive_habeas_intercept():
 
     # Intercept Habeas Data: payload exacto, persistido por la vía bloqueante.
     mock_ms.update_prospect_summary.assert_any_call(
-        PHONE_E164, "", {"habeas_data_accepted": True, "ponytail_status": "PENDING"}
+        PHONE_E164, "", {"habeas_data_accepted": True, "ponytail_status": "PENDING"}, last_user_text="👍"
     )
 
     # El cuerpo mutado a "Sí" alimenta la inferencia (quick-138).

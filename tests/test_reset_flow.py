@@ -90,7 +90,8 @@ def test_merge_still_latches_true_if_already_true(memory_service):
     Uses canonical key 'habeas_data_accepted' (v7.7.0).
     """
     current_data = {
-        "habeas_data_accepted": True         # Canonical key — already accepted
+        "habeas_data_accepted": True,         # Canonical key — already accepted
+        "habeas_data_accepted_source": "explicit_user_affirmative"
     }
     incoming_extracted = {
         "habeas_data_accepted": False        # AI attempts to rollback — latch must block

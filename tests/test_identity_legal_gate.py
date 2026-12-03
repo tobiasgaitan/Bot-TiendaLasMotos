@@ -261,7 +261,7 @@ class TestIdentityLegalGate(unittest.TestCase):
         mock_ms.save_message = AsyncMock()
         mock_ms.generate_and_update_summary = AsyncMock()
         
-        async def mock_update_summary(phone, summary, data):
+        async def mock_update_summary(phone, summary, data, **kwargs):
             if "habeas_data_accepted" in data:
                 mock_prospect_data["habeas_data_accepted"] = data["habeas_data_accepted"]
         mock_ms.update_prospect_summary = AsyncMock(side_effect=mock_update_summary)
@@ -288,7 +288,7 @@ class TestIdentityLegalGate(unittest.TestCase):
         # 5. Verificaciones
         # Debe haberse llamado a update_prospect_summary indicando mutación síncrona
         # [BOT-PONYTAIL-200] Updated assertion to include ponytail_status=PENDING
-        mock_ms.update_prospect_summary.assert_any_call("+573192564288", "", {"habeas_data_accepted": True, "ponytail_status": "PENDING"})
+        mock_ms.update_prospect_summary.assert_any_call("+573192564288", "", {"habeas_data_accepted": True, "ponytail_status": "PENDING"}, last_user_text="👍")
         
         # Debió llamarse a pensar_respuesta con el body mutado a "Sí"
         mock_cerebro.pensar_respuesta.assert_called_once()

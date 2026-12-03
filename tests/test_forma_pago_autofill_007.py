@@ -82,7 +82,7 @@ async def test_forma_pago_autofill_on_habeas_acceptance():
         }
     )
     await ms.update_prospect_summary(
-        PHONE, "summary", {"habeas_data_accepted": True}
+        PHONE, "summary", {"habeas_data_accepted": True}, last_user_text="Sí"
     )
     payload = ref.set.call_args[0][0]
     assert payload["forma_pago"] == "Crédito"
@@ -104,7 +104,7 @@ async def test_forma_pago_no_autofill_when_script_not_sent():
         }
     )
     await ms.update_prospect_summary(
-        PHONE, "summary", {"habeas_data_accepted": True}
+        PHONE, "summary", {"habeas_data_accepted": True}, last_user_text="Sí"
     )
     payload = ref.set.call_args[0][0]
     assert "forma_pago" not in payload
@@ -128,7 +128,7 @@ async def test_forma_pago_autofill_heals_previously_accepted():
         }
     )
     await ms.update_prospect_summary(
-        PHONE, "summary", {"habeas_data_accepted": True}
+        PHONE, "summary", {"habeas_data_accepted": True}, last_user_text="Sí"
     )
     payload = ref.set.call_args[0][0]
     assert payload["forma_pago"] == "Crédito"
@@ -149,7 +149,7 @@ async def test_explicit_forma_pago_wins_over_autofill():
         }
     )
     await ms.update_prospect_summary(
-        PHONE, "summary", {"habeas_data_accepted": True, "forma_pago": "Contado"}
+        PHONE, "summary", {"habeas_data_accepted": True, "forma_pago": "Contado"}, last_user_text="Sí"
     )
     payload = ref.set.call_args[0][0]
     assert payload["forma_pago"] == "Contado"
@@ -170,7 +170,7 @@ async def test_forma_pago_no_autofill_when_existing_valid():
         }
     )
     await ms.update_prospect_summary(
-        PHONE, "summary", {"habeas_data_accepted": True}
+        PHONE, "summary", {"habeas_data_accepted": True}, last_user_text="Sí"
     )
     payload = ref.set.call_args[0][0]
     assert "forma_pago" not in payload
@@ -259,7 +259,7 @@ async def test_forma_pago_autofill_reaction_canonical_two_calls():
 
     # CALL 1: interceptor de reacción positiva (payload sin sent)
     await ms.update_prospect_summary(
-        PHONE, "", {"habeas_data_accepted": True, "ponytail_status": "PENDING"}
+        PHONE, "", {"habeas_data_accepted": True, "ponytail_status": "PENDING"}, last_user_text="👍"
     )
     payload1 = ref.set.call_args[0][0]
     assert "forma_pago" not in payload1
@@ -275,6 +275,7 @@ async def test_forma_pago_autofill_reaction_canonical_two_calls():
         PHONE,
         "summary",
         {"habeas_data_accepted": True, "habeas_data_accepted_sent": True},
+        last_user_text="Sí",
     )
     payload2 = ref.set.call_args[0][0]
     assert payload2["forma_pago"] == "Crédito"
@@ -300,6 +301,7 @@ async def test_forma_pago_autofill_text_si_same_turn():
         PHONE,
         "summary",
         {"habeas_data_accepted": True, "habeas_data_accepted_sent": True},
+        last_user_text="Sí",
     )
     payload = ref.set.call_args[0][0]
     assert payload["forma_pago"] == "Crédito"

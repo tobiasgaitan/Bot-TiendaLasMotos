@@ -41,6 +41,7 @@ def test_merge_strategy_latch_true_only(memory_service):
     """
     current_data = {
         "habeas_data_accepted": True,       # Canonical key (v7.7.0)
+        "habeas_data_accepted_source": "explicit_user_affirmative",
         "habeas_data_accepted_sent": True,
         "moto_confirmada": False
     }
@@ -71,11 +72,13 @@ def test_merge_strategy_pop_destructive(memory_service):
     }
     current = {}
     
-    merged = memory_service._merge_extracted_data(current, incoming)
+    merged = memory_service._merge_extracted_data(current, incoming, last_user_text="Sí")
     
     # Canonical key must be present and True
     assert merged["habeas_data_accepted"] is True
     assert merged["servicios_publicos"] == "gas_natural"
+    assert merged["habeas_data_accepted_source"] == "explicit_user_affirmative"
+    assert merged["habeas_data_accepted_at"]
     
     # No legacy aliases should bleed into the merged output
     assert "habeasData" not in merged
@@ -158,6 +161,42 @@ def test_merge_strategy_spanish_keys_and_no_empty_strings(memory_service):
     assert "null_key" not in merged
     assert "none_key" not in merged
 
+
+def test_merge_rejects_true_without_explicit_consent(memory_service):
+    """[BOT-BUILD-HABEAS-CONSENT-168] Un true sin afirmación explícita es falso."""
+    merged = memory_service._merge_extracted_data(
+        {},
+        {"habeas_data_accepted": True},
+        last_user_text="¿y a 36 cuotas en cuanto quedaría la cuota?",
+    )
+    assert merged["habeas_data_accepted"] is False
+    assert merged["habeas_data_accepted_source"] == ""
+
+
+def test_merge_corrects_unverified_false_positive(memory_service):
+    """Un true legacy sin source marker se corrige cuando no hay evidencia."""
+    current = {"habeas_data_accepted": True}
+    merged = memory_service._merge_extracted_data(
+        current,
+        {"habeas_data_accepted": True},
+        last_user_text="¿y a 36 cuotas?",
+    )
+    assert merged["habeas_data_accepted"] is False
+
+
+def test_merge_latches_verified_consent(memory_service):
+    """Un true verificado por source marker no se revierte en turnos posteriores."""
+    current = {
+        "habeas_data_accepted": True,
+        "habeas_data_accepted_source": "explicit_user_affirmative",
+    }
+    merged = memory_service._merge_extracted_data(
+        current,
+        {"habeas_data_accepted": False},
+        last_user_text="¿y a 36 cuotas?",
+    )
+    assert merged["habeas_data_accepted"] is True
+
 @pytest.mark.asyncio
 async def test_generate_and_update_summary_anti_null_masking(caplog, memory_service):
     """
@@ -192,4 +231,5 @@ async def test_generate_and_update_summary_anti_null_masking(caplog, memory_serv
         {},
         catalog_moto_hint=None,
         extraction_failed=False,
+        last_user_text="",
     )

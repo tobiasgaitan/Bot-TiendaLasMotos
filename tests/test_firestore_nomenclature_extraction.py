@@ -128,7 +128,9 @@ async def test_generate_summary_extracts_prospect_fields_via_code_schema():
     cerebro = _build_cerebro_for_extraction(_make_json_response(llm_payload), captured)
 
     result = await cerebro.generate_summary(
-        "usuario: me llamo Carlos, soy de Bogotá, empleado al día, quiero la Raider a crédito",
+        "usuario: me llamo Carlos, soy de Bogotá, empleado al día, quiero la Raider a crédito\n"
+        "bot: ¿Me autorizas el tratamiento de tus datos?\n"
+        "usuario: Sí",
         last_bot_question="¿Me autorizas el tratamiento de tus datos?",
         session_id="test-nomenclature-01",
     )

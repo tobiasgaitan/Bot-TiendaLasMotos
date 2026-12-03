@@ -421,6 +421,7 @@ async def test_fix4b_checklist_injected_only_in_phase3():
         "forma_pago": "credito",
         "moto_interest": "TVS SPORT 100 ELS",
         "habeas_data_accepted": True,
+        "habeas_data_accepted_source": "explicit_user_affirmative",
         "habeas_data_accepted_sent": True,
         "ocupacion": "Independiente",
     }
@@ -538,6 +539,7 @@ async def test_cierre4rutas002_matriz_completa_coerce_invocacion_sin_texto_previ
         "forma_pago": "credito",
         "moto_interest": "TVS SPORT 100 ELS",
         "habeas_data_accepted": True,
+        "habeas_data_accepted_source": "explicit_user_affirmative",
         "habeas_data_accepted_sent": True,
         # Los 8 datos de la matriz (Contrato se fusiona en 'ocupacion'):
         "ocupacion": "Empleada término fijo",

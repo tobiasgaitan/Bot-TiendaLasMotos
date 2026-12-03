@@ -87,7 +87,7 @@ async def test_pri1_habeas_intercept_blocking_write_and_mutated_body():
 
     assert result == "Sí", f"El cuerpo mutado debía ser 'Sí'; recibido: {result!r}"
     mock_ms.update_prospect_summary.assert_awaited_once_with(
-        PHONE_E164, "", {"habeas_data_accepted": True, "ponytail_status": "PENDING"}
+        PHONE_E164, "", {"habeas_data_accepted": True, "ponytail_status": "PENDING"}, last_user_text="👍"
     )
 
 

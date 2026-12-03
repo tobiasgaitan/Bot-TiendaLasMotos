@@ -62,7 +62,11 @@ _C4_PINNED_HASHES: dict[str, str] = {
     # la excepción de crédito en primer contacto exige editar `ai_brain.py`
     # (predicado de fase, permiso del tool, composición PASO 1 + PASO 3/4 y
     # fallback canónico). `prompts.py` y `personality.json` permanecen intactos.
-    "app/services/ai_brain.py": "597432a8b8db586a39fb01e3caa3a3d2e74b687e3722243271a8cffc885399a9",
+    # [BOT-BUILD-HABEAS-CONSENT-168] Re-pin bajo la orden literal C4 del ticket:
+    # consentimiento explícito (schema, prompt extractor, guard y fase).
+    # [BOT-BUILD-BLINDSTUDY-TERM-177] Re-pin bajo la orden literal C4 del ticket:
+    # plazo solicitado (12–72) en la tool, ramas ciegas e intercepto determinista.
+    "app/services/ai_brain.py": "3b745cf7b1f3c9f38f4fe8fd91f00e50e05fd77a186ea49a14bddeaae848e711",
     "app/core/prompts.py": "4df9d72898dbe9c11e4425674233cd84d789bc0e113cf7fb87920f415416505e",
     "app/core/personality.json": "c10df9d243498528437a101f0705244388d9e416268017787db94c317df539e3",
 }

@@ -39,6 +39,7 @@ class TestClassifierParentDominant:
             "moto_confirmada": True,
             "forma_pago": "Crédito",
             "habeas_data_accepted": True,
+            "habeas_data_accepted_source": "explicit_user_affirmative",
             "habeas_data_accepted_sent": True,
             # Matriz 8 datos
             "ocupacion": "Empleado",
@@ -65,6 +66,7 @@ class TestClassifierParentDominant:
             "moto_confirmada": True,
             "forma_pago": "",
             "habeas_data_accepted": True,
+            "habeas_data_accepted_source": "explicit_user_affirmative",
             "habeas_data_accepted_sent": True,
             "ocupacion": "Empleado",
             "ingresos_mensuales": "2 mínimos",

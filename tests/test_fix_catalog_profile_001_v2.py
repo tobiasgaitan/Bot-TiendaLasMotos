@@ -77,6 +77,7 @@ def _phase3_prospect() -> dict:
         "forma_pago": "credito",
         "moto_interest": "TVS SPORT 100 ELS",
         "habeas_data_accepted": True,
+        "habeas_data_accepted_source": "explicit_user_affirmative",
         "habeas_data_accepted_sent": True,
         "ocupacion": "Empleado",
     }

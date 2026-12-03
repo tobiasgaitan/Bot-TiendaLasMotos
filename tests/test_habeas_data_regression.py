@@ -99,6 +99,7 @@ class TestHabeasDataRegression(unittest.TestCase):
             "moto_confirmada": True,
             "forma_pago": "credito",
             "habeas_data_accepted": True,        # Canonical key (v7.7.0)
+            "habeas_data_accepted_source": "explicit_user_affirmative",
             "habeas_data_accepted_sent": True    # Script/link sent per parent doc
         }
         # history=[] → no hay link físico, pero accepted_sent del padre es suficiente
@@ -119,6 +120,7 @@ class TestHabeasDataRegression(unittest.TestCase):
             "moto_confirmada": True,
             "forma_pago": "credito",
             "habeas_data_accepted": True,        # Canonical key (v7.7.0)
+            "habeas_data_accepted_source": "explicit_user_affirmative",
             "habeas_data_accepted_sent": True
         }
         # History con el link de privacidad en el texto de .parts
@@ -167,6 +169,7 @@ class TestHabeasDataRegression(unittest.TestCase):
             "moto_confirmada": True,
             "forma_pago": "credito",
             "habeas_data_accepted": True,
+            "habeas_data_accepted_source": "explicit_user_affirmative",
             "habeas_data_accepted_sent": True,
         }
         phase = cerebro._determine_funnel_phase(prospect_data, history=[])
@@ -188,6 +191,7 @@ class TestHabeasDataRegression(unittest.TestCase):
             "moto_interest": "doble propósito",
             "forma_pago": "credito",
             "habeas_data_accepted": True,
+            "habeas_data_accepted_source": "explicit_user_affirmative",
             "habeas_data_accepted_sent": True,
         }
         history = [{"role": "user", "content": "Hola, quisiera una moto doble propósito a crédito"}]

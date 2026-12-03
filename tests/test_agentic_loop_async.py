@@ -1197,7 +1197,7 @@ async def test_whatsapp_reaction_payload_direct_legal_acceptance():
     mock_ms.transition_to_in_progress = AsyncMock()
     mock_ms.set_human_help_status = AsyncMock()
         
-    async def mock_update_summary(phone, summary, data):
+    async def mock_update_summary(phone, summary, data, **kwargs):
         if "habeas_data_accepted" in data:
             mock_prospect_data["habeas_data_accepted"] = data["habeas_data_accepted"]
     mock_ms.update_prospect_summary = AsyncMock(side_effect=mock_update_summary)
@@ -1218,6 +1218,14 @@ async def test_whatsapp_reaction_payload_direct_legal_acceptance():
     mock_chat.send_message = AsyncMock(return_value=mock_response)
     mock_client.aio.chats.create = MagicMock(return_value=mock_chat)
 
+    captured_prompts = []
+
+    async def fake_gemini_call(func, *args, **kwargs):
+        # [BOT-BUILD-HABEAS-CONSENT-168] La ruta actual usa el facade híbrido;
+        # capturamos el prompt real sin depender de mock_chat.
+        captured_prompts.append(args[0] if args else kwargs.get("contents"))
+        return mock_response
+
     # Mock send_text_message on whatsapp_service to capture the outgoing message
     captured_messages = []
     async def mock_send_text(to, text, reply_to_id=None, phone_number_id=None):
@@ -1230,6 +1238,7 @@ async def test_whatsapp_reaction_payload_direct_legal_acceptance():
          patch("app.services.whatsapp_service.whatsapp_service.send_text_message", side_effect=mock_send_text), \
          patch("app.services.whatsapp_service.whatsapp_service.mark_as_read", AsyncMock()), \
          patch("app.services.genai_client_service.genai.Client", return_value=mock_client), \
+         patch("app.services.ai_brain.CerebroIA._call_gemini_with_retry_async", side_effect=fake_gemini_call), \
          patch("app.services.ai_brain.LANGFUSE_AVAILABLE", False), \
          patch("app.services.ai_brain.SDK_AVAILABLE", True):
 
@@ -1243,14 +1252,14 @@ async def test_whatsapp_reaction_payload_direct_legal_acceptance():
         # 5. Verificaciones
         # Debe haberse llamado a update_prospect_summary síncronamente
         # [BOT-PONYTAIL-200] Updated assertion to include ponytail_status=PENDING
-        mock_ms.update_prospect_summary.assert_any_call("+573192564288", "", {"habeas_data_accepted": True, "ponytail_status": "PENDING"})
+        mock_ms.update_prospect_summary.assert_any_call("+573192564288", "", {"habeas_data_accepted": True, "ponytail_status": "PENDING"}, last_user_text="👍")
             
         # prospect_data debió actualizarse a True
         assert mock_prospect_data["habeas_data_accepted"] is True
 
-        # Verificar que se llamó al chat con el prompt formateado
-        mock_chat.send_message.assert_called_once()
-        prompt_sent = mock_chat.send_message.call_args[0][0]
+        # Verificar que se llamó al modelo con el prompt formateado
+        assert captured_prompts, "No se capturó el prompt del modelo"
+        prompt_sent = str(captured_prompts[0])
             
         # Verificar que la directiva de interrupción semántica esté presente en el prompt consolidado
         assert "El consentimiento ya ha sido firmado en este turno. Tienes ESTRICTAMENTE PROHIBIDO" in prompt_sent

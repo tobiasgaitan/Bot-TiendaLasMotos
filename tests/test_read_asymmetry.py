@@ -135,6 +135,7 @@ async def test_collision_neutralization_priority(memory_service):
     """
     current_data = {
         "habeas_data_accepted": True,        # Canonical — already accepted
+        "habeas_data_accepted_source": "explicit_user_affirmative",
         "servicios_publicos": "Crediorbe"
     }
     incoming_data = {

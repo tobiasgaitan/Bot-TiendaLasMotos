@@ -77,16 +77,17 @@ _BOT_QUESTION = (
 # T1 (estático, C1a) — El schema de extracción porta STRICT POSITIVE BIAS
 # ===========================================================================
 def test_t1_schema_habeas_data_accepted_strict_positive_bias():
-    """EXTRACTION_SCHEMA.habeas_data_accepted debe instruir STRICT POSITIVE BIAS
-    (mapear a true ante afirmación tras script legal; false solo ante negación
-    explícita o ausencia del script) y ya NO el sesgo negativo."""
+    """EXTRACTION_SCHEMA.habeas_data_accepted debe exigir afirmación EXPLÍCITA
+    y rechazar preguntas/cambios de plazo; ya NO el sesgo positivo laxo."""
     props = EXTRACTION_SCHEMA["properties"]["extracted"]["properties"]
     field = props["habeas_data_accepted"]
 
     assert field["type"] == "BOOLEAN"
-    assert "STRICT POSITIVE BIAS" in field["description"]
-    assert "NEGATIVE BIAS" not in field["description"]
-    assert "negación explícita" in field["description"]
+    assert "EXPLÍCITAMENTE" in field["description"]
+    assert "pregunta" in field["description"]
+    assert "plazo" in field["description"]
+    assert "STRICT POSITIVE BIAS" not in field["description"]
+    assert "negación explícita" not in field["description"]
 
 
 # ===========================================================================
@@ -107,10 +108,12 @@ async def test_t2_extractor_prompt_carries_positive_bias_rule():
     prompt = str(captured.get("contents", ""))
     assert prompt, "No se capturó el prompt del extractor"
 
-    assert "habeas_data_accepted (STRICT POSITIVE BIAS)" in prompt
+    assert "habeas_data_accepted (EXPLICIT AFFIRMATIVE ONLY)" in prompt
+    assert "STRICT POSITIVE BIAS" not in prompt
     assert "STRICT NEGATIVE BIAS" not in prompt
-    assert "NUNCA asumas aceptación por el simple hecho de continuar la charla" not in prompt
-    # Nueva semántica pineada
+    # Nueva semántica pineada: pregunta/cambio de plazo = false
+    assert "Una pregunta" in prompt
+    assert "cambio de plazo" in prompt
     assert "NIEGA explícitamente" in prompt
     assert "NUNCA fue presentado" in prompt
 
