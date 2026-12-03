@@ -78,6 +78,13 @@ class JudgeService:
         
         logger.info(f"⚖️ [JUDGE] Starting Audit for response: '{ai_response[:50]}...' | faq_bypass={is_faq_bypass}")
 
+        # --- CRITERIO 10: Contrato PASO 3 (183) ---
+        # Se evalúa ANTES del bypass FAQ: un copy de cuota no puede quedar exento
+        # por ser "FAQ". Solo aplica a respuestas que parecen una simulación.
+        paso3_ok, paso3_err = self._check_paso3_contract(ai_response, prospect_data)
+        if not paso3_ok:
+            return False, f"C10_PASO3_CONTRACT: {paso3_err}"
+
         # --- FAQ BYPASS GATE (BOT-BRAIN-FAQ-ROOT-CAUSE-HUNT-147) ---
         # Si run_checker ya determinó semánticamente que esta es una FAQ pura (sin intención
         # de catálogo ni moto_interest en CRM), cortocircuitamos C1 y C9 antes de evaluar.
@@ -232,6 +239,73 @@ class JudgeService:
         ]
         return any(re.search(pattern, text.lower()) for pattern in profiling_patterns)
 
+    def _check_paso3_contract(
+        self, text: str, prospect_data: Dict[str, Any]
+    ) -> Tuple[bool, str]:
+        """
+        C10 — Contrato PASO 3 (183).
+
+        Solo audita respuestas que entregan una cuota ("cuotas a N meses" + $).
+        Rechaza:
+          - inicial expresada en porcentaje;
+          - plazo citado distinto del simulado;
+          - cuota citada fuera del 1% de la cuota real del contexto.
+        """
+        if not text:
+            return True, ""
+        quota_re = re.compile(r"cuotas?\s+a\s+(\d{1,2})\s*meses", re.IGNORECASE)
+        if not quota_re.search(text) or "$" not in text:
+            return True, ""
+
+        # 1. La inicial NUNCA se expresa en porcentaje en el copy de cuota.
+        pct_match = re.search(r"inicial[^.\n]{0,40}?(\d{1,3})\s*%", text, re.IGNORECASE)
+        if pct_match:
+            return False, (
+                "La inicial debe expresarse en pesos (monto exacto), no en "
+                f"porcentaje ('{pct_match.group(0).strip()}')."
+            )
+
+        context = (prospect_data or {}).get("financial_context") or {}
+
+        # 2. Plazo citado = plazo simulado.
+        expected_term = context.get("plazo_meses")
+        if isinstance(expected_term, (int, float)) and int(expected_term) > 0:
+            expected_term = int(expected_term)
+            for match in quota_re.finditer(text):
+                cited_term = int(match.group(1))
+                if cited_term != expected_term:
+                    return False, (
+                        f"Plazo citado ({cited_term} meses) distinto del plazo "
+                        f"simulado ({expected_term} meses)."
+                    )
+
+        # 3. Cuota citada dentro del 1% de la cuota real.
+        expected_cuota = context.get("cuota")
+        if isinstance(expected_cuota, (int, float)) and float(expected_cuota) > 0:
+            expected_cuota = float(expected_cuota)
+            precio = float(context.get("precio") or 0.0)
+            inicial = float(context.get("inicial") or 0.0)
+            amounts = re.findall(r"\$([\d]{1,3}(?:[.,]\d{3})+)", text)
+            for raw in amounts:
+                try:
+                    amount = float(raw.replace(".", "").replace(",", ""))
+                except ValueError:
+                    continue
+                if inicial > 0 and abs(amount - inicial) <= 1.0:
+                    continue  # monto de inicial, no de cuota
+                if precio > 0 and amount >= precio * 0.80:
+                    continue  # precio de la moto
+                if amount < expected_cuota * 0.5 or amount > expected_cuota * 2.0:
+                    continue  # fuera del rango de cuota
+                deviation = abs(amount - expected_cuota) / expected_cuota * 100
+                if deviation > 1.0:
+                    return False, (
+                        f"Cuota citada (${amount:,.0f}) difiere en {deviation:.1f}% "
+                        f"de la cuota real (${expected_cuota:,.0f})."
+                    )
+
+        return True, ""
+
     def _check_financial_parity(self, text: str, prospect_data: Dict[str, Any]) -> Tuple[bool, str]:
         """
         C2 — Financial Parity (Math v2.0).
@@ -249,8 +323,11 @@ class JudgeService:
         precio = financial_context.get("precio")
         inicial = financial_context.get("inicial")
         plazo_meses = financial_context.get("plazo_meses")
+        context_cuota = financial_context.get("cuota")
 
-        if not (precio and inicial and plazo_meses):
+        if not (precio and plazo_meses) or (
+            not inicial and not (isinstance(context_cuota, (int, float)) and context_cuota > 0)
+        ):
             # Cannot validate without financial context — pass through.
             return True, ""
 
@@ -274,25 +351,31 @@ class JudgeService:
                 except ValueError:
                     continue
 
-            # Compute the canonical expected quote from FinancialService
-            result = financial_service.calculate_payment(
-                precio=float(precio),
-                inicial=float(inicial),
-                plazo_meses=int(plazo_meses)
-            )
-            expected_cuota = result.get("cuota_mensual", 0)
+            # Compute the canonical expected quote from FinancialService.
+            # [BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183] Si el contexto trae la cuota
+            # exacta de la simulación (misma aritmética que se emitió), se usa
+            # esa; recalcular sin moto_cc alteraría la matrícula.
+            if isinstance(context_cuota, (int, float)) and context_cuota > 0:
+                expected_values = [float(context_cuota)]
+            else:
+                result = financial_service.calculate_payment(
+                    precio=float(precio),
+                    inicial=float(inicial),
+                    plazo_meses=int(plazo_meses)
+                )
+                expected_cuota = result.get("cuota_mensual", 0)
 
-            # [BOT-BUILD-FINANCIAL-PARITY-154V2] The official web quote is
-            # biphasic: year 1 includes the deferred coverage component, year 2+
-            # drops it. Accept either phase as canonical so the judge does not
-            # reject a transparent two-phase quote.
-            expected_values = []
-            for key in ("cuota_ano_1", "cuota_ano_2_plus"):
-                value = result.get(key)
-                if isinstance(value, (int, float)) and value > 0:
-                    expected_values.append(float(value))
-            if not expected_values and expected_cuota > 0:
-                expected_values.append(float(expected_cuota))
+                # [BOT-BUILD-FINANCIAL-PARITY-154V2] The official web quote is
+                # biphasic: year 1 includes the deferred coverage component, year 2+
+                # drops it. Accept either phase as canonical so the judge does not
+                # reject a transparent two-phase quote.
+                expected_values = []
+                for key in ("cuota_ano_1", "cuota_ano_2_plus"):
+                    value = result.get(key)
+                    if isinstance(value, (int, float)) and value > 0:
+                        expected_values.append(float(value))
+                if not expected_values and expected_cuota > 0:
+                    expected_values.append(float(expected_cuota))
 
             if not expected_values:
                 # Calculation failed or returned zero — cannot validate, pass through.
@@ -309,7 +392,14 @@ class JudgeService:
             MIN_CUOTA_BOUND = min(expected_values) * 0.05  # Floor: 5% of expected (catches very low)
 
             deviating = []
+            try:
+                inicial_float = float(inicial) if inicial else 0.0
+            except (TypeError, ValueError):
+                inicial_float = 0.0
             for amount in extracted_amounts:
+                # The down payment is part of the copy but is NOT a cuota.
+                if inicial_float > 0 and abs(amount - inicial_float) <= 1.0:
+                    continue
                 # Skip amounts that clearly represent the moto price itself
                 if amount > MAX_CUOTA_BOUND:
                     # BUT if it's still way too high (e.g. $9.999.999 on a $11M bike),

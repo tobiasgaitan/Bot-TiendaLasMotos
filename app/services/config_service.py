@@ -5,6 +5,8 @@ Provides fast access to financial and partner configuration.
 """
 
 import logging
+import re
+import unicodedata
 from typing import Dict, Any, Optional, List, Union
 
 from google.cloud import firestore
@@ -131,19 +133,28 @@ class ConfigService:
     def _normalize_entity_id(self, entity_id: str) -> str:
         """
         Normalize entity ID to match Firestore document IDs.
+
+        [BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183] La normalización debe ser
+        insensible a tildes y a espacios/guiones: "Banco de Bogotá" producía
+        `banco_de_bogotá` (con tilde) y no encontraba `banco_bogota`, cayendo
+        al default silencioso del motor (2.5% / 0.1126%).
         """
         if not entity_id:
             # [FIX-E] Default unificado bajo Brilla (entidad fintech obsoleta erradicada).
             return "brilla"
-            
-        normalized = str(entity_id).lower().replace("banco_de_bogotá", "banco_bogota").replace("brilla_de_gases", "brilla").replace(" ", "_")
-        
+
+        raw = str(entity_id).strip().lower()
+        decomposed = unicodedata.normalize("NFKD", raw)
+        without_accents = "".join(
+            char for char in decomposed if not unicodedata.combining(char)
+        )
+        normalized = re.sub(r"[\s\-]+", "_", without_accents)
+        normalized = re.sub(r"_+", "_", normalized).strip("_")
+
         if "brilla" in normalized:
             return "brilla"
-        elif "bogota" in normalized:
+        if "bogota" in normalized:
             return "banco_bogota"
-        # [FIX-E] La entidad fintech obsoleta cae al fallthrough: normalized ya
-        # retorna el mismo valor para ese input; la rama explícita era redundante.
 
         return normalized
 

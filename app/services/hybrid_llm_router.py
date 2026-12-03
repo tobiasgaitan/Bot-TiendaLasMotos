@@ -72,6 +72,26 @@ class RoutingDecision:
 
 
 @dataclass(frozen=True)
+class RoutingHint:
+    """Estado de ruteo explícito que `ai_brain` entrega a `send_message`.
+
+    [BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183] El tool loop envía solo los
+    `response_parts` de la función (sin checklist ni fase), por lo que el
+    parser veía `captured_count=0` y R6 clasificaba el turno como FAQ.
+    Con este hint el caller declara el estado real del embudo y, cuando
+    corresponde, fuerza el retorno a Gemini para la composición post-tool.
+    """
+
+    phase: Optional[str] = None
+    captured_count: Optional[int] = None
+    siguiente_pendiente: Optional[str] = None
+    term_request_known: bool = False
+    post_credit_tool: bool = False
+    provider: Optional[str] = None
+    reason: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class ProfilingState:
     captured_count: int
     siguiente_pendiente: Optional[str]
@@ -181,10 +201,53 @@ def _declared_tools(config: Any) -> set[str]:
     return names
 
 
-def route_by_context(contents: Any, config: Any) -> RoutingDecision:
+def route_by_context(
+    contents: Any,
+    config: Any,
+    routing_hint: Optional[RoutingHint] = None,
+) -> RoutingDecision:
     """Decide proveedor según contenido/config. Nunca falla abierto: excepciones → Gemini."""
     try:
         state = _parse_profiling_state(contents)
+
+        # [BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183] El caller puede declarar el estado
+        # real del embudo (el tool loop no recibe checklist). El hint manda sobre
+        # lo parseado porque conoce la fase/capturas de la llamada principal.
+        if routing_hint is not None:
+            state = ProfilingState(
+                captured_count=(
+                    routing_hint.captured_count
+                    if routing_hint.captured_count is not None
+                    else state.captured_count
+                ),
+                siguiente_pendiente=(
+                    routing_hint.siguiente_pendiente
+                    if routing_hint.siguiente_pendiente is not None
+                    else state.siguiente_pendiente
+                ),
+                fase=routing_hint.phase if routing_hint.phase is not None else state.fase,
+            )
+            if routing_hint.post_credit_tool:
+                reason = (
+                    "cierre_fase_completo"
+                    if state.siguiente_pendiente == "COMPLETO"
+                    else "post_credit_tool"
+                )
+                return RoutingDecision(
+                    provider="gemini",
+                    reason=reason,
+                    captured_count=state.captured_count,
+                    siguiente_pendiente=state.siguiente_pendiente,
+                    fase=state.fase,
+                )
+            if routing_hint.provider:
+                return RoutingDecision(
+                    provider=routing_hint.provider,
+                    reason=routing_hint.reason or "routing_hint",
+                    captured_count=state.captured_count,
+                    siguiente_pendiente=state.siguiente_pendiente,
+                    fase=state.fase,
+                )
 
         # R1: CIERRE DE FASE (matriz completa).
         if state.siguiente_pendiente == "COMPLETO":
@@ -235,8 +298,9 @@ def route_by_context(contents: Any, config: Any) -> RoutingDecision:
                 fase=state.fase,
             )
 
-        # R6: FAQ / locations.
-        if declared <= {"query_faq", "query_locations"}:
+        # R6: FAQ / locations. El toolset debe ser FAQ EXPLÍCITO: un set vacío
+        # (`tools=[]` del tool loop) no es una tarea FAQ (183-B).
+        if declared and declared <= {"query_faq", "query_locations"}:
             return RoutingDecision(
                 provider="deepseek",
                 reason="tarea_faq_contexto",
@@ -645,11 +709,16 @@ class HybridAioChat(DualProviderChat):
         super().__init__(facade=router._dual, model=model)
         self._router = router
 
-    async def send_message(self, contents: Any, config: Any = None) -> Any:
+    async def send_message(
+        self,
+        contents: Any,
+        config: Any = None,
+        routing_hint: Optional[RoutingHint] = None,
+    ) -> Any:
         current_parts = _normalize_parts(contents)
         self._history.append({"role": "user", "parts": current_parts})
 
-        decision = route_by_context(contents, config)
+        decision = route_by_context(contents, config, routing_hint=routing_hint)
         logger.info(
             "🔀 [HYBRID ROUTE ASYNC] provider=%s reason=%s captured_count=%s siguiente=%s fase=%s",
             decision.provider,
@@ -700,8 +769,13 @@ class HybridAioChat(DualProviderChat):
         )
         return shim
 
-    async def send_message_async(self, contents: Any, config: Any = None) -> Any:
-        return await self.send_message(contents, config)
+    async def send_message_async(
+        self,
+        contents: Any,
+        config: Any = None,
+        routing_hint: Optional[RoutingHint] = None,
+    ) -> Any:
+        return await self.send_message(contents, config, routing_hint=routing_hint)
 
 
 class _HybridAioChats:

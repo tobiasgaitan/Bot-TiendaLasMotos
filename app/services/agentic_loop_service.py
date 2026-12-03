@@ -40,6 +40,36 @@ def is_tech_spec_query(text: str) -> bool:
     return False
 
 
+def is_credit_simulation_turn(
+    user_prompt: Optional[str],
+    prospect_data: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """[BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183] ¿El turno pide una cuota/simulación?
+
+    Un turno de plazo ("...a 36 meses, en cuánto queda la cuota") NO es una FAQ
+    abstracta: el bypass estricto no puede omitir C1/C9 ni dejar pasar un copy
+    de cuota inválido. Se conserva el bypass para requisitos/codeudores.
+    """
+    if not user_prompt:
+        return False
+    if is_abstract_credit_faq(user_prompt):
+        return False
+    try:
+        from app.services import credit_term
+
+        if credit_term.is_credit_term_request(user_prompt):
+            return True
+    except Exception:
+        logger.exception("[PCC-183] Fallo evaluando is_credit_term_request")
+
+    text = str(user_prompt).lower()
+    asks_quota = bool(re.search(r"\b(cuotas?|mensualidad(?:es)?)\b", text))
+    asks_credit = bool(
+        re.search(r"\b(cr[eé]dito|financiaci[oó]n|financiar|simulaci[oó]n|simular)\b", text)
+    )
+    return asks_quota and asks_credit
+
+
 class AgenticOrchestrator:
     def __init__(self, sandbox_path: str = "./tmp/sandbox-106", max_attempts: int = 5):
         self.sandbox_path = sandbox_path
@@ -135,7 +165,9 @@ class AgenticOrchestrator:
             (not is_catalog_query_effective)
             or is_credit_faq_abstract
             or (is_faq_intent and not has_moto_interest)
-        ) and not is_purchase_intent
+        ) and not is_purchase_intent and not is_credit_simulation_turn(
+            user_prompt, prospect_data
+        )
 
         # [BOT-BUILD-BUFFER-PCC-076 / Fix B] PHASE_2_HABEAS_DATA post-habeas con
         # identidad pendiente: la instruccion de fase prohibe explicitamente

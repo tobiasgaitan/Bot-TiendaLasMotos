@@ -72,9 +72,13 @@ _C4_PINNED_HASHES: dict[str, str] = {
     # [BOT-BUILD-CREDIT-TERM-CONTEXT-182AB] Re-pin bajo la orden literal C4 del
     # ticket: gate de contexto de crédito en `term_intercept` y herencia en el
     # turno forzado. `prompts.py` y `personality.json` permanecen intactos.
-    "app/services/ai_brain.py": "0b4c8f9a71a08a074d5a82453138c7ab9941627c380a0b7f931dd68f9d5bacd3",
-    "app/core/prompts.py": "4df9d72898dbe9c11e4425674233cd84d789bc0e113cf7fb87920f415416505e",
-    "app/core/personality.json": "c10df9d243498528437a101f0705244388d9e416268017787db94c317df539e3",
+    # [BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183] Re-pin bajo la orden literal C4 del
+    # ticket: resolvedor único de inicial, simulación PASO 3 con Brilla + monto
+    # (no 0), copy con Inicial/Plazo, plantilla PASO 3 sin "24 meses" estático
+    # ni inicial porcentual, y routing_hint post-tool.
+    "app/services/ai_brain.py": "ff983d63d145e9ec7ab3772993618e88b9787d1890dd79f46581f59ef0649821",
+    "app/core/prompts.py": "46e8d92ea80df1634231c90f064772ce4214531ce43ab3cf1441640188628b20",
+    "app/core/personality.json": "fb804dd205cd0b277f38304262aa41d54acfb3fdf56ba90de8096157473c7995",
 }
 
 

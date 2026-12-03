@@ -13,6 +13,55 @@ from app.services.scoring_service import scoring_service
 
 logger = logging.getLogger(__name__)
 
+# [BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183] Entidad de la simulación PASO 3.
+# La cuota de enganche se calcula SIEMPRE con Brilla (paridad con el
+# simulador web); la entidad del score solo gobierna el cierre.
+SIMULATION_ENTITY = "Brilla de Gases"
+
+# [BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183] Entidades cuyos documentos SÍ existen
+# en `financial_config/general/financieras`. Si la config falta para una de
+# ellas, el motor NO debe cotizar con 2.5%/0.1126% en silencio.
+_KNOWN_ENTITY_IDS = {"brilla", "banco_bogota"}
+
+
+def _config_missing_result(precio: float, inicial: float, plazo_meses: int, entidad: str) -> Dict[str, Any]:
+    """Resultado fail-closed cuando falta la config de una entidad conocida."""
+    try:
+        months = int(plazo_meses)
+    except (TypeError, ValueError):
+        months = 0
+    return {
+        "cuota_ano_1": 0.0,
+        "cuota_ano_2_plus": None,
+        "cuota_mensual": 0.0,
+        "total_pagado_cliente": 0.0,
+        "total_pagar": 0.0,
+        "base_interes": 0.0,
+        "capital_financiado": 0.0,
+        "monto_desembolsado": 0.0,
+        "tasa_aplicada": 0.0,
+        "matricula": 0.0,
+        "matricula_costo": 0.0,
+        "documentation_fee": 0.0,
+        "special_adjustment": 0.0,
+        "subtotal": 0.0,
+        "fng": 0.0,
+        "gestion": 0.0,
+        "cobertura": 0.0,
+        "aval_mensual": 0.0,
+        "cuota_aval": 0.0,
+        "seguro_vida": 0.0,
+        "desempleo": 0.0,
+        "plazo_meses": months,
+        "entidad": entidad,
+        "uso_matriz": False,
+        "modelo_tasa": "config_missing",
+        "parity_engine": "config_missing",
+        "config_missing": True,
+        "error": "FINANCIAL_CONFIG_MISSING",
+    }
+
+
 class FinancialService:
     """
     Service for calculating credit scores, determining financing strategies,
@@ -76,6 +125,36 @@ class FinancialService:
         `parity_engine` (Firestore `global_params.parity_engine`) can be set to
         "legacy" to restore the previous matrix-factor engine for rollback.
         """
+        # [BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183] Fail-closed: una entidad conocida
+        # sin documento de configuración NO se cotiza con los defaults del
+        # motor (2.5% / 0.1126%). El caller recibe `config_missing` y no emite cuota.
+        try:
+            normalized_entity = self._config_service._normalize_entity_id(entidad)
+        except Exception:
+            normalized_entity = None
+        if isinstance(normalized_entity, str) and normalized_entity in _KNOWN_ENTITY_IDS:
+            try:
+                entity_config = self._config_service.get_financial_entity_config(entidad)
+            except Exception:
+                entity_config = None
+            if not entity_config:
+                logger.error(
+                    "[FINANCE-CONFIG-MISSING] entidad=%r normalized=%s "
+                    "plazo=%s precio=%s inicial=%s",
+                    entidad, normalized_entity, plazo_meses, precio, inicial,
+                )
+                try:
+                    precio_f = float(precio)
+                except (TypeError, ValueError):
+                    precio_f = 0.0
+                try:
+                    inicial_f = float(inicial)
+                except (TypeError, ValueError):
+                    inicial_f = 0.0
+                return _config_missing_result(
+                    precio_f, inicial_f, plazo_meses, entidad
+                )
+
         engine = "literal"
         try:
             financial_config = self._config_service.get_financial_config() or {}

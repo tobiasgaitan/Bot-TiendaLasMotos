@@ -18,6 +18,7 @@ from app.core.exceptions import HabeasDataBypassInterrupt
 from app.services.credit_faq_taxonomy import is_abstract_credit_faq, classify_credit_turn, TurnIntent
 from app.services.faq_service import get_faq_answer, get_location_info
 from app.services.scoring_service import is_gas_affirmative
+from app.services.financial_service import SIMULATION_ENTITY
 from app.services import credit_term
 from app.services import paso1_gate
 from app.services.datacredito_extraction import (
@@ -256,6 +257,108 @@ _BLIND_CREDIT_ALIASES: Dict[str, tuple] = {
 def _is_filled(value: Any) -> bool:
     """True si el valor no es None ni cadena vacía/espacios."""
     return value is not None and str(value).strip() != ""
+
+
+def _format_initial_phrase(inicial: float) -> str:
+    """Copy canónico de la inicial: monto en pesos, o 'sin inicial' si es 0.
+
+    [BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183] PROHIBIDO expresar la inicial en
+    porcentaje en el copy: el motor/LLM solo reciben montos en pesos.
+    """
+    try:
+        value = float(inicial or 0.0)
+    except (TypeError, ValueError):
+        return "sin inicial"
+    if value <= 0:
+        return "sin inicial"
+    return f"${value:,.0f}"
+
+
+def _build_blind_credit_copy(inicial_val: Any, cuota_val: Any, tool_term: int) -> str:
+    """Copy PASO 3 de la rama ciega: inicial en pesos (o 'sin inicial')."""
+    try:
+        inicial_float = float(inicial_val or 0.0)
+    except (TypeError, ValueError):
+        inicial_float = 0.0
+    if inicial_float > 0:
+        inicial_phrase = f"con la inicial de {_format_initial_phrase(inicial_float)}"
+    else:
+        inicial_phrase = "sin inicial"
+    try:
+        cuota_float = float(cuota_val or 0.0)
+    except (TypeError, ValueError):
+        cuota_float = 0.0
+    return (
+        f"Si te interesa a crédito {inicial_phrase}, "
+        f"las cuotas a {tool_term} meses serían aproximadamente de ${cuota_float:,.0f} "
+        "(incluye SOAT y Matrícula). *Nota: Este es un valor aproximado.*"
+    )
+
+
+def resolve_initial_amount(raw_initial: Any, precio_comercial: Any) -> float:
+    """
+    [BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183] Resolvedor ÚNICO de la inicial.
+
+    Contrato (fail-closed):
+      - ``None`` / vacío → 10% del precio comercial (política de Crédito Ciego).
+      - numérico ≥ 0 → se respeta, incluido el 0 explícito ("sin inicial").
+      - string ``"N%"`` → ``precio_comercial * N / 100``.
+      - string monetario (``"$832.900"``, ``"832.900"``, ``"500000"``) → monto.
+      - inválido (``"abc"``, negativo, ``"150%"``) → ``ValueError`` (no se inventa
+        una cuota; el caller debe degradar sin cotizar).
+
+    El porcentaje se calcula SIEMPRE sobre el precio comercial full (el que ve
+    el cliente en PASO 1), nunca sobre el precio neto de matrícula.
+    """
+    try:
+        precio = float(precio_comercial or 0.0)
+    except (TypeError, ValueError):
+        precio = 0.0
+
+    if raw_initial is None or str(raw_initial).strip() == "":
+        return max(precio * 0.10, 0.0)
+
+    if isinstance(raw_initial, bool):
+        raise ValueError(f"inicial booleana inválida: {raw_initial!r}")
+
+    if isinstance(raw_initial, (int, float)):
+        value = float(raw_initial)
+        if value < 0:
+            raise ValueError(f"inicial negativa inválida: {raw_initial!r}")
+        return value
+
+    text = str(raw_initial).strip()
+    if text.startswith("-"):
+        raise ValueError(f"inicial negativa inválida: {raw_initial!r}")
+    if text.endswith("%"):
+        try:
+            pct = float(text[:-1].strip().replace(",", "."))
+        except ValueError as exc:
+            raise ValueError(f"porcentaje de inicial inválido: {raw_initial!r}") from exc
+        if pct < 0 or pct > 100:
+            raise ValueError(f"porcentaje de inicial fuera de rango: {raw_initial!r}")
+        return max(precio * pct / 100.0, 0.0)
+
+    cleaned = re.sub(r"[^\d.,]", "", text)
+    # Formato colombiano: '.' separa miles y ',' los decimales.
+    if "," in cleaned and "." in cleaned:
+        cleaned = cleaned.replace(".", "").replace(",", ".")
+    elif "," in cleaned:
+        if re.fullmatch(r"\d{1,3}(?:,\d{3})+", cleaned):
+            cleaned = cleaned.replace(",", "")  # "832,900" = miles
+        else:
+            cleaned = cleaned.replace(",", ".")
+    else:
+        cleaned = cleaned.replace(".", "")
+    if not cleaned:
+        raise ValueError(f"inicial no numérica inválida: {raw_initial!r}")
+    try:
+        value = float(cleaned)
+    except ValueError as exc:
+        raise ValueError(f"inicial no numérica inválida: {raw_initial!r}") from exc
+    if value < 0:
+        raise ValueError(f"inicial negativa inválida: {raw_initial!r}")
+    return value
 
 
 def _apply_blind_credit_defaults(f_args: Any, prospect_data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -668,6 +771,36 @@ class CerebroIA:
 
         next_pending = next((label for label, value in rows if not value), None)
         return rows, next_pending
+
+    def _build_routing_hint(
+        self,
+        phase: str,
+        prospect_data: Optional[Dict[str, Any]],
+        term_request_known: bool = False,
+        post_credit_tool: bool = False,
+    ):
+        """[BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183] Estado de ruteo explícito.
+
+        El tool loop y los turnos forzados envían payloads sin checklist; sin
+        este hint el router cae en R6 (FAQ) y manda la composición a DeepSeek.
+        """
+        try:
+            from app.services.hybrid_llm_router import RoutingHint
+        except Exception:
+            return None
+        try:
+            rows, siguiente = self._evaluate_profiling_matrix(prospect_data)
+            captured = sum(1 for _, value in rows if value)
+            siguiente = siguiente or "COMPLETO"
+        except Exception:
+            siguiente, captured = None, 0
+        return RoutingHint(
+            phase=phase,
+            captured_count=captured,
+            siguiente_pendiente=siguiente,
+            term_request_known=term_request_known,
+            post_credit_tool=post_credit_tool,
+        )
 
     def _get_pending_funnel_question(self, phase: str, prospect_data: Optional[Dict[str, Any]]) -> str:
         """
@@ -2455,7 +2588,10 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                             temperature=forced_temperature if forced_temperature is not None else 0.2,
                             max_output_tokens=8192,
                             tools=dynamic_tools
-                        )
+                        ),
+                        routing_hint=self._build_routing_hint(
+                            phase, prospect_data, term_request_known
+                        ),
                     )
                 except Exception as e:
                     # [BOT-BUILD-FIX-CATALOG-PROFILE-001-AMPLIADO / FIX-2B]
@@ -2622,6 +2758,9 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                 temperature=0.1,
                                 max_output_tokens=2048,
                                 tools=dynamic_tools,
+                            ),
+                            routing_hint=self._build_routing_hint(
+                                phase, prospect_data, term_request_known
                             ),
                         )
                 except Exception as e:
@@ -3411,6 +3550,10 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         # Resolve simulation if moto is in context
                                         moto_name = (prospect_data or {}).get("moto_interest", "")
                                         cuota_line = ""  # Omitted by default (Cognitive Brake)
+                                        entity_sim = SIMULATION_ENTITY
+                                        entity_cierre = entity
+                                        inicial_sim: Optional[float] = None
+                                        cuota_val = 0.0
 
                                         if moto_name and self.motor_financiero:
                                             # We attempt a quick lookup to get the price
@@ -3436,27 +3579,99 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                                 )
                                                 raise ValueError(f"Precio no disponible para la simulación financiera de la moto '{moto_name}'.")
 
-                                            # Use 0 initial as baseline if not specified
-                                            sim = self._calculate_payment_helper(
-                                                precio=m_price,
-                                                inicial=0,
-                                                plazo_meses=tool_term,
-                                                entidad=entity,
-                                                moto_cc=moto_cc,
-                                                category=category,
-                                                moto_name=moto_name
-                                            )
-                                            cuota_val = sim.get('cuota_mensual', 0)
-                                            if cuota_val > 0:
-                                                cuota_line = f"Cuota Mensual Total: ${cuota_val:,.0f} (Incluye SOAT, Matrícula, Seguros y FNG a {tool_term} meses con {entity})\n"
-                                            else:
-                                                logger.warning(f"⚠️ [COGNITIVE BRAKE] cuota_val=0 for {moto_name}. Omitting cuota line.")
+                                            # [BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183]
+                                            # La simulación PASO 3 usa SIEMPRE Brilla de
+                                            # Gases (paridad con el simulador web) y la
+                                            # inicial del cliente como MONTO en pesos.
+                                            # La entidad del score solo gobierna el cierre.
+                                            # Inicial inválida = fail-closed: no se cotiza.
+                                            entity_sim = SIMULATION_ENTITY
+                                            entity_cierre = entity
+                                            try:
+                                                inicial_sim = resolve_initial_amount(
+                                                    f_args.get("inicial"), m_price
+                                                )
+                                            except ValueError as exc:
+                                                logger.warning(
+                                                    "[SIM-INPUT] invalid inicial raw=%r precio=%s error=%s",
+                                                    f_args.get("inicial"), m_price, exc,
+                                                )
+                                                inicial_sim = None
 
-                                        credit_res = (
-                                            f"✅ Score: {res['score']} | {res['strategy']}\n"
-                                            f"{cuota_line}"
-                                            f"Link de Pre-aprobación: {res['link_url']}"
-                                        )
+                                            cuota_val = 0.0
+                                            if inicial_sim is not None:
+                                                logger.info(
+                                                    "[SIM-INPUT] entity_sim=%s entity_cierre=%s "
+                                                    "inicial_raw=%r inicial_resolved=%.0f "
+                                                    "plazo=%s precio=%s",
+                                                    entity_sim, entity_cierre,
+                                                    f_args.get("inicial"), inicial_sim,
+                                                    tool_term, m_price,
+                                                )
+                                                sim = self._calculate_payment_helper(
+                                                    precio=m_price,
+                                                    inicial=inicial_sim,
+                                                    plazo_meses=tool_term,
+                                                    entidad=entity_sim,
+                                                    moto_cc=moto_cc,
+                                                    category=category,
+                                                    moto_name=moto_name
+                                                )
+                                                cuota_val = sim.get('cuota_mensual', 0) or 0
+                                                if cuota_val > 0:
+                                                    cuota_line = f"Cuota Mensual Total: ${cuota_val:,.0f} (Incluye SOAT, Matrícula, Seguros y FNG a {tool_term} meses con {entity_cierre})\n"
+                                                    logger.info(
+                                                        "[SIM-RESULT] cuota=%.0f inicial=%.0f plazo=%s entidad=%s",
+                                                        cuota_val, inicial_sim, tool_term, entity_sim,
+                                                    )
+                                                    if prospect_data is not None:
+                                                        # Contexto para el Juez (C2/C10): una
+                                                        # sola verdad numérica del mismo cálculo.
+                                                        prospect_data["financial_context"] = {
+                                                            "precio": float(m_price),
+                                                            "inicial": float(inicial_sim),
+                                                            "plazo_meses": int(tool_term),
+                                                            "entidad": entity_sim,
+                                                            "cuota": float(cuota_val),
+                                                        }
+                                                else:
+                                                    logger.warning(f"⚠️ [COGNITIVE BRAKE] cuota_val=0 for {moto_name}. Omitting cuota line.")
+
+                                        if inicial_sim is None:
+                                            credit_res = (
+                                                f"✅ Score: {res['score']} | {res['strategy']}\n"
+                                                "Inicial no válida: PROHIBIDO cotizar una cuota. "
+                                                "Pregunta al cliente el monto de inicial en pesos antes de simular.\n"
+                                                f"Link de Pre-aprobación: {res['link_url']}"
+                                            )
+                                        elif cuota_val > 0:
+                                            inicial_copy = _format_initial_phrase(inicial_sim)
+                                            if inicial_sim > 0:
+                                                copy_line = (
+                                                    f"Si te interesa a crédito con la inicial de {inicial_copy}, "
+                                                    f"las cuotas a {tool_term} meses serían aproximadamente de ${cuota_val:,.0f} "
+                                                    "(incluye SOAT y Matrícula). *Nota: Este es un valor aproximado.*"
+                                                )
+                                            else:
+                                                copy_line = (
+                                                    "Si te interesa a crédito sin inicial, "
+                                                    f"las cuotas a {tool_term} meses serían aproximadamente de ${cuota_val:,.0f} "
+                                                    "(incluye SOAT y Matrícula). *Nota: Este es un valor aproximado.*"
+                                                )
+                                            credit_res = (
+                                                f"✅ Score: {res['score']} | {res['strategy']}\n"
+                                                f"Inicial: {inicial_copy}\n"
+                                                f"Plazo: {tool_term} meses\n"
+                                                f"{cuota_line}"
+                                                f"Link de Pre-aprobación: {res['link_url']}\n\n"
+                                                f"COPY_PASO_3: {copy_line}"
+                                            )
+                                        else:
+                                            credit_res = (
+                                                f"✅ Score: {res['score']} | {res['strategy']}\n"
+                                                f"{cuota_line}"
+                                                f"Link de Pre-aprobación: {res['link_url']}"
+                                            )
                                 elif is_accepted and not self.motor_financiero:
                                     credit_res = "Error: Motor financiero no conectado."
                                 elif not credit_exception and not paso1_gate.paso1_satisfied(
@@ -3507,7 +3722,9 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         raise ValueError(f"Precio no disponible para la simulación financiera de la moto '{moto_name}'.")
 
                                     if self.motor_financiero:
-                                        inicial_val = m_price * 0.10
+                                        inicial_val = resolve_initial_amount(
+                                            f_args.get("inicial"), m_price
+                                        )
                                         sim = self._calculate_payment_helper(
                                             precio=m_price,
                                             inicial=inicial_val,
@@ -3518,10 +3735,8 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                             moto_name=moto_name
                                         )
                                         cuota_val = sim.get('cuota_mensual', 0.0)
-                                        credit_res = (
-                                            f"Si te interesa a crédito con la inicial de ${inicial_val:,.0f}, "
-                                            f"las cuotas a {tool_term} meses serían aproximadamente de ${cuota_val:,.0f} "
-                                            f"(incluye SOAT y Matrícula). *Nota: Este es un valor aproximado.*"
+                                        credit_res = _build_blind_credit_copy(
+                                            inicial_val, cuota_val, tool_term
                                         )
                                     else:
                                         credit_res = "Estimación de cuota base no disponible temporalmente."
@@ -3592,7 +3807,9 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                     raise ValueError(f"Precio no disponible para la simulación financiera de la moto '{moto_name}'.")
 
                                 if self.motor_financiero:
-                                    inicial_val = m_price * 0.10
+                                    inicial_val = resolve_initial_amount(
+                                        f_args.get("inicial"), m_price
+                                    )
                                     sim = self._calculate_payment_helper(
                                         precio=m_price,
                                         inicial=inicial_val,
@@ -3602,10 +3819,8 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         category=category
                                     )
                                     cuota_val = sim.get('cuota_mensual', 0.0)
-                                    credit_res = (
-                                        f"Si te interesa a crédito con la inicial de ${inicial_val:,.0f}, "
-                                        f"las cuotas a {tool_term} meses serían aproximadamente de ${cuota_val:,.0f} "
-                                        f"(incluye SOAT y Matrícula). *Nota: Este es un valor aproximado.*"
+                                    credit_res = _build_blind_credit_copy(
+                                        inicial_val, cuota_val, tool_term
                                     )
                                 else:
                                     credit_res = "Estimación de cuota base no disponible temporalmente."
@@ -3686,7 +3901,20 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                         response = await self._call_gemini_with_retry_async(
                             chat.send_message,
                             response_parts,
-                            config=types.GenerateContentConfig(**_tool_loop_cfg_kwargs)
+                            config=types.GenerateContentConfig(**_tool_loop_cfg_kwargs),
+                            routing_hint=self._build_routing_hint(
+                                phase,
+                                prospect_data,
+                                term_request_known,
+                                post_credit_tool=any(
+                                    getattr(
+                                        getattr(part, "function_response", None),
+                                        "name",
+                                        None,
+                                    ) == "calculate_credit_score"
+                                    for part in response_parts
+                                ),
+                            ),
                         )
                     else:
                         break
