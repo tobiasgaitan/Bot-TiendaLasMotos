@@ -20,6 +20,10 @@ from app.services.faq_service import get_faq_answer, get_location_info
 from app.services.scoring_service import is_gas_affirmative
 from app.services import credit_term
 from app.services import paso1_gate
+from app.services.datacredito_extraction import (
+    classify_datacredito_answer,
+    is_datacredito_question,
+)
 from app.services.genai_client_service import format_gemini_error_structured
 from app.services.llm_client_service import get_shared_llm_client, get_active_model_id
 
@@ -128,7 +132,24 @@ EXTRACTION_SCHEMA = {
                 },
                 "datacredito": {
                     "type": "STRING",
-                    "description": "Estado o historial en Datacrédito si se mencionó (ej. Al día, Reportado, Sin experiencia, Castigado)."
+                    # [BOT-BUILD-DATACREDITO-EXTRACTION-178] Una negación
+                    # coloquial ("no sé", "no tengo reportes") SÍ es un dato.
+                    # Sin este mapeo el extractor aplicaba bias negativo y
+                    # devolvía vacío, dejando la matriz en PENDIENTE.
+                    "description": (
+                        "Estado o historial en Datacrédito. Mapeo OBLIGATORIO de la "
+                        "respuesta del usuario: 'al día'/'bien'/'pagando' → 'Al día'; "
+                        "'reportado'/'atrasado'/'castigado'/'mora' → 'Reportado'; "
+                        "'no tengo reportes'/'sin reportes'/'no he tenido reportes'/"
+                        "'no estoy reportado'/'no reportado'/'limpio' → 'Sin reportes' "
+                        "(NO usar 'No reportado'); "
+                        "'nunca he sacado nada'/'no he tenido crédito' → 'Sin experiencia'; "
+                        "'no sé'/'no se'/'ni idea'/'no tengo idea'/'no recuerdo' → 'No sé'. "
+                        "Una respuesta negativa o de desconocimiento ('no sé', "
+                        "'no tengo reportes') SÍ es una respuesta: NUNCA dejar vacío si "
+                        "el usuario respondió a la pregunta de Datacrédito. Bias negativo "
+                        "estricto SOLO si el usuario no respondió ni mencionó Datacrédito."
+                    )
                 },
                 "vivienda": {
                     "type": "STRING",
@@ -3743,6 +3764,10 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
             4. moto_confirmada: 
                - Solo marca como `true` si el usuario da una respuesta de aceptación o interés EXPLÍCITO hacia la moto del catálogo (ej: "me interesa", "me gusta esa", "esa es", "sí/si", "👍").
                - Si el usuario simplemente pregunta por el precio o características sin confirmar interés, déjalo en `false`.
+            5. datacredito (NEGATIVE ANSWERS ARE DATA):
+               - Si el usuario responde a la pregunta de Datacrédito con una negación o desconocimiento ("no sé", "no se", "ni idea", "no tengo reportes", "sin reportes", "no estoy reportado", "nunca he sacado nada", "no he tenido crédito"), DEBES extraerlo. NUNCA lo dejes vacío.
+               - Mapeo: 'no sé'/'no se'/'ni idea' → 'No sé'; 'no tengo reportes'/'sin reportes'/'limpio' → 'Sin reportes'; 'nunca he sacado nada'/'no he tenido crédito' → 'Sin experiencia'; 'al día' → 'Al día'; 'reportado'/'castigado'/'mora' → 'Reportado'.
+               - Bias negativo estricto SOLO si el usuario no respondió ni mencionó Datacrédito.
 
             HISTORIAL DE CHAT:
             {conversation_text}
@@ -3948,11 +3973,18 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
 
         Acotado por diseño (COND-2):
           - Match exacto de la última pregunta del bot contra el mapa canónico
-            _PROFILING_QUESTION_MAP.
-          - Último mensaje del usuario sin signos de interrogación, sin negaciones
-            y <= 60 caracteres.
+            _PROFILING_QUESTION_MAP (excepto Datacrédito, que acepta paráfrasis
+            con "reportes"/"Datacrédito").
+          - Último mensaje del usuario sin signos de interrogación y <= 60
+            caracteres. Para los campos sí/no se exige además ausencia de
+            negaciones.
           - Solo fuerza el campo si el extractor NO lo devolvió ya.
           - Un "Sí" dirigido a una pregunta diferente NO dispara el guard.
+
+        [BOT-BUILD-DATACREDITO-EXTRACTION-178] Excepción Datacrédito: una
+        negación/desconocimiento ("no sé", "no tengo reportes") SÍ es un dato.
+        Esa rama se resuelve antes del guard de negaciones y solo escribe si el
+        extractor no devolvió un valor.
         """
         bot_question = (last_bot_question or "").strip()
         if not bot_question:
@@ -3969,11 +4001,44 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
         if "?" in last_user or "¿" in last_user:
             return
 
+        extracted = result.get("extracted")
+        if not isinstance(extracted, dict):
+            extracted = {}
+            result["extracted"] = extracted
+
+        # [BOT-BUILD-DATACREDITO-EXTRACTION-178] Una negación es un dato.
+        # Debe resolverse ANTES del guard de negaciones (que protege los campos
+        # sí/no) y solo escribe cuando el extractor no devolvió datacredito.
+        if is_datacredito_question(bot_question):
+            current = extracted.get("datacredito")
+            if not _is_filled(current):
+                mapped = classify_datacredito_answer(last_user)
+                if mapped:
+                    extracted["datacredito"] = mapped
+                    logger.info(
+                        "🛡️ [DATACREDITO GUARD] datacredito=%r forzado por "
+                        "respuesta negativa/desconocimiento",
+                        mapped,
+                    )
+                else:
+                    logger.info(
+                        "🛡️ [DATACREDITO GAP] pregunta de Datacrédito detectada "
+                        "y respuesta no canónica; no se inventa valor"
+                    )
+            else:
+                canonical = classify_datacredito_answer(str(current))
+                if canonical and canonical != current:
+                    extracted["datacredito"] = canonical
+                    logger.info(
+                        "🛡️ [DATACREDITO GUARD] datacredito normalizado de %r a %r",
+                        current,
+                        canonical,
+                    )
+            return
+
         text = last_user.lower()
         if re.search(r"\b(no|nel|nunca|jam[aá]s|tampoco|todav[ií]a|negativo)\b|[👎❌]", text):
             return
-
-        extracted = result.setdefault("extracted", {})
 
         def _field_empty(field: str) -> bool:
             return not _is_filled(extracted.get(field))

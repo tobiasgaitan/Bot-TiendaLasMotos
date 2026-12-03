@@ -66,7 +66,10 @@ _C4_PINNED_HASHES: dict[str, str] = {
     # consentimiento explícito (schema, prompt extractor, guard y fase).
     # [BOT-BUILD-BLINDSTUDY-TERM-177] Re-pin bajo la orden literal C4 del ticket:
     # plazo solicitado (12–72) en la tool, ramas ciegas e intercepto determinista.
-    "app/services/ai_brain.py": "3b745cf7b1f3c9f38f4fe8fd91f00e50e05fd77a186ea49a14bddeaae848e711",
+    # [BOT-BUILD-DATACREDITO-EXTRACTION-178] Re-pin bajo la orden literal C4 del
+    # ticket: schema de datacredito, regla 5 del prompt extractor y guard
+    # determinista de negaciones/desconocimientos.
+    "app/services/ai_brain.py": "952264b8fa5eb6a07fd979347971319adaea8c7290a0d7f806073088fe7e881a",
     "app/core/prompts.py": "4df9d72898dbe9c11e4425674233cd84d789bc0e113cf7fb87920f415416505e",
     "app/core/personality.json": "c10df9d243498528437a101f0705244388d9e416268017787db94c317df539e3",
 }
