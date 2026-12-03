@@ -91,6 +91,63 @@ def normalize_moto(value: Any) -> str:
     return re.sub(r"\s+", " ", normalized).strip()
 
 
+# ──────────────────────────────────────────────────────────────────────
+# [BOT-BUILD-HABEAS-CONSENT-168] Consentimiento explícito
+# ──────────────────────────────────────────────────────────────────────
+
+HABEAS_CONSENT_SOURCE = "explicit_user_affirmative"
+_HABEAS_NON_CONSENT_TOKENS = (
+    "moto",
+    "cuota",
+    "cuotas",
+    "mes",
+    "meses",
+    "plazo",
+    "precio",
+    "financ",
+    "credito",
+    "quiero",
+    "necesito",
+    "requisito",
+    "informacion",
+)
+_HABEAS_AFFIRMATIVE_RE = re.compile(
+    r"^(s[ií]+p?o?|sim[oó]n|aj[aá]+|acepto|autorizo|dale|listos?|o+k+a*y*|okey|"
+    r"claro|bueno|va(le)?|venga|perfecto|de una|por supuesto|correcto|seguro|"
+    r"de acuerdo|est[aá] bien|[👍✅👌🆗✔☑💯])"
+)
+_HABEAS_NEGATION_RE = re.compile(
+    r"\b(no|nel|nunca|jamas|tampoco|todavia|negativo)\b|[👎❌]"
+)
+
+
+def has_explicit_habeas_acceptance(text: Any) -> bool:
+    """
+    [BOT-BUILD-HABEAS-CONSENT-168] Aceptación EXPLÍCITA de Habeas Data.
+
+    True solo si el mensaje es una afirmación directa y corta:
+      - "Sí", "Acepto", "Dale", "Listo", "Ok", "Claro", "👍", "Bueno, sí".
+    False ante:
+      - preguntas o cambios de tema/plazo ("¿y a 36 cuotas?"),
+      - negaciones ("No", "Nel", "👎"),
+      - muros de texto (>60 chars),
+      - frases condicionales/ambiguas ("sí, quiero la moto").
+    """
+    raw = str(text or "").strip()
+    if not raw or len(raw) > 60:
+        return False
+    if "?" in raw or "¿" in raw:
+        return False
+
+    normalized = normalize_text(raw)
+    if _HABEAS_NEGATION_RE.search(normalized):
+        return False
+    if any(token in normalized for token in _HABEAS_NON_CONSENT_TOKENS):
+        return False
+
+    return bool(_HABEAS_AFFIRMATIVE_RE.match(raw.lower()))
+
+
 def _coerce_bool(value: Any, default: bool = True) -> bool:
     if value is None:
         return default

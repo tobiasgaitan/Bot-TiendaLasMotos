@@ -44,12 +44,15 @@ CHANGELOG v9.6.0:
 import logging
 import asyncio
 import hashlib
+import re
 import time
+from datetime import datetime, timezone
 from typing import Dict, Any, Optional, List, Set, Union
 from google.cloud import firestore
 from google.api_core import exceptions as gcp_exceptions
 from app.core.utils import PhoneNormalizer
 from app.core.config import settings
+from app.services import paso1_gate
 from app.services.scoring_service import SCORING_MODEL_VERSION
 
 logger = logging.getLogger(__name__)
@@ -169,8 +172,50 @@ class MemoryService:
         # Booleans, numbers, non-empty strings pass
         return True
 
+    def _merge_habeas_acceptance(
+        self,
+        current_data: Dict[str, Any],
+        incoming_value: Any,
+        last_user_text: str,
+    ) -> Dict[str, Any]:
+        """
+        [BOT-BUILD-HABEAS-CONSENT-168] Merge del consentimiento con evidencia.
+
+        - Un true verificado previamente (source marker) se latchea.
+        - Un true nuevo solo se acepta si el último mensaje del usuario es una
+          afirmación explícita y corta.
+        - Un true sin evidencia (falso positivo del extractor) se corrige a false.
+        """
+        current_true = current_data.get("habeas_data_accepted") is True
+        current_source = str(current_data.get("habeas_data_accepted_source") or "")
+        verified = current_true and current_source == paso1_gate.HABEAS_CONSENT_SOURCE
+
+        if verified:
+            return {"habeas_data_accepted": True}
+
+        if incoming_value is True:
+            if paso1_gate.has_explicit_habeas_acceptance(last_user_text):
+                return {
+                    "habeas_data_accepted": True,
+                    "habeas_data_accepted_source": paso1_gate.HABEAS_CONSENT_SOURCE,
+                    "habeas_data_accepted_at": datetime.now(timezone.utc).isoformat(),
+                }
+            logger.info(
+                "🛡️ [HABEAS CONSENT] merge rejected true→false: no explicit "
+                "affirmative in the last user message"
+            )
+
+        return {
+            "habeas_data_accepted": False,
+            "habeas_data_accepted_source": "",
+            "habeas_data_accepted_at": None,
+        }
+
     def _merge_extracted_data(
-        self, current_data: Dict[str, Any], incoming_data: Dict[str, Any]
+        self,
+        current_data: Dict[str, Any],
+        incoming_data: Dict[str, Any],
+        last_user_text: str = "",
     ) -> Dict[str, Any]:
         """
         Merge logic for AI-extracted fields into existing Firestore document.
@@ -180,7 +225,9 @@ class MemoryService:
             does NOT overwrite existing valid data. The merged dict only contains
             keys from incoming that passed _is_field_valid.
           - LATCH_TRUE_ONLY: Fields in _LATCH_TRUE_FIELDS that are already True
-            in current_data MUST NOT revert to False.
+            in current_data MUST NOT revert to False — except
+            `habeas_data_accepted` without an explicit-evidence source marker,
+            which is a false positive and must be correctable (103/168).
           - Output contains ONLY incoming keys that survived validation + any
             latched fields. It does NOT echo back current_data keys untouched.
 
@@ -194,6 +241,15 @@ class MemoryService:
         for key, value in incoming_data.items():
             # --- GUARDRAIL TAREA 3.1: Proteger la escritura del asesor humano ---
             if key in _CRM_PROTECTED_FIELDS and key in current_data:
+                continue
+
+            # ── [BOT-BUILD-HABEAS-CONSENT-168] Consentimiento con evidencia ──
+            if key == "habeas_data_accepted":
+                merged.update(
+                    self._merge_habeas_acceptance(
+                        current_data, value, last_user_text
+                    )
+                )
                 continue
 
             # ── Latch check: once True, stays True ──
@@ -214,6 +270,16 @@ class MemoryService:
             merged["habeas_data_accepted"] = False
 
         return merged
+
+    @staticmethod
+    def _extract_last_user_message(conversation_text: str) -> str:
+        """Extrae el último mensaje de usuario del historial textual del summary."""
+        segments = re.findall(
+            r"(?:^|\n)\s*(?:user|usuario)\s*:\s*(.*?)(?=(?:\n\s*(?:bot|juan pablo)\s*:)|$)",
+            str(conversation_text or ""),
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        return segments[-1].strip() if segments else ""
 
     # ──────────────────────────────────────────────────────────────────
     # Dashboard key mirroring (retrocompatible double-write)
@@ -670,6 +736,7 @@ class MemoryService:
         catalog_moto_hint: Optional[str] = None,
         catalog=None,
         extraction_failed: bool = False,
+        last_user_text: str = "",
     ) -> None:
         """Merge AI-extracted data into prospect and update summary.
 
@@ -677,6 +744,8 @@ class MemoryService:
             extraction_failed: señal aditiva (F-C) que indica que generate_summary
             falló (timeout u otro error) y devolvió extracted vacío. Se usa para
             logueo ZSF; no altera el contrato de espejos/dashboard.
+            last_user_text: último mensaje del usuario, usado como evidencia
+            explícita para `habeas_data_accepted` (C5-168).
         """
         try:
             clean_phone = PhoneNormalizer.normalize(phone_number)
@@ -734,7 +803,9 @@ class MemoryService:
                     extracted.pop("moto_interest", None)
 
             # Use centralized merge logic
-            update_payload = self._merge_extracted_data(current_data, extracted)
+            update_payload = self._merge_extracted_data(
+                current_data, extracted, last_user_text=last_user_text
+            )
 
             # [AUD-FP-AUTO-007 + AUD-FP-AUTO-REG-009] Deterministic payment-method
             # auto-fill on Habeas Data acceptance (PASO 4). R1 accepts either a
@@ -834,6 +905,7 @@ class MemoryService:
                 extracted_data,
                 catalog_moto_hint=catalog_moto_hint,
                 extraction_failed=extraction_failed,
+                last_user_text=self._extract_last_user_message(conversation_text),
             )
 
             # [BOT-BUILD-E2-FIX-107] F-C: prohibir log de éxito limpio cuando la
@@ -953,6 +1025,8 @@ class MemoryService:
             reset_payload = {
                 "habeas_data_accepted": False,
                 "habeas_data_accepted_sent": False,
+                "habeas_data_accepted_source": "",
+                "habeas_data_accepted_at": None,
                 "habeas_data": False,
                 "habeas_data_sent": False,
                 "forma_pago": "",

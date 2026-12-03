@@ -18,6 +18,7 @@ from app.core.exceptions import HabeasDataBypassInterrupt
 from app.services.credit_faq_taxonomy import is_abstract_credit_faq, classify_credit_turn, TurnIntent
 from app.services.faq_service import get_faq_answer, get_location_info
 from app.services.scoring_service import is_gas_affirmative
+from app.services import credit_term
 from app.services import paso1_gate
 from app.services.genai_client_service import format_gemini_error_structured
 from app.services.llm_client_service import get_shared_llm_client, get_active_model_id
@@ -107,7 +108,7 @@ EXTRACTION_SCHEMA = {
                 },
                 "habeas_data_accepted": {
                     "type": "BOOLEAN",
-                    "description": "Indica si el usuario aceptó el tratamiento de datos. STRICT POSITIVE BIAS: si el script legal fue presentado y el usuario respondió con una afirmación (ej: 'Sí', 'Acepto', 'Dale', 'Listo', 'Ok', '👍'), mapea a `true`. Solo deja `false` ante una negación explícita del usuario o si el script legal jamás fue presentado."
+                    "description": "Indica si el usuario aceptó EXPLÍCITAMENTE el tratamiento de datos. true SOLO si el script legal fue presentado y el ÚLTIMO mensaje del usuario posterior al script es una afirmación directa y corta (ej: 'Sí', 'Acepto', 'Dale', 'Listo', 'Ok', '👍'). Una pregunta, un cambio de plazo ('¿y a 36 cuotas?'), una duda o 'continuar' NO es aceptación: mapea a false. Si el usuario niega explícitamente o el script legal nunca fue presentado: false."
                 },
                 "habeas_data_accepted_sent": {
                     "type": "BOOLEAN",
@@ -267,6 +268,32 @@ def _apply_blind_credit_defaults(f_args: Any, prospect_data: Optional[Dict[str, 
     except Exception as e:
         logger.exception(f"❌ [BLIND-CREDIT] Fallo inyectando defaults de Crédito Ciego: {e}")
         return f_args
+
+
+def _resolve_credit_term(raw_value: Any, fallback: int = credit_term.DEFAULT_TERM_MONTHS) -> int:
+    """
+    [BOT-BUILD-BLINDSTUDY-TERM-177] Normaliza el plazo recibido del LLM.
+
+    Prioridad: `plazo_meses` del tool-args (si es válido) > plazo extraído del
+    texto/historial (`fallback`). Fuera de 12–72 cae a 24 con `[TERM] default_24`.
+    """
+    if raw_value is None or str(raw_value).strip() == "":
+        return fallback
+    try:
+        term = int(float(raw_value))
+    except (TypeError, ValueError):
+        logger.warning(
+            "[TERM] default_24 requested=%r source=tool_args reason=not_numeric",
+            raw_value,
+        )
+        return credit_term.DEFAULT_TERM_MONTHS
+    if credit_term.MIN_TERM_MONTHS <= term <= credit_term.MAX_TERM_MONTHS:
+        return term
+    logger.warning(
+        "[TERM] default_24 requested=%s source=tool_args reason=out_of_range",
+        raw_value,
+    )
+    return credit_term.DEFAULT_TERM_MONTHS
 
 
 class CerebroIA:
@@ -1241,7 +1268,13 @@ La FAQ no avanza el embudo. {one_shot}
                     )
                     return "PHASE_1_PROFILING"
 
-            is_accepted = bool(prospect_data.get("habeas_data_accepted"))
+            # [BOT-BUILD-HABEAS-CONSENT-168] Solo un consentimiento verificado
+            # (source marker persistido o afirmación explícita actual/histórica)
+            # habilita la fase de identidad. Un true sin evidencia es un falso
+            # positivo del extractor y NO debe avanzar el embudo.
+            is_accepted = self._is_habeas_consent_verified(
+                prospect_data, texto, history
+            )
             is_sent = bool(prospect_data.get("habeas_data_accepted_sent"))
             
             conversation_text = ""
@@ -1852,6 +1885,12 @@ REGLAS ESTRICTAS DE USO:
                         "reportes": {
                             "type": "string",
                             "description": "Detalles adicionales sobre reportes financieros si los tiene."
+                        },
+                        "plazo_meses": {
+                            "type": "integer",
+                            "description": "Plazo en meses solicitado por el cliente (12 a 72). Si no lo menciona, omite este parámetro; el backend usará 24.",
+                            "minimum": 12,
+                            "maximum": 72
                         }
                     },
                     "required": ["ocupacion_y_contrato", "ingresos_demostrables", "historial_datacredito"]
@@ -1932,6 +1971,29 @@ REGLAS ESTRICTAS DE USO:
 
         # [BOT-BUILD-204] Deterministic credit turn intent from the raw user text.
         turn_intent = classify_credit_turn([texto])
+
+        # [BOT-BUILD-BLINDSTUDY-TERM-177] Intercepto determinista de plazo:
+        # el mensaje actual manda. Si el cliente pide 36/48/60..., el turno debe
+        # recalcular con ese plazo y no desviarse a identidad/Habeas.
+        requested_term = credit_term.extract_requested_term(texto, history)
+        current_term_request = credit_term.has_explicit_term_request(texto)
+        term_request_known = credit_term.has_explicit_term_request(texto, history)
+        term_intercept = ""
+        if current_term_request:
+            term_intercept = (
+                "[CAMBIO DE PLAZO DETECTADO: El cliente solicitó "
+                f"{requested_term} meses. Tu ÚNICA acción permitida es invocar "
+                "calculate_credit_score con plazo_meses="
+                f"{requested_term} y entregar la cuota correspondiente. "
+                f"El copy final DEBE decir 'a {requested_term} meses'; ignora "
+                "cualquier '24 meses' de la plantilla. "
+                "PROHIBIDO pedir identidad, Habeas Data o cambiar de tema.]"
+            )
+            logger.info(
+                "[TERM] intercept requested=%s resolved=%s",
+                texto[:80],
+                requested_term,
+            )
 
         # 1. Deterministic state evaluation (forced_phase congela el turno; ver C-23)
         phase = forced_phase or self._determine_funnel_phase(prospect_data, history, texto=texto)
@@ -2130,6 +2192,12 @@ REGLAS ESTRICTAS DE USO:
                 "NO repreguntes datos CAPTURADOS. "
                 "Cuando los 8 datos estén completados, ejecuta el CIERRE DE FASE según el puntaje."
             )
+
+        # [BOT-BUILD-BLINDSTUDY-TERM-177] El plazo solicitado tiene prioridad
+        # sobre el mandato de fase: un cambio de plazo no debe convertirse en
+        # una solicitud de nombre/ciudad ni en un muro de Habeas.
+        if term_intercept:
+            funnel_instruction = term_intercept
 
         # --- DOBLE GATE PREVENTIVO: FAQ abstracta de crédito (INTERCEPCIÓN_Y_RETORNO) ---
         # [BOT-BUILD-REGRESSION-FAQ-FALLBACK-201]
@@ -2479,6 +2547,42 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                     top_price=CerebroIA._canonical_top_price(_top),
                                 )
                             return self._fallback_response(texto, history)
+
+                    # [BOT-BUILD-BLINDSTUDY-TERM-177] Si el cliente pidió un
+                    # plazo explícito y el LLM respondió sin ejecutar la tool,
+                    # se fuerza un turno determinista con el plazo solicitado.
+                    candidate_parts = (
+                        response.candidates[0].content.parts
+                        if response.candidates
+                        else []
+                    )
+                    has_credit_call = any(
+                        part.function_call
+                        and part.function_call.name == "calculate_credit_score"
+                        for part in candidate_parts
+                    )
+                    if term_intercept and not has_credit_call and not any(
+                        part.function_call for part in candidate_parts
+                    ):
+                        logger.warning(
+                            "[TERM] LLM omitted calculate_credit_score for explicit term; "
+                            "forcing tool turn."
+                        )
+                        response = await self._call_gemini_with_retry_async(
+                            chat.send_message,
+                            (
+                                "[SYSTEM: ERROR: El cliente pidió un plazo específico y NO "
+                                "has ejecutado calculate_credit_score. ESTÁS OBLIGADO a "
+                                "invocarla AHORA con "
+                                f"plazo_meses={requested_term}. PROHIBIDO pedir identidad "
+                                "o responder sin la cuota.]"
+                            ),
+                            config=types.GenerateContentConfig(
+                                temperature=0.1,
+                                max_output_tokens=2048,
+                                tools=dynamic_tools,
+                            ),
+                        )
                 except Exception as e:
                     logger.exception(f"⚠️ Tool Validation Logic Error for {user_name}: {e}")
                 # ----------------------------------------------------------
@@ -3082,6 +3186,24 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                             # plan Sí / sin reportes / inicial 10%) si el LLM omitió parámetros.
                             # No pisa valores del LLM ni del CRM (f_args > prospect_data > default).
                             f_args = _apply_blind_credit_defaults(f_args, prospect_data)
+                            if term_request_known:
+                                # El texto del usuario es la autoridad: si pidió
+                                # 36 y el LLM envió 24 por inercia, gana el 36.
+                                if _resolve_credit_term(
+                                    f_args.get("plazo_meses"), fallback=requested_term
+                                ) != requested_term:
+                                    logger.info(
+                                        "[TERM] deterministic_override tool_args=%r text=%s",
+                                        f_args.get("plazo_meses"),
+                                        requested_term,
+                                    )
+                                tool_term = requested_term
+                            else:
+                                tool_term = _resolve_credit_term(
+                                    f_args.get("plazo_meses"),
+                                    fallback=requested_term,
+                                )
+                            f_args["plazo_meses"] = tool_term
 
                             credit_res = "No disponible."
                             try:
@@ -3277,7 +3399,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                             sim = self._calculate_payment_helper(
                                                 precio=m_price,
                                                 inicial=0,
-                                                plazo_meses=24,
+                                                plazo_meses=tool_term,
                                                 entidad=entity,
                                                 moto_cc=moto_cc,
                                                 category=category,
@@ -3285,7 +3407,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                             )
                                             cuota_val = sim.get('cuota_mensual', 0)
                                             if cuota_val > 0:
-                                                cuota_line = f"Cuota Mensual Total: ${cuota_val:,.0f} (Incluye SOAT, Matrícula, Seguros y FNG a 24 meses con {entity})\n"
+                                                cuota_line = f"Cuota Mensual Total: ${cuota_val:,.0f} (Incluye SOAT, Matrícula, Seguros y FNG a {tool_term} meses con {entity})\n"
                                             else:
                                                 logger.warning(f"⚠️ [COGNITIVE BRAKE] cuota_val=0 for {moto_name}. Omitting cuota line.")
 
@@ -3348,7 +3470,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         sim = self._calculate_payment_helper(
                                             precio=m_price,
                                             inicial=inicial_val,
-                                            plazo_meses=24,
+                                            plazo_meses=tool_term,
                                             entidad="Brilla de Gases",
                                             moto_cc=moto_cc,
                                             category=category,
@@ -3357,7 +3479,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         cuota_val = sim.get('cuota_mensual', 0.0)
                                         credit_res = (
                                             f"Si te interesa a crédito con la inicial de ${inicial_val:,.0f}, "
-                                            f"las cuotas a 24 meses serían aproximadamente de ${cuota_val:,.0f} "
+                                            f"las cuotas a {tool_term} meses serían aproximadamente de ${cuota_val:,.0f} "
                                             f"(incluye SOAT y Matrícula). *Nota: Este es un valor aproximado.*"
                                         )
                                     else:
@@ -3433,7 +3555,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                     sim = self._calculate_payment_helper(
                                         precio=m_price,
                                         inicial=inicial_val,
-                                        plazo_meses=24,
+                                        plazo_meses=tool_term,
                                         entidad="Brilla de Gases",
                                         moto_cc=moto_cc,
                                         category=category
@@ -3441,7 +3563,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                     cuota_val = sim.get('cuota_mensual', 0.0)
                                     credit_res = (
                                         f"Si te interesa a crédito con la inicial de ${inicial_val:,.0f}, "
-                                        f"las cuotas a 24 meses serían aproximadamente de ${cuota_val:,.0f} "
+                                        f"las cuotas a {tool_term} meses serían aproximadamente de ${cuota_val:,.0f} "
                                         f"(incluye SOAT y Matrícula). *Nota: Este es un valor aproximado.*"
                                     )
                                 else:
@@ -3609,10 +3731,10 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
             y devolverla en un JSON válido según el esquema proporcionado.
 
             REGLAS DE EXTRACCIÓN CRÍTICAS:
-            1. habeas_data_accepted (STRICT POSITIVE BIAS): 
-               - Si el script legal fue presentado y el usuario responde con una afirmación (ej: "Sí", "Acepto", "Dale", "Listo", "Ok", "Claro", "👍"), DEBE ser `true`.
-               - Asume aceptación cuando el usuario avanza en el flujo de crédito tras el script legal sin negar el consentimiento.
-               - Solo mapea a `false` si el usuario NIEGA explícitamente el tratamiento de datos o si el script legal NUNCA fue presentado.
+            1. habeas_data_accepted (EXPLICIT AFFIRMATIVE ONLY):
+               - true SOLO si el script legal fue presentado y el ÚLTIMO mensaje del usuario posterior al script es una afirmación directa y corta (ej: "Sí", "Acepto", "Dale", "Listo", "Ok", "Claro", "👍").
+               - Una pregunta, un cambio de plazo ("¿y a 36 cuotas?"), una duda o "continuar" NO es aceptación: DEBE ser `false`.
+               - Solo mapea a `true` ante una afirmación explícita; si el usuario NIEGA explícitamente o si el script legal NUNCA fue presentado, `false`.
             2. moto_interest:
                - La moto o estilo (TVS/Victory del catálogo de Tienda Las Motos) por la que preguntó el usuario o en la que mostró interés.
                - Este campo es INMUTABLE contra la competencia. Solo guarda modelos de Tienda Las Motos.
@@ -3686,10 +3808,23 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                 result["extracted"]["habeas_data_accepted_sent"] = False
 
             # [BOT-BUILD-FIX-HABEAS-DATA-EXTRACTION-004] GUARD DETERMINISTA BACKEND (C2)
+            # [BOT-BUILD-HABEAS-CONSENT-168] Solo una afirmación explícita y
+            # corta tras el script habilita el consentimiento. Un falso positivo
+            # del extractor LLM (pregunta/cambio de plazo) se corrige a false.
             if self._is_habeas_consent_turn(conversation_text, last_bot_question):
                 if result["extracted"].get("habeas_data_accepted") is not True:
                     logger.info("✅ [HABEAS GUARD] Consentimiento detectado por guard determinista → habeas_data_accepted=True (override extractor LLM)")
                 result["extracted"]["habeas_data_accepted"] = True
+                result["extracted"]["habeas_data_accepted_source"] = paso1_gate.HABEAS_CONSENT_SOURCE
+            else:
+                if result["extracted"].get("habeas_data_accepted") is True:
+                    logger.info(
+                        "🛡️ [HABEAS CONSENT] false_positive_override: el "
+                        "extractor marcó true sin afirmación explícita; se "
+                        "corrige a false."
+                    )
+                result["extracted"]["habeas_data_accepted"] = False
+                result["extracted"]["habeas_data_accepted_source"] = ""
             
         except Exception as e:
             # [BOT-BUILD-E2-FIX-107] F-A: log forense ZSF con type/repr porque
@@ -3735,9 +3870,10 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
              ("Sí", "Acepto", "Dale", "Listo", "Ok", "👍", ...): sin signos de
              pregunta, sin negaciones y <= 60 caracteres.
 
-        STRICT POSITIVE BIAS en backend: ante una afirmación clara tras el script
-        legal el consentimiento se asume; jamás se fuerza sobre una negación,
-        una pregunta o la ausencia del script.
+        EXPLICIT AFFIRMATIVE ONLY en backend: solo una afirmación explícita y
+        corta tras el script legal habilita el consentimiento; jamás se fuerza
+        sobre una negación, una pregunta, un cambio de plazo o la ausencia del
+        script.
         """
         history = conversation_text or ""
         history_lower = history.lower()
@@ -3759,21 +3895,45 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
             flags=re.IGNORECASE | re.DOTALL,
         )
         last_user = user_segments[-1].strip() if user_segments else ""
-        if not last_user or len(last_user) > 60:
-            return False
-        if "?" in last_user or "¿" in last_user:
+        return paso1_gate.has_explicit_habeas_acceptance(last_user)
+
+    def _is_habeas_consent_verified(
+        self,
+        prospect_data: Optional[Dict[str, Any]],
+        texto: str = "",
+        history: Any = None,
+    ) -> bool:
+        """
+        [BOT-BUILD-HABEAS-CONSENT-168] True solo si el consentimiento tiene
+        evidencia explícita: source marker persistido, afirmación actual o
+        afirmación en el último mensaje de usuario del historial.
+        """
+        if not prospect_data or prospect_data.get("habeas_data_accepted") is not True:
             return False
 
-        text = last_user.lower()
-        if re.search(r"\b(no|nel|nunca|jam[aá]s|tampoco|todav[ií]a|negativo)\b|[👎❌]", text):
-            return False
+        source = str(prospect_data.get("habeas_data_accepted_source") or "")
+        if source == paso1_gate.HABEAS_CONSENT_SOURCE:
+            return True
 
-        return bool(re.match(
-            r"^(s[ií]+p?o?|sim[oó]n|aj[aá]+|acepto|autorizo|dale|listos?|o+k+a*y*|okey|"
-            r"claro|bueno|va(le)?|venga|perfecto|de una|por supuesto|correcto|seguro|"
-            r"de acuerdo|est[aá] bien|[👍✅👌🆗✔☑💯])",
-            text,
-        ))
+        if paso1_gate.has_explicit_habeas_acceptance(texto):
+            return True
+
+        last_user_text = ""
+        for message in reversed(history or []):
+            if isinstance(message, dict) and message.get("role") == "user":
+                last_user_text = str(message.get("content") or "")
+                break
+            if getattr(message, "role", None) == "user":
+                parts = getattr(message, "parts", None)
+                if parts:
+                    last_user_text = "".join(
+                        getattr(p, "text", "") or "" for p in parts
+                    )
+                else:
+                    last_user_text = str(getattr(message, "content", "") or "")
+                break
+
+        return paso1_gate.has_explicit_habeas_acceptance(last_user_text)
 
     def _apply_matrix_field_guards(
         self,
