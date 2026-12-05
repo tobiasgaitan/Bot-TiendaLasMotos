@@ -1,11 +1,20 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.11 | Hito: BOT-BUILD-DOC-F5-HITO-172 — F5 determinista: append de hito, bump header-only y sincronía STATE/ROADMAP | Coherence Score:  1.000 (Certificado vía GSD Framework — 1371/1371 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1371 items recolectados = 1366 tests/ + 5 scripts/)
+Versión: v10.78.12 | Hito: BOT-BUILD-CIERRE-RUTA-LEGACY-H1 — Rama legacy honra doctrina de 4 rutas (Capa A + Capa B) | Coherence Score:  1.000 (Certificado vía GSD Framework — 1371/1371 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1371 items recolectados = 1366 tests/ + 5 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 
 ### Current Position
+**Phase:** BOT-BUILD-CIERRE-RUTA-LEGACY-H1 (v10.78.12) — Rama legacy honra doctrina de 4 rutas (Capa A + Capa B).
+- **Evidencia:** - Capa A: evaluate_profile expone cierre_ruta via ScoringService.resolve_cierre_route. - Capa B: rama legacy pasa gas/ingresos con fallback CRM y resuelve/fail-closed R2. - H-1: re-valida el retorno del SSOT antes de persistir cierre_ruta. - Re-scoping replay 183: route-1 (750) conserva simulacion; route-2 (715) emite R2. - 20 pines H1 + C4 re-pin de ai_brain.py (ee90ec0c). - Sin cambios en prompts.py, personality.json, paso1_gate.py, workflows ni router hibrido. Verificacion: pytest 1355 passed, 2 subtests; npx agent-cli eval 1355/1355, score 1.000.
+- **Componentes:** `app/services/ai_brain.py`, `app/services/financial_service.py`, `tests/test_agentic_loop_async.py`, `tests/test_cierre_ruta_legacy_h1.py`, `tests/test_hybrid_router_flag_factory.py`, `tests/test_ponytail_parametrization.py`, `tests/test_scoring_toolpath_parity_103.py`, `tests/test_ticket_183_replay.py`
+- **Certificación:** 1371/1371 PASSED (denominador M4-003: 1371 (1366 tests/ + 5 scripts/)); Score 1.000; 20 pines H1 + C4 re-pin de ai_brain.py (ee90ec0c).
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.12):
+  - **Documento Maestro:** hito 56 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.12.
+  - **Verificación:** `npx agent-cli eval` → 1371/1371, Score 1.000.
+### Posición anterior (BOT-BUILD-DOC-F5-HITO-172)
 **Phase:** BOT-BUILD-DOC-F5-HITO-172 (v10.78.11) — F5 determinista: append de hito, bump header-only y sincronía STATE/ROADMAP.
 - **Evidencia:** [BOT-BUILD-DOC-F5-HITO-172] F5 determinista: append de hito, bump header-only y sincronía STATE/ROADMAP
 - **Componentes:** `.opencode/scripts/f5_doc_sync.py`, `tests/test_f5_doc_sync.py`
@@ -197,12 +206,12 @@ Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 - **C5-147** (REGISTRADO, v10.78.0): varianza de modelo en simulación ciega de PASO 2 — live run `paso2-fix-20260825-1038` reportó ROJO por "egreso no contiene cuota/simulación de crédito" (el modelo no invocó `calculate_credit_score`). Clasificado como varianza de modelo, no como fallo del fix 100; el backstop MATRIZ permanece inerte en PASO 2. Seguimiento en ventana F4.5.
 - ~~**C5-041:** CERRADO — minScale=1 físico en Cloud Run confirmado en revisión 00447; header de consola stale (cosmético).~~
 
-**Previous:** BOT-BUILD-SYNC-HYBRID-CIERRE-102 (v10.78.0) — sincronización documental del hito híbrido 091-101 en `docs/DOCUMENTO_MAESTRO.md`, `.planning/ROADMAP.md` y `.planning/STATE.md`; cierre C5-143; registro C5-147; T0 `matriz-fix-20260825-1054`; eval 978/978 Score 1.000.
-**Current:** BOT-BUILD-DOC-F5-HITO-172 (v10.78.11) — F5 determinista: append de hito, bump header-only y sincronía STATE/ROADMAP.
-**Next:** Certificar H1 (BOT-BUILD-CIERRE-RUTA-LEGACY-H1) en v10.78.12 y continuar monitoreo F4.5.
+**Previous:** BOT-BUILD-DOC-F5-HITO-172 (v10.78.11) — F5 determinista: append de hito, bump header-only y sincronía STATE/ROADMAP.
+**Current:** BOT-BUILD-CIERRE-RUTA-LEGACY-H1 (v10.78.12) — Rama legacy honra doctrina de 4 rutas (Capa A + Capa B).
+**Next:** Continuar monitoreo F4.5 y observabilidad de ruteo; decisión de tráfico a producción al cierre de la ventana.
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-12-05 (BOT-BUILD-DOC-F5-HITO-172 completado; hito 55; v10.78.11)*
+*Last updated: 2026-12-05 (BOT-BUILD-CIERRE-RUTA-LEGACY-H1 completado; hito 56; v10.78.12)*

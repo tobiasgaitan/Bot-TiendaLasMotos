@@ -1,6 +1,7 @@
 # Roadmap - Bot-TiendaLasMotos
  
 ## Tasks Completadas (v10.47.5+)
+- [x] **BOT-BUILD-CIERRE-RUTA-LEGACY-H1 (v10.78.12): Rama legacy honra doctrina de 4 rutas (Capa A + Capa B)** [- Capa A: evaluate_profile expone cierre_ruta via ScoringService.resolve_cierre_route. - Capa B: rama legacy pasa gas/ingresos con fallback CRM y resuelve/fail-closed R2. - H-1: re-valida el retorno del SSOT antes de persistir cierre_ruta. - Re-scoping replay 183: route-1 (750) conserva simulacion; route-2 (715) emite R2. - 20 pines H1 + C4 re-pin de ai_brain.py (ee90ec0c). - Sin cambios en prompts.py, personality.json, paso1_gate.py, workflows ni router hibrido. Verificacion: pytest 1355 passed, 2 subtests; npx agent-cli eval 1355/1355, score 1.000.; componentes: `app/services/ai_brain.py`, `app/services/financial_service.py`, `tests/test_agentic_loop_async.py`, `tests/test_cierre_ruta_legacy_h1.py`, `tests/test_hybrid_router_flag_factory.py`, `tests/test_ponytail_parametrization.py`, `tests/test_scoring_toolpath_parity_103.py`, `tests/test_ticket_183_replay.py`. Certificación: 1371/1371 PASSED (denominador M4-003: 1371 (1366 tests/ + 5 scripts/)); Score 1.000; 20 pines H1 + C4 re-pin de ai_brain.py (ee90ec0c).]
 - [x] **BOT-BUILD-DOC-F5-HITO-172 (v10.78.11): F5 determinista: append de hito, bump header-only y sincronía STATE/ROADMAP** [[BOT-BUILD-DOC-F5-HITO-172] F5 determinista: append de hito, bump header-only y sincronía STATE/ROADMAP; componentes: `.opencode/scripts/f5_doc_sync.py`, `tests/test_f5_doc_sync.py`. Certificación: 1371/1371 PASSED (denominador M4-003: 1371 (1366 tests/ + 5 scripts/)); Score 1.000; C4 intacto.]
 - [x] **BOT-INFRA-WARP-SYNC (v10.78.10): Reconciliación documental — backfill v10.78.1–v10.78.10** [Hitos 44–54; reparación hito 43; C4 intacto; sin cambios de código.]
 - [x] **BOT-BUILD-SYNC-HYBRID-CIERRE-102 (v10.78.0): Cierre documental del hito híbrido 091-101 — denominador real 978, ventana 48h reiniciada** [Sincronización de `docs/DOCUMENTO_MAESTRO.md`, `.planning/ROADMAP.md` y `.planning/STATE.md` a v10.78.0; cierre C5-143; registro C5-147 como varianza de modelo en simulación ciega PASO 2; T0 `matriz-fix-20260825-1054` (~2026-08-25T15:56Z) con checkpoints +8h/+24h/+48h; denominador REAL 978 (973 tests/ + 5 scripts/); 978/978 PASSED; Score 1.000.]
@@ -168,4 +169,4 @@
 •  Decisión de tráfico a producción tras ventana F4.5 del híbrido.
 
 ---
-*Last updated: 2026-12-05 (BOT-BUILD-DOC-F5-HITO-172 completado; denominador 1371 (1366 tests/ + 5 scripts/))*
+*Last updated: 2026-12-05 (BOT-BUILD-CIERRE-RUTA-LEGACY-H1 completado; denominador 1371 (1366 tests/ + 5 scripts/))*
