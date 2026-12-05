@@ -1,0 +1,1650 @@
+#!/usr/bin/env python3
+"""F5 documentation sync for Bot-TiendaLasMotos.
+
+This module replaces the historical F5 flow that only bumped the version with a
+global ``sed``.  The old flow had three defects:
+
+* it never appended the certified milestone to the Master Document;
+* it never wrote STATE.md / ROADMAP.md (the ``git add`` was a no-op);
+* ``sed s/CURRENT/NEXT/g`` rewrote historical version tokens.
+
+The new flow is deterministic and fail-closed:
+
+* ``check``       validates numbering, versions, and the backfill manifest;
+* ``reconcile``   mirrors the Master Document version into STATE/ROADMAP;
+* ``certify``     appends one milestone + matrix row, bumps the header only, and
+                  syncs STATE/ROADMAP;
+* ``backfill``    inserts a historical manifest without bumping the version and
+                  can collect denominators in detached worktrees.
+
+Only stdlib is used.  Nothing is written unless every validation passes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import difflib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable, Sequence
+
+VERSION_RE = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
+MILESTONE_LINE_RE = re.compile(r"^(\d+)\.\s")
+DENOMINATOR_RE = re.compile(
+    r"^(\d+)\s*\(\s*(\d+)\s+tests/\s*\+\s*(\d+)\s+scripts/\s*\)$"
+)
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+HEADER_HITO_RE = re.compile(r"(Hito:\s*).*?(\s*\|\s*Coherence Score:)")
+HEADER_VERSION_RE = re.compile(r"(Versión:\s*)v\d+\.\d+\.\d+")
+STATE_VERSION_RE = re.compile(r"(Versión:\s*)(v\d+\.\d+\.\d+)")
+MATRIX_RANGE_RE = re.compile(
+    r"(Matriz Histórica de Cambios y Estabilidad\s+)\(v[\d.]+\s+a\s+v[\d.]+\)"
+)
+M4_CANONICAL_RE = re.compile(
+    r"Cifras canónicas \(M4-003[^)]*\): \*\*\d+ recolectados = \d+ tests/ \+ \d+ scripts/\*\*\."
+)
+
+DOC_REL = Path("docs/DOCUMENTO_MAESTRO.md")
+STATE_REL = Path(".planning/STATE.md")
+ROADMAP_REL = Path(".planning/ROADMAP.md")
+DEFAULT_MANIFEST_REL = Path(".planning/f5_backfill_172.json")
+DEFAULT_EVAL_LOG_REL = Path(".planning/.f5_eval.log")
+DEFAULT_RESULT_ENV_REL = Path(".planning/.f5_result.env")
+
+
+class F5Error(RuntimeError):
+    """Base error for the F5 flow."""
+
+
+class AlreadyDocumented(F5Error):
+    """The ticket already exists in the Master Document."""
+
+
+class DesyncError(F5Error):
+    """STATE/ROADMAP do not match the Master Document version."""
+
+
+class DirtyWorktreeError(F5Error):
+    """The working tree contains changes outside the allowlist."""
+
+
+class DenominatorError(F5Error):
+    """The M4-003 denominator is malformed or inconsistent."""
+
+
+# ---------------------------------------------------------------------------
+# Data model
+# ---------------------------------------------------------------------------
+
+
+def parse_version(text: str) -> tuple[int, int, int]:
+    match = VERSION_RE.search(text)
+    if not match:
+        raise F5Error(f"No se encontró una versión vX.Y.Z en: {text!r}")
+    return tuple(int(part) for part in match.groups())  # type: ignore[return-value]
+
+
+def format_version(version: tuple[int, int, int]) -> str:
+    return f"v{version[0]}.{version[1]}.{version[2]}"
+
+
+def next_patch(version: str) -> str:
+    major, minor, patch = parse_version(version)
+    return format_version((major, minor, patch + 1))
+
+
+@dataclass
+class Milestone:
+    number: int
+    line: str
+    version: str | None
+    ticket: str | None
+
+
+@dataclass
+class DocModel:
+    lines: list[str]
+    header_version: str
+    milestone_heading: int
+    milestone_insert: int
+    milestones: list[Milestone]
+    matrix_heading: int
+    matrix_insert: int
+    matrix_title: str
+    missing_numbers: list[int] = field(default_factory=list)
+    duplicated_numbers: list[int] = field(default_factory=list)
+
+    @property
+    def last_hito(self) -> int:
+        if not self.milestones:
+            raise F5Error("La lista de hitos está vacía.")
+        return max(m.number for m in self.milestones)
+
+    @property
+    def tickets(self) -> set[str]:
+        return {m.ticket for m in self.milestones if m.ticket}
+
+
+@dataclass
+class StateModel:
+    lines: list[str]
+    version: str
+    version_index: int
+    current_position_index: int
+    phase_index: int | None
+    status_index: int | None
+    previous_index: int | None
+    current_index: int | None
+    next_index: int | None
+    footer_index: int | None
+
+
+@dataclass
+class RoadmapModel:
+    lines: list[str]
+    version: str | None
+    tasks_heading: int
+    first_task_index: int
+    footer_index: int | None
+
+
+@dataclass
+class RepoPaths:
+    root: Path
+    doc: Path
+    state: Path
+    roadmap: Path
+    manifest: Path
+    eval_log: Path
+    result_env: Path
+
+    @classmethod
+    def from_root(
+        cls,
+        root: Path,
+        manifest: Path | None = None,
+        eval_log: Path | None = None,
+        result_env: Path | None = None,
+    ) -> "RepoPaths":
+        root = root.resolve()
+        return cls(
+            root=root,
+            doc=root / DOC_REL,
+            state=root / STATE_REL,
+            roadmap=root / ROADMAP_REL,
+            manifest=manifest or root / DEFAULT_MANIFEST_REL,
+            eval_log=eval_log or root / DEFAULT_EVAL_LOG_REL,
+            result_env=result_env or root / DEFAULT_RESULT_ENV_REL,
+        )
+
+
+@dataclass
+class CommitInfo:
+    sha: str
+    ticket: str
+    title: str
+    evidence: str
+    components: str
+    files: list[str] = field(default_factory=list)
+    c4_status: str = "C4 intacto."
+
+
+@dataclass
+class EvalMetrics:
+    passed: int
+    failed: int
+    skipped: int
+    score: str
+
+
+@dataclass
+class CertifyResult:
+    previous_version: str
+    version: str
+    hito: int
+    ticket: str
+    changed_files: list[Path]
+    diff: str
+
+
+@dataclass
+class BackfillResult:
+    version: str
+    hito_start: int
+    hito_end: int
+    changed_files: list[Path]
+    diff: str
+
+
+# ---------------------------------------------------------------------------
+# Parsing
+# ---------------------------------------------------------------------------
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise F5Error(f"No existe el archivo requerido: {path}") from exc
+
+
+def _write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _join_lines(lines: Sequence[str]) -> str:
+    return "\n".join(lines) + "\n"
+
+
+def _find_heading(lines: Sequence[str], needle: str) -> int:
+    for index, line in enumerate(lines):
+        if needle in line:
+            return index
+    raise F5Error(f"No se encontró la sección que contiene {needle!r}.")
+
+
+def _find_first(lines: Sequence[str], prefix: str, start: int = 0) -> int | None:
+    for index in range(start, len(lines)):
+        if lines[index].strip().startswith(prefix):
+            return index
+    return None
+
+
+def _extract_ticket(line: str) -> str | None:
+    match = re.search(r"\*\*(.+?)\s+\((v\d+\.\d+\.\d+)\)", line)
+    if match:
+        return match.group(1).strip()
+    match = re.match(r"^\d+\.\s+\*\*(.+?)\*\*", line)
+    if match:
+        return match.group(1).strip()
+    index = line.find(" (v")
+    if index > 0:
+        candidate = line[:index]
+        candidate = re.sub(r"^\d+\.\s*", "", candidate)
+        return candidate.strip("* ").strip() or None
+    return None
+
+
+def parse_doc(text: str) -> DocModel:
+    lines = text.splitlines()
+    if not lines:
+        raise F5Error("El Documento Maestro está vacío.")
+    header_version = format_version(parse_version(lines[0]))
+
+    milestone_heading = _find_heading(lines, "Últimos Hitos Consolidados")
+    milestone_end = len(lines)
+    for index in range(milestone_heading + 1, len(lines)):
+        stripped = lines[index].lstrip()
+        if stripped.startswith("📐") or stripped.startswith("📊") or stripped.startswith("#"):
+            milestone_end = index
+            break
+
+    milestones: list[Milestone] = []
+    for index in range(milestone_heading + 1, milestone_end):
+        match = MILESTONE_LINE_RE.match(lines[index])
+        if not match:
+            continue
+        line = lines[index]
+        version_match = VERSION_RE.search(line)
+        milestones.append(
+            Milestone(
+                number=int(match.group(1)),
+                line=line,
+                version=version_match.group(0) if version_match else None,
+                ticket=_extract_ticket(line),
+            )
+        )
+
+    if not milestones:
+        raise F5Error("No se encontraron hitos numerados en el Documento Maestro.")
+
+    numbers = sorted(m.number for m in milestones)
+    missing = sorted(set(range(1, numbers[-1] + 1)) - set(numbers))
+    duplicated = sorted({n for n in numbers if numbers.count(n) > 1})
+
+    matrix_heading = _find_heading(lines, "Matriz Histórica de Cambios y Estabilidad")
+    matrix_insert = None
+    for index in range(matrix_heading + 1, len(lines)):
+        stripped = lines[index].strip()
+        if stripped.startswith("|") and "---" in stripped:
+            matrix_insert = index + 1
+            break
+    if matrix_insert is None:
+        raise F5Error("No se encontró el separador de la Matriz Histórica.")
+
+    return DocModel(
+        lines=lines,
+        header_version=header_version,
+        milestone_heading=milestone_heading,
+        milestone_insert=milestone_heading + 1,
+        milestones=milestones,
+        matrix_heading=matrix_heading,
+        matrix_insert=matrix_insert,
+        matrix_title=lines[matrix_heading],
+        missing_numbers=missing,
+        duplicated_numbers=duplicated,
+    )
+
+
+def parse_state(text: str) -> StateModel:
+    lines = text.splitlines()
+    version_index = None
+    version = None
+    for index, line in enumerate(lines):
+        match = STATE_VERSION_RE.search(line)
+        if match:
+            version_index = index
+            version = match.group(2)
+            break
+    if version_index is None or version is None:
+        raise F5Error("STATE.md no tiene una línea 'Versión: vX.Y.Z'.")
+
+    current_position_index = None
+    for index, line in enumerate(lines):
+        if line.strip() == "### Current Position":
+            current_position_index = index
+            break
+    if current_position_index is None:
+        raise F5Error("STATE.md no tiene una sección '### Current Position'.")
+
+    return StateModel(
+        lines=lines,
+        version=version,
+        version_index=version_index,
+        current_position_index=current_position_index,
+        phase_index=_find_first(lines, "**Phase:**", current_position_index),
+        status_index=_find_first(lines, "**Status:**", current_position_index),
+        previous_index=_find_first(lines, "**Previous:**", current_position_index),
+        current_index=_find_first(lines, "**Current:**", current_position_index),
+        next_index=_find_first(lines, "**Next:**", current_position_index),
+        footer_index=_find_first(lines, "*Last updated:", 0),
+    )
+
+
+def parse_roadmap(text: str) -> RoadmapModel:
+    lines = text.splitlines()
+    tasks_heading = _find_heading(lines, "## Tasks Completadas")
+    first_task_index = None
+    for index in range(tasks_heading + 1, len(lines)):
+        if lines[index].lstrip().startswith("- [x]"):
+            first_task_index = index
+            break
+    if first_task_index is None:
+        raise F5Error("ROADMAP.md no tiene tareas completadas.")
+    version_match = VERSION_RE.search(lines[first_task_index])
+    return RoadmapModel(
+        lines=lines,
+        version=version_match.group(0) if version_match else None,
+        tasks_heading=tasks_heading,
+        first_task_index=first_task_index,
+        footer_index=_find_first(lines, "*Last updated:", 0),
+    )
+
+
+def validate_versions(doc: DocModel, state: StateModel, roadmap: RoadmapModel) -> None:
+    problems = []
+    if state.version != doc.header_version:
+        problems.append(f"STATE.md={state.version}")
+    if roadmap.version != doc.header_version:
+        problems.append(f"ROADMAP.md={roadmap.version}")
+    if problems:
+        raise DesyncError(
+            "Desync documental: el Documento Maestro está en "
+            f"{doc.header_version}, pero {' y '.join(problems)}. "
+            "Ejecuta `reconcile` antes de certificar."
+        )
+
+
+def parse_denominator(text: str) -> tuple[int, int, int]:
+    match = DENOMINATOR_RE.match(text.strip())
+    if not match:
+        raise DenominatorError(
+            "Denominador inválido. Formato esperado: "
+            "'N (X tests/ + Y scripts/)'."
+        )
+    total, tests, scripts = (int(part) for part in match.groups())
+    if total != tests + scripts:
+        raise DenominatorError(
+            f"El denominador {total} no coincide con {tests} tests + {scripts} scripts."
+        )
+    return total, tests, scripts
+
+
+def format_denominator(total: int, tests: int, scripts: int) -> str:
+    return f"{total} ({tests} tests/ + {scripts} scripts/)"
+
+
+def validate_denominator_text(text: str) -> str:
+    parse_denominator(text)
+    return text.strip()
+
+
+def _denominator_parts(text: str | None) -> tuple[int, int, int] | None:
+    if not text:
+        return None
+    return parse_denominator(text)
+
+
+def _certification_text(denominator: str | None, score: str, c5: str | None = None) -> str:
+    if denominator:
+        total, _, _ = parse_denominator(denominator)
+        return (
+            f"Certificación: {total}/{total} PASSED "
+            f"(denominador M4-003: {denominator}); Score {score}"
+        )
+    marker = c5 or "C5 pendiente"
+    return f"Certificación: denominador M4-003 no registrado ({marker}); Score {score}"
+
+
+# ---------------------------------------------------------------------------
+# Rendering
+# ---------------------------------------------------------------------------
+
+
+def render_milestone(
+    *,
+    number: int,
+    ticket: str,
+    version: str,
+    title: str,
+    components: str,
+    evidence: str,
+    denominator: str | None,
+    score: str,
+    c4_status: str,
+    c5: str | None = None,
+) -> str:
+    parts = []
+    if components:
+        parts.append(f"Implementación: {components}")
+    if evidence:
+        parts.append(f"Evidencia: {evidence}")
+    parts.append(_certification_text(denominator, score, c5))
+    parts.append(c4_status)
+    return (
+        f"{number}. **{ticket} ({version}): {title}** ["
+        + ". ".join(part.rstrip(".") for part in parts)
+        + "]"
+    )
+
+
+def render_matrix_row(
+    *,
+    ticket: str,
+    version: str,
+    components: str,
+    description: str,
+    denominator: str | None,
+    score: str,
+    c5: str | None = None,
+) -> str:
+    if denominator:
+        total, _, _ = parse_denominator(denominator)
+        certification = (
+            f"**Denominador REAL: {denominator}; {total}/{total} PASSED; "
+            f"Score {score}.**"
+        )
+    else:
+        marker = c5 or "C5 pendiente"
+        certification = (
+            f"**Denominador REAL: no registrado ({marker}); "
+            f"certificación histórica sin Score reconstruible.**"
+        )
+    return (
+        f"| {ticket} ({version}) | {components} | "
+        f"{description.rstrip('.')}. {certification} |"
+    )
+
+
+def _replace_coherence(line: str, denominator: str, score: str) -> str:
+    total, tests, scripts = parse_denominator(denominator)
+    replacement = (
+        f"Coherence Score:  {score} (Certificado vía GSD Framework — "
+        f"{total}/{total} items puntuables PASSED, 0 failed, 0 skipped; "
+        f"perímetro canónico: repo completo = {total} items recolectados = "
+        f"{tests} tests/ + {scripts} scripts/)"
+    )
+    new_line, count = re.subn(r"Coherence Score:\s+.*$", replacement, line)
+    if count == 0:
+        raise F5Error("No se encontró el campo 'Coherence Score' en el header.")
+    return new_line
+
+
+def _update_m4_canonical(lines: list[str], version: str, denominator: str) -> None:
+    """Keep the M4-003 canonical figures aligned with the certified eval."""
+    total, tests, scripts = parse_denominator(denominator)
+    canonical = (
+        "Cifras canónicas (M4-003, vigente post-"
+        + version
+        + "): **"
+        + f"{total} recolectados = {tests} tests/ + {scripts} scripts/"
+        + "**."
+    )
+    for index, line in enumerate(lines):
+        if line.startswith("Cifras canónicas (M4-003"):
+            line, _ = M4_CANONICAL_RE.subn(canonical, line, count=1)
+            line = re.sub(
+                r"\b\d+ items puntuables\b", f"{total} items puntuables", line
+            )
+            lines[index] = line
+            return
+
+
+def _phase_ticket(line: str) -> str:
+    match = re.search(r"\*\*Phase:\*\*\s+([A-Za-z0-9_.-]+)", line)
+    if match:
+        return match.group(1)
+    return "BOT-BUILD-ANTERIOR"
+
+
+def _state_current_block(
+    *,
+    ticket: str,
+    title: str,
+    version: str,
+    hito: int,
+    components: str,
+    evidence: str,
+    denominator: str,
+    score: str,
+    c4_status: str,
+) -> list[str]:
+    total, _, _ = parse_denominator(denominator)
+    return [
+        "### Current Position",
+        f"**Phase:** {ticket} ({version}) — {title}.",
+        f"- **Evidencia:** {evidence}",
+        f"- **Componentes:** {components}",
+        (
+            f"- **Certificación:** {total}/{total} PASSED "
+            f"(denominador M4-003: {denominator}); Score {score}; {c4_status}"
+        ),
+        f"**Status:** CERTIFICADO — F5 COMPLETADO ({version}):",
+        (
+            f"  - **Documento Maestro:** hito {hito} agregado a "
+            "“Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica."
+        ),
+        f"  - **STATE.md / ROADMAP.md:** sincronizados a {version}.",
+        (
+            "  - **Verificación:** `npx agent-cli eval` → "
+            f"{total}/{total}, Score {score}."
+        ),
+    ]
+
+
+def _update_state_header(
+    lines: list[str],
+    *,
+    version: str,
+    hito_text: str,
+    denominator: str,
+    score: str,
+    version_index: int,
+) -> None:
+    line = lines[version_index]
+    line, count = STATE_VERSION_RE.subn(rf"\g<1>{version}", line, count=1)
+    if count == 0:
+        raise F5Error("No se pudo actualizar la versión en STATE.md.")
+    line, count = HEADER_HITO_RE.subn(
+        rf"\g<1>{hito_text}\g<2>", line, count=1
+    )
+    if count == 0:
+        raise F5Error("No se pudo actualizar el campo 'Hito:' en STATE.md.")
+    lines[version_index] = _replace_coherence(line, denominator, score)
+
+
+def _update_footer(lines: list[str], text: str) -> None:
+    """Replace the last ``*Last updated:`` line.
+
+    The index must be recomputed because callers insert blocks above the footer
+    before updating it; a stale index would overwrite an unrelated line.
+    """
+    for index in range(len(lines) - 1, -1, -1):
+        if lines[index].strip().startswith("*Last updated:"):
+            lines[index] = f"*Last updated: {text}*"
+            return
+
+
+def _replace_or_insert_reconcile_block(
+    lines: list[str], current_position_index: int, version: str, note: str
+) -> int:
+    heading = f"### Reconciliación documental ({version})"
+    existing = None
+    for index, line in enumerate(lines):
+        if line.strip() == heading:
+            existing = index
+            break
+    if existing is not None:
+        # Replace the heading and the immediately following body line.
+        lines[existing] = heading
+        if existing + 1 < len(lines):
+            lines[existing + 1] = note
+        return existing
+    block = [heading, note, ""]
+    lines[current_position_index:current_position_index] = block
+    return current_position_index
+
+
+# ---------------------------------------------------------------------------
+# Mutations (pure in-memory, then atomic write)
+# ---------------------------------------------------------------------------
+
+
+def apply_reconcile(
+    paths: RepoPaths,
+    *,
+    target_version: str,
+    note: str,
+    metrics: EvalMetrics | None,
+    denominator: str | None,
+    date_str: str,
+    dry_run: bool = False,
+) -> str:
+    doc_text = _read(paths.doc)
+    state_text = _read(paths.state)
+    roadmap_text = _read(paths.roadmap)
+
+    doc = parse_doc(doc_text)
+    state = parse_state(state_text)
+    roadmap = parse_roadmap(roadmap_text)
+
+    if doc.header_version != target_version:
+        raise DesyncError(
+            f"El Documento Maestro está en {doc.header_version}, no en {target_version}. "
+            "`reconcile` no cambia la versión del SSOT documental."
+        )
+
+    state_lines = list(state.lines)
+    doc_lines = list(doc.lines)
+    if metrics and denominator:
+        doc_lines[0] = _replace_coherence(doc_lines[0], denominator, metrics.score)
+        _update_m4_canonical(doc_lines, target_version, denominator)
+        _update_state_header(
+            state_lines,
+            version=target_version,
+            hito_text=f"Reconciliación documental {target_version}",
+            denominator=denominator,
+            score=metrics.score,
+            version_index=state.version_index,
+        )
+    else:
+        line = state_lines[state.version_index]
+        state_lines[state.version_index] = STATE_VERSION_RE.sub(
+            rf"\g<1>{target_version}", line, count=1
+        )
+    _replace_or_insert_reconcile_block(
+        state_lines,
+        state.current_position_index,
+        target_version,
+        note,
+    )
+    _update_footer(
+        state_lines,
+        f"{date_str} (reconciliación documental a {target_version}; {note})",
+    )
+
+    roadmap_lines = list(roadmap.lines)
+    bullet = (
+        f"- [x] **BOT-INFRA-WARP-SYNC ({target_version}): "
+        f"Reconciliación documental — {note}** "
+        f"[Sincronización de versión post-backfill; C4 intacto.]"
+    )
+    if not any(
+        line.startswith(f"- [x] **BOT-INFRA-WARP-SYNC ({target_version}):")
+        and "Reconciliación documental" in line
+        for line in roadmap_lines
+    ):
+        roadmap_lines.insert(roadmap.tasks_heading + 1, bullet)
+    _update_footer(
+        roadmap_lines,
+        f"{date_str} (reconciliación documental a {target_version}; {note})",
+    )
+
+    changes = {
+        paths.doc: _join_lines(doc_lines),
+        paths.state: _join_lines(state_lines),
+        paths.roadmap: _join_lines(roadmap_lines),
+    }
+    diff = _render_diff(changes, paths.root)
+    if not dry_run:
+        _atomic_write(changes)
+    return diff
+
+
+def apply_certify(
+    paths: RepoPaths,
+    *,
+    commit: CommitInfo,
+    denominator: str,
+    metrics: EvalMetrics,
+    next_text: str,
+    date_str: str,
+    c4_status: str | None = None,
+    dry_run: bool = False,
+) -> CertifyResult:
+    doc_text = _read(paths.doc)
+    state_text = _read(paths.state)
+    roadmap_text = _read(paths.roadmap)
+
+    doc = parse_doc(doc_text)
+    state = parse_state(state_text)
+    roadmap = parse_roadmap(roadmap_text)
+    validate_versions(doc, state, roadmap)
+
+    if commit.ticket in doc.tickets:
+        raise AlreadyDocumented(
+            f"El ticket {commit.ticket} ya está documentado en el hito "
+            f"{next((m.number for m in doc.milestones if m.ticket == commit.ticket), '?')}."
+        )
+
+    total, _, _ = parse_denominator(denominator)
+    if metrics.passed != total:
+        raise DenominatorError(
+            f"El eval reporta {metrics.passed} passed, pero el denominador es {total}."
+        )
+    if metrics.failed or metrics.skipped:
+        raise DenominatorError(
+            f"Certificación no limpia: failed={metrics.failed}, skipped={metrics.skipped}."
+        )
+    if metrics.score != "1.000":
+        raise DenominatorError(
+            f"Coherence Score {metrics.score} < 1.000; no se certifica."
+        )
+
+    previous_version = doc.header_version
+    version = next_patch(previous_version)
+    hito = doc.last_hito + 1
+    if hito in {m.number for m in doc.milestones}:
+        raise F5Error(f"El número de hito calculado ({hito}) ya existe en el documento.")
+    c4 = c4_status or commit.c4_status
+
+    doc_lines = list(doc.lines)
+    milestone_line = render_milestone(
+        number=hito,
+        ticket=commit.ticket,
+        version=version,
+        title=commit.title,
+        components=commit.components,
+        evidence=commit.evidence,
+        denominator=denominator,
+        score=metrics.score,
+        c4_status=c4,
+    )
+    matrix_row = render_matrix_row(
+        ticket=commit.ticket,
+        version=version,
+        components=commit.components,
+        description=commit.title,
+        denominator=denominator,
+        score=metrics.score,
+    )
+
+    # Matrix first: inserting the milestone above the table would shift its anchors.
+    doc_lines[doc.matrix_heading] = MATRIX_RANGE_RE.sub(
+        rf"\g<1>(v10.47.5 a {version})", doc_lines[doc.matrix_heading]
+    )
+    doc_lines[doc.matrix_insert:doc.matrix_insert] = [matrix_row]
+    doc_lines[doc.milestone_insert:doc.milestone_insert] = [milestone_line]
+
+    # Header-only version bump: never touch historical milestone lines.
+    header = doc_lines[0]
+    if previous_version not in header:
+        raise F5Error(
+            f"La versión {previous_version} no aparece en el header; no se puede bumpear."
+        )
+    doc_lines[0] = header.replace(previous_version, version)
+    doc_lines[0] = _replace_coherence(doc_lines[0], denominator, metrics.score)
+    _update_m4_canonical(doc_lines, version, denominator)
+
+    state_lines = list(state.lines)
+    previous_phase = (
+        state_lines[state.phase_index]
+        if state.phase_index is not None
+        else "**Phase:** BOT-BUILD-ANTERIOR"
+    )
+    previous_ticket = _phase_ticket(previous_phase)
+    _update_state_header(
+        state_lines,
+        version=version,
+        hito_text=f"{commit.ticket} — {commit.title}",
+        denominator=denominator,
+        score=metrics.score,
+        version_index=state.version_index,
+    )
+
+    old_current = ""
+    if state.current_index is not None:
+        old_current = state_lines[state.current_index].split("**Current:**", 1)[-1].strip()
+    if state.previous_index is not None:
+        state_lines[state.previous_index] = f"**Previous:** {old_current}"
+    if state.current_index is not None:
+        state_lines[state.current_index] = (
+            f"**Current:** {commit.ticket} ({version}) — {commit.title}."
+        )
+    if state.next_index is not None:
+        state_lines[state.next_index] = f"**Next:** {next_text}"
+
+    block = _state_current_block(
+        ticket=commit.ticket,
+        title=commit.title,
+        version=version,
+        hito=hito,
+        components=commit.components,
+        evidence=commit.evidence,
+        denominator=denominator,
+        score=metrics.score,
+        c4_status=c4,
+    )
+    cp = state.current_position_index
+    state_lines[cp] = f"### Posición anterior ({previous_ticket})"
+    state_lines[cp:cp] = block
+    _update_footer(
+        state_lines,
+        f"{date_str} ({commit.ticket} completado; hito {hito}; {version})",
+    )
+
+    roadmap_lines = list(roadmap.lines)
+    roadmap_bullet = (
+        f"- [x] **{commit.ticket} ({version}): {commit.title}** "
+        f"[{commit.evidence}; componentes: {commit.components}. "
+        f"{_certification_text(denominator, metrics.score)}; {c4}]"
+    )
+    roadmap_lines.insert(roadmap.tasks_heading + 1, roadmap_bullet)
+    _update_footer(
+        roadmap_lines,
+        f"{date_str} ({commit.ticket} completado; denominador {denominator})",
+    )
+
+    changes = {
+        paths.doc: _join_lines(doc_lines),
+        paths.state: _join_lines(state_lines),
+        paths.roadmap: _join_lines(roadmap_lines),
+    }
+    diff = _render_diff(changes, paths.root)
+    if not dry_run:
+        _atomic_write(changes)
+    return CertifyResult(
+        previous_version=previous_version,
+        version=version,
+        hito=hito,
+        ticket=commit.ticket,
+        changed_files=list(changes),
+        diff=diff,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Backfill
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class BackfillEntry:
+    number: int
+    version: str
+    ticket: str
+    title: str
+    commit: str
+    components: str
+    evidence: str
+    denominator: str | None = None
+    denominator_source: str | None = None
+    score: str = "1.000"
+    c4: str = "C4 intacto."
+    c5: str | None = None
+    notes: str = ""
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "BackfillEntry":
+        required = ("number", "version", "ticket", "title", "commit", "components", "evidence")
+        missing = [key for key in required if not data.get(key)]
+        if missing:
+            raise F5Error(f"Entrada de backfill incompleta: faltan {missing}.")
+        return cls(
+            number=int(data["number"]),
+            version=str(data["version"]),
+            ticket=str(data["ticket"]),
+            title=str(data["title"]),
+            commit=str(data["commit"]),
+            components=str(data["components"]),
+            evidence=str(data["evidence"]),
+            denominator=data.get("denominator"),
+            denominator_source=data.get("denominator_source"),
+            score=str(data.get("score", "1.000")),
+            c4=str(data.get("c4", "C4 intacto.")),
+            c5=data.get("c5"),
+            notes=str(data.get("notes", "")),
+        )
+
+    def validate(self) -> None:
+        parse_version(self.version)
+        if self.denominator:
+            parse_denominator(self.denominator)
+        if self.c5 and self.denominator:
+            raise F5Error(
+                f"La entrada {self.number} tiene denominador y C5 a la vez."
+            )
+
+
+def validate_backfill_sequence(entries: Sequence[BackfillEntry]) -> None:
+    if not entries:
+        raise F5Error("El manifest de backfill no tiene entradas.")
+    numbers = [entry.number for entry in entries]
+    expected = list(range(numbers[0], numbers[0] + len(entries)))
+    if numbers != expected:
+        raise F5Error(
+            f"Los números de backfill deben ser contiguos desde {numbers[0]}: "
+            f"esperado={expected}, recibido={numbers}."
+        )
+    versions = [parse_version(entry.version) for entry in entries]
+    if versions != sorted(versions):
+        raise F5Error("Las versiones del backfill deben estar en orden ascendente.")
+    for entry in entries:
+        entry.validate()
+
+
+def validate_backfill(entries: Sequence[BackfillEntry], last_hito: int) -> None:
+    if not entries:
+        raise F5Error("El manifest de backfill no tiene entradas.")
+    if entries[0].number != last_hito + 1:
+        raise F5Error(
+            f"El backfill debe empezar en el hito {last_hito + 1}, "
+            f"pero empieza en {entries[0].number}."
+        )
+    validate_backfill_sequence(entries)
+
+
+def apply_backfill(
+    paths: RepoPaths,
+    *,
+    manifest: dict[str, Any],
+    metrics: EvalMetrics | None,
+    denominator: str | None,
+    date_str: str,
+    dry_run: bool = False,
+) -> BackfillResult:
+    doc_text = _read(paths.doc)
+    state_text = _read(paths.state)
+    roadmap_text = _read(paths.roadmap)
+
+    doc = parse_doc(doc_text)
+    state = parse_state(state_text)
+    roadmap = parse_roadmap(roadmap_text)
+
+    entries = [BackfillEntry.from_dict(item) for item in manifest.get("entries", [])]
+    validate_backfill(entries, doc.last_hito)
+
+    target_version = manifest.get("target_version", entries[-1].version)
+    parse_version(target_version)
+    hito_start = entries[0].number
+    hito_end = entries[-1].number
+
+    # Matrix first: inserting milestones above the table would shift its anchors.
+    doc_lines = list(doc.lines)
+    milestone_lines = [
+        render_milestone(
+            number=entry.number,
+            ticket=entry.ticket,
+            version=entry.version,
+            title=entry.title,
+            components=entry.components,
+            evidence=entry.evidence,
+            denominator=entry.denominator,
+            score=entry.score,
+            c4_status=entry.c4,
+            c5=entry.c5,
+        )
+        for entry in entries
+    ]
+    matrix_rows = [
+        render_matrix_row(
+            ticket=entry.ticket,
+            version=entry.version,
+            components=entry.components,
+            description=entry.title,
+            denominator=entry.denominator,
+            score=entry.score,
+            c5=entry.c5,
+        )
+        for entry in entries
+    ]
+    matrix_title_to = manifest.get("matrix_title_to", target_version)
+    doc_lines[doc.matrix_heading] = MATRIX_RANGE_RE.sub(
+        rf"\g<1>(v10.47.5 a {matrix_title_to})", doc_lines[doc.matrix_heading]
+    )
+    doc_lines[doc.matrix_insert:doc.matrix_insert] = list(reversed(matrix_rows))
+    doc_lines[doc.milestone_insert:doc.milestone_insert] = list(reversed(milestone_lines))
+
+    repair = manifest.get("repair")
+    if repair:
+        repair_number = int(repair["milestone"])
+        repair_from = str(repair["from"])
+        repair_to = str(repair["to"])
+        repaired = False
+        for index in range(doc.milestone_heading + 1, len(doc_lines)):
+            if MILESTONE_LINE_RE.match(doc_lines[index]) and doc_lines[index].startswith(
+                f"{repair_number}."
+            ):
+                if repair_from in doc_lines[index]:
+                    doc_lines[index] = doc_lines[index].replace(repair_from, repair_to)
+                    repaired = True
+                break
+        if not repaired:
+            raise F5Error(
+                f"No se pudo reparar el hito {repair_number}: "
+                f"no se encontró {repair_from}."
+            )
+
+    if metrics and denominator:
+        # Header version and metrics are current-state values, not historical ones.
+        current_header = format_version(parse_version(doc_lines[0]))
+        if current_header != target_version:
+            doc_lines[0] = doc_lines[0].replace(current_header, target_version)
+        doc_lines[0] = _replace_coherence(doc_lines[0], denominator, metrics.score)
+        _update_m4_canonical(doc_lines, target_version, denominator)
+
+    state_lines = list(state.lines)
+    if metrics and denominator:
+        _update_state_header(
+            state_lines,
+            version=target_version,
+            hito_text=f"Backfill documental v10.78.1–v10.78.10",
+            denominator=denominator,
+            score=metrics.score,
+            version_index=state.version_index,
+        )
+    else:
+        state_lines[state.version_index] = STATE_VERSION_RE.sub(
+            rf"\g<1>{target_version}", state_lines[state.version_index], count=1
+        )
+    _replace_or_insert_reconcile_block(
+        state_lines,
+        state.current_position_index,
+        target_version,
+        manifest.get(
+            "reconcile_note",
+            "Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.",
+        ),
+    )
+    _update_footer(
+        state_lines,
+        f"{date_str} (backfill documental a {target_version}; hitos {hito_start}–{hito_end})",
+    )
+
+    roadmap_lines = list(roadmap.lines)
+    bullet = (
+        f"- [x] **BOT-INFRA-WARP-SYNC ({target_version}): "
+        "Reconciliación documental — backfill v10.78.1–v10.78.10** "
+        f"[Hitos {hito_start}–{hito_end}; reparación hito 43; "
+        "C4 intacto; sin cambios de código.]"
+    )
+    if not any(
+        line.startswith(f"- [x] **BOT-INFRA-WARP-SYNC ({target_version}):")
+        and "Reconciliación documental" in line
+        for line in roadmap_lines
+    ):
+        roadmap_lines.insert(roadmap.tasks_heading + 1, bullet)
+    _update_footer(
+        roadmap_lines,
+        f"{date_str} (backfill documental a {target_version}; hitos {hito_start}–{hito_end})",
+    )
+
+    changes = {
+        paths.doc: _join_lines(doc_lines),
+        paths.state: _join_lines(state_lines),
+        paths.roadmap: _join_lines(roadmap_lines),
+    }
+    diff = _render_diff(changes, paths.root)
+    if not dry_run:
+        _atomic_write(changes)
+    return BackfillResult(
+        version=target_version,
+        hito_start=hito_start,
+        hito_end=hito_end,
+        changed_files=list(changes),
+        diff=diff,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Files and git helpers
+# ---------------------------------------------------------------------------
+
+
+def _atomic_write(changes: dict[Path, str]) -> None:
+    backups: dict[Path, str | None] = {}
+    temps: dict[Path, Path] = {}
+    try:
+        for path, text in changes.items():
+            backups[path] = path.read_text(encoding="utf-8") if path.exists() else None
+            tmp = path.with_name(path.name + ".f5tmp")
+            tmp.write_text(text, encoding="utf-8")
+            temps[path] = tmp
+        for path, tmp in temps.items():
+            os.replace(tmp, path)
+    except Exception:
+        for path, previous in backups.items():
+            if previous is None:
+                if path.exists():
+                    path.unlink()
+            else:
+                path.write_text(previous, encoding="utf-8")
+        for tmp in temps.values():
+            if tmp.exists():
+                tmp.unlink()
+        raise
+    finally:
+        for tmp in temps.values():
+            if tmp.exists():
+                tmp.unlink()
+
+
+def _render_diff(changes: dict[Path, str], root: Path) -> str:
+    chunks = []
+    for path, new_text in changes.items():
+        old_text = path.read_text(encoding="utf-8") if path.exists() else ""
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            relative = path
+        chunks.extend(
+            difflib.unified_diff(
+                old_text.splitlines(),
+                new_text.splitlines(),
+                fromfile=f"a/{relative}",
+                tofile=f"b/{relative}",
+                lineterm="",
+            )
+        )
+    return "\n".join(chunks)
+
+
+def _run_git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(
+        ["git", *args],
+        cwd=root,
+        text=True,
+        capture_output=True,
+    )
+    if check and result.returncode != 0:
+        raise F5Error(
+            f"git {' '.join(args)} falló ({result.returncode}): "
+            f"{(result.stderr or result.stdout).strip()}"
+        )
+    return result
+
+
+def _flatten_evidence(text: str) -> str:
+    """Collapse a commit body into one line so the milestone list stays intact."""
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def commit_info(root: Path, ref: str, c4_status: str | None = None) -> CommitInfo:
+    sha = _run_git(root, "rev-parse", ref).stdout.strip()
+    subject = _run_git(root, "show", "-s", "--format=%s", sha).stdout.strip()
+    body = _run_git(root, "show", "-s", "--format=%b", sha).stdout.strip()
+    files = [
+        line.strip()
+        for line in _run_git(root, "show", "--name-only", "--format=", sha).stdout.splitlines()
+        if line.strip()
+    ]
+    if subject.startswith("[BOT-INFRA-WARP-SYNC]"):
+        raise F5Error(
+            "El commit es de sincronización documental, no de un ticket certificable. "
+            "Pasa el SHA del ticket."
+        )
+    match = re.match(r"^\[([^\]]+)\]\s*(.*)$", subject)
+    if not match:
+        raise F5Error(f"No se pudo extraer el ticket del subject: {subject!r}")
+    ticket = match.group(1).strip()
+    title = match.group(2).strip() or ticket
+    evidence = _flatten_evidence(body) or subject
+    if c4_status is None:
+        c4_line = next((line.strip("- ") for line in body.splitlines() if "C4" in line), None)
+        if c4_line:
+            c4_status = c4_line
+        elif any(
+            path in files
+            for path in ("app/core/prompts.py", "app/core/personality.json")
+        ):
+            c4_status = "C4 modificado: prompts.py/personality.json (re-pin histórico)."
+        elif "app/services/ai_brain.py" in files:
+            c4_status = "C4: ai_brain.py re-pin; prompts.py/personality.json intactos."
+        else:
+            c4_status = "C4 intacto."
+    components = ", ".join(f"`{path}`" for path in files)
+    return CommitInfo(
+        sha=sha,
+        ticket=ticket,
+        title=title,
+        evidence=evidence,
+        components=components,
+        files=files,
+        c4_status=c4_status,
+    )
+
+
+def assert_worktree_clean(status_text: str, allowed_paths: Iterable[str]) -> None:
+    allowed = {path.strip() for path in allowed_paths if path.strip()}
+    dirty = []
+    for line in status_text.splitlines():
+        if not line.strip():
+            continue
+        path = line[3:].strip()
+        if " -> " in path:
+            path = path.split(" -> ")[-1].strip()
+        if path not in allowed:
+            dirty.append(path)
+    if dirty:
+        raise DirtyWorktreeError(
+            "Working tree sucio fuera del allowlist: "
+            + ", ".join(sorted(dirty))
+            + ". Commitea o stashea esos cambios antes de F5."
+        )
+
+
+def check_worktree(root: Path, allowed_paths: Iterable[str]) -> None:
+    result = _run_git(root, "status", "--porcelain=v1")
+    assert_worktree_clean(result.stdout, allowed_paths)
+
+
+def collect_denominator(root: Path) -> str:
+    result = subprocess.run(
+        ["uv", "run", "pytest", "--collect-only", "-q"],
+        cwd=root,
+        text=True,
+        capture_output=True,
+        timeout=900,
+    )
+    if result.returncode != 0:
+        raise F5Error(
+            "`uv run pytest --collect-only -q` falló: "
+            + (result.stderr or result.stdout).strip()[-800:]
+        )
+    tests = sum(1 for line in result.stdout.splitlines() if line.startswith("tests/"))
+    scripts = sum(1 for line in result.stdout.splitlines() if line.startswith("scripts/"))
+    total = tests + scripts
+    if total == 0:
+        raise F5Error("`pytest --collect-only` no recolectó ítems.")
+    return format_denominator(total, tests, scripts)
+
+
+def collect_denominator_for_commit(
+    root: Path, commit: str, timeout: int = 900
+) -> tuple[str | None, str | None]:
+    tmp = Path(tempfile.mkdtemp(prefix="f5-backfill-"))
+    worktree = tmp / "wt"
+    try:
+        result = subprocess.run(
+            ["git", "worktree", "add", "--detach", str(worktree), commit],
+            cwd=root,
+            text=True,
+            capture_output=True,
+        )
+        if result.returncode != 0:
+            return None, f"worktree add falló: {(result.stderr or result.stdout).strip()[:400]}"
+        env_file = root / ".env"
+        if env_file.exists() and not (worktree / ".env").exists():
+            shutil.copy2(env_file, worktree / ".env")
+        result = subprocess.run(
+            ["uv", "run", "pytest", "--collect-only", "-q"],
+            cwd=worktree,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+        if result.returncode != 0:
+            return None, (
+                f"pytest collect falló (exit {result.returncode}): "
+                + (result.stderr or result.stdout).strip()[-500:]
+            )
+        tests = sum(1 for line in result.stdout.splitlines() if line.startswith("tests/"))
+        scripts = sum(1 for line in result.stdout.splitlines() if line.startswith("scripts/"))
+        total = tests + scripts
+        if total == 0:
+            return None, "pytest collect no recolectó ítems"
+        return format_denominator(total, tests, scripts), None
+    except Exception as exc:  # noqa: BLE001 - the caller records the reason
+        return None, f"{type(exc).__name__}: {exc}"
+    finally:
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", str(worktree)],
+            cwd=root,
+            text=True,
+            capture_output=True,
+        )
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Eval log
+# ---------------------------------------------------------------------------
+
+
+def read_eval_log(path: Path) -> EvalMetrics:
+    if not path.exists():
+        raise F5Error(
+            f"No existe el log de eval {path}. Ejecuta `npx agent-cli eval | tee {path}`."
+        )
+    text = ANSI_RE.sub("", path.read_text(encoding="utf-8", errors="replace"))
+
+    def _first(pattern: str, default: int | None = None) -> int | None:
+        match = re.search(pattern, text)
+        if match:
+            return int(match.group(1))
+        return default
+
+    passed = _first(r"Tests passed\s*:\s*(\d+)")
+    if passed is None:
+        passed = _first(r"(\d+)\s+passed")
+    failed = _first(r"Tests failed\s*:\s*(\d+)")
+    if failed is None:
+        failed = _first(r"(\d+)\s+failed", 0)
+    skipped = _first(r"(\d+)\s+skipped", 0)
+    score_match = re.search(r"Score\s*:\s*([\d.]+)", text)
+    if score_match is None:
+        score_match = re.search(r"([01]\.\d{3})", text)
+    if passed is None or score_match is None:
+        raise F5Error("No se pudo parsear el log de eval (passed/score).")
+    return EvalMetrics(
+        passed=passed,
+        failed=int(failed or 0),
+        skipped=int(skipped or 0),
+        score=score_match.group(1),
+    )
+
+
+def validate_eval(metrics: EvalMetrics, denominator: str) -> None:
+    total, _, _ = parse_denominator(denominator)
+    if metrics.failed or metrics.skipped:
+        raise F5Error(
+            f"Certificación no limpia: failed={metrics.failed}, skipped={metrics.skipped}."
+        )
+    if metrics.passed != total:
+        raise F5Error(
+            f"El eval reporta {metrics.passed} passed, pero el denominador es {total}."
+        )
+    if metrics.score != "1.000":
+        raise F5Error(f"Coherence Score {metrics.score} < 1.000.")
+
+
+# ---------------------------------------------------------------------------
+# Backfill manifest helpers
+# ---------------------------------------------------------------------------
+
+
+def load_manifest(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        raise F5Error(f"No existe el manifest de backfill: {path}")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise F5Error(f"Manifest JSON inválido: {exc}") from exc
+
+
+def save_manifest(path: Path, manifest: dict[str, Any]) -> None:
+    _write_text(path, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+
+
+def collect_backfill_denominators(root: Path, manifest_path: Path) -> dict[str, Any]:
+    manifest = load_manifest(manifest_path)
+    entries = manifest.get("entries", [])
+    if not entries:
+        raise F5Error("El manifest no tiene entradas.")
+    for index, entry in enumerate(entries, start=1):
+        if entry.get("denominator"):
+            print(
+                f"[{index}/{len(entries)}] {entry['version']} {entry['commit']}: "
+                f"denominador ya registrado ({entry['denominator']})",
+                flush=True,
+            )
+            continue
+        print(
+            f"[{index}/{len(entries)}] {entry['version']} {entry['commit']}: "
+            "recolectando denominator...",
+            flush=True,
+        )
+        denominator, error = collect_denominator_for_commit(root, entry["commit"])
+        if denominator:
+            entry["denominator"] = denominator
+            entry["denominator_source"] = (
+                f"uv run pytest --collect-only -q @ {entry['commit']}"
+            )
+            entry.pop("c5", None)
+            print(f"    OK {denominator}", flush=True)
+        else:
+            entry["denominator"] = None
+            entry["denominator_source"] = "no reproducible"
+            entry["c5"] = entry.get("c5") or f"C5-172-B{entry['number']}"
+            entry["notes"] = (entry.get("notes", "") + f" [{error}]").strip()
+            print(f"    NO REPRODUCIBLE: {error}", flush=True)
+        save_manifest(manifest_path, manifest)
+    return manifest
+
+
+# ---------------------------------------------------------------------------
+# CLI commands
+# ---------------------------------------------------------------------------
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    paths = RepoPaths.from_root(Path(args.root), manifest=Path(args.manifest))
+    doc = parse_doc(_read(paths.doc))
+    state = parse_state(_read(paths.state))
+    roadmap = parse_roadmap(_read(paths.roadmap))
+    print(f"Documento Maestro: {doc.header_version}, último hito {doc.last_hito}")
+    if doc.missing_numbers or doc.duplicated_numbers:
+        print(
+            "AVISO histórico (no bloqueante): "
+            f"faltan={doc.missing_numbers}; duplicados={doc.duplicated_numbers}"
+        )
+    print(f"STATE.md: {state.version}")
+    print(f"ROADMAP.md: {roadmap.version}")
+    try:
+        validate_versions(doc, state, roadmap)
+        print("Versiones sincronizadas: OK")
+    except DesyncError as exc:
+        print(f"DESYNC: {exc}")
+        return 2
+    if paths.manifest.exists():
+        manifest = load_manifest(paths.manifest)
+        entries = [BackfillEntry.from_dict(item) for item in manifest.get("entries", [])]
+        if entries and entries[-1].number <= doc.last_hito:
+            validate_backfill_sequence(entries)
+            print(
+                f"Manifest: ya aplicado ({len(entries)} entradas, "
+                f"hitos {entries[0].number}–{entries[-1].number})"
+            )
+        else:
+            validate_backfill(entries, doc.last_hito)
+            print(
+                f"Manifest: {len(entries)} entradas pendientes, "
+                f"hitos {entries[0].number}–{entries[-1].number}"
+            )
+    return 0
+
+
+def cmd_reconcile(args: argparse.Namespace) -> int:
+    paths = RepoPaths.from_root(
+        Path(args.root), manifest=Path(args.manifest), eval_log=Path(args.eval_log)
+    )
+    metrics = read_eval_log(paths.eval_log) if args.eval_log else None
+    denominator = collect_denominator(paths.root) if metrics else None
+    if metrics and denominator:
+        validate_eval(metrics, denominator)
+    diff = apply_reconcile(
+        paths,
+        target_version=args.to,
+        note=args.note,
+        metrics=metrics,
+        denominator=denominator,
+        date_str=args.date or _dt.date.today().isoformat(),
+        dry_run=args.dry_run,
+    )
+    print(diff or "Sin cambios.")
+    if args.stage and not args.dry_run:
+        _stage(paths, [], [])
+    return 0
+
+
+def cmd_certify(args: argparse.Namespace) -> int:
+    paths = RepoPaths.from_root(
+        Path(args.root), manifest=Path(args.manifest), eval_log=Path(args.eval_log)
+    )
+    check_worktree(paths.root, args.allow_dirty_path)
+    commit = commit_info(paths.root, args.commit, c4_status=args.c4_status)
+    metrics = read_eval_log(paths.eval_log)
+    denominator = args.denominator or collect_denominator(paths.root)
+    validate_eval(metrics, denominator)
+    result = apply_certify(
+        paths,
+        commit=commit,
+        denominator=denominator,
+        metrics=metrics,
+        next_text=args.next,
+        date_str=args.date or _dt.date.today().isoformat(),
+        c4_status=args.c4_status,
+        dry_run=args.dry_run,
+    )
+    print(result.diff or "Sin cambios.")
+    print(
+        f"F5_TICKET={shlex.quote(result.ticket)}\n"
+        f"F5_VERSION={shlex.quote(result.version)}\n"
+        f"F5_HITO={result.hito}"
+    )
+    if args.stage and not args.dry_run:
+        _stage(paths, args.include_path, [result.ticket, result.version])
+    return 0
+
+
+def cmd_backfill(args: argparse.Namespace) -> int:
+    paths = RepoPaths.from_root(
+        Path(args.root), manifest=Path(args.manifest), eval_log=Path(args.eval_log)
+    )
+    if args.collect_denominators:
+        collect_backfill_denominators(paths.root, paths.manifest)
+        if args.collect_only:
+            return 0
+    manifest = load_manifest(paths.manifest)
+    metrics = read_eval_log(paths.eval_log) if paths.eval_log.exists() else None
+    denominator = collect_denominator(paths.root) if metrics else None
+    if metrics and denominator:
+        validate_eval(metrics, denominator)
+    result = apply_backfill(
+        paths,
+        manifest=manifest,
+        metrics=metrics,
+        denominator=denominator,
+        date_str=args.date or _dt.date.today().isoformat(),
+        dry_run=args.dry_run,
+    )
+    print(result.diff or "Sin cambios.")
+    print(f"Backfill {result.version}: hitos {result.hito_start}–{result.hito_end}")
+    if args.stage and not args.dry_run:
+        _stage(paths, [], [], extra=[paths.manifest])
+    return 0
+
+
+def _stage(
+    paths: RepoPaths,
+    include_paths: Sequence[str],
+    result: Sequence[str],
+    extra: Sequence[Path] = (),
+) -> None:
+    files = [paths.doc, paths.state, paths.roadmap, *extra]
+    files.extend(Path(item) for item in include_paths)
+    _run_git(paths.root, "add", *[str(path) for path in files])
+    check = _run_git(paths.root, "diff", "--cached", "--check", check=False)
+    if check.returncode != 0:
+        raise F5Error(
+            "`git diff --cached --check` encontró problemas:\n" + check.stdout + check.stderr
+        )
+    print("Staged: " + ", ".join(str(path) for path in files))
+    if result:
+        env_lines = [
+            f"F5_TICKET={shlex.quote(result[0])}",
+            f"F5_VERSION={shlex.quote(result[1])}",
+        ]
+        _write_text(paths.result_env, "\n".join(env_lines) + "\n")
+        print(f"Resultado F5 en {paths.result_env}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Sincronización documental determinista de F5."
+    )
+    parser.add_argument("--root", default=".", help="Raíz del repositorio (default: .)")
+    parser.add_argument(
+        "--manifest", default=str(DEFAULT_MANIFEST_REL), help="Ruta del manifest de backfill"
+    )
+    parser.add_argument(
+        "--eval-log", default=str(DEFAULT_EVAL_LOG_REL), help="Log de `npx agent-cli eval`"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    check = sub.add_parser("check", help="Valida numeración, versiones y manifest")
+    check.set_defaults(func=cmd_check)
+
+    reconcile = sub.add_parser("reconcile", help="Sincroniza STATE/ROADMAP con el doc")
+    reconcile.add_argument("--to", required=True, help="Versión objetivo, p.ej. v10.78.10")
+    reconcile.add_argument("--note", default="backfill v10.78.1–v10.78.10")
+    reconcile.add_argument("--date", default=None)
+    reconcile.add_argument("--dry-run", action="store_true")
+    reconcile.add_argument("--stage", action="store_true")
+    reconcile.set_defaults(func=cmd_reconcile)
+
+    certify = sub.add_parser("certify", help="Certifica un commit y escribe el hito")
+    certify.add_argument("--commit", required=True, help="SHA del commit certificado")
+    certify.add_argument("--next", default="Pendiente de definición.", help="Texto para **Next:**")
+    certify.add_argument("--date", default=None)
+    certify.add_argument("--denominator", default=None)
+    certify.add_argument("--c4-status", default=None)
+    certify.add_argument(
+        "--allow-dirty-path",
+        action="append",
+        default=[],
+        help="Ruta preexistente que F5 debe ignorar (repetible)",
+    )
+    certify.add_argument(
+        "--include-path",
+        action="append",
+        default=[],
+        help="Ruta de código a stagear (repetible; nunca `git add app/`)",
+    )
+    certify.add_argument("--dry-run", action="store_true")
+    certify.add_argument("--stage", action="store_true")
+    certify.set_defaults(func=cmd_certify)
+
+    backfill = sub.add_parser("backfill", help="Inserta hitos históricos sin bump")
+    backfill.add_argument("--date", default=None)
+    backfill.add_argument("--collect-denominators", action="store_true")
+    backfill.add_argument("--collect-only", action="store_true")
+    backfill.add_argument("--dry-run", action="store_true")
+    backfill.add_argument("--stage", action="store_true")
+    backfill.set_defaults(func=cmd_backfill)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)  # type: ignore[no-any-return]
+    except F5Error as exc:
+        print(f"F5 ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
