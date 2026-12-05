@@ -17,7 +17,7 @@ from app.utils.json_processor import clean_json_voorhees
 from app.core.exceptions import HabeasDataBypassInterrupt
 from app.services.credit_faq_taxonomy import is_abstract_credit_faq, classify_credit_turn, TurnIntent
 from app.services.faq_service import get_faq_answer, get_location_info
-from app.services.scoring_service import is_gas_affirmative
+from app.services.scoring_service import is_gas_affirmative, scoring_service
 from app.services.financial_service import SIMULATION_ENTITY
 from app.services import credit_term
 from app.services import paso1_gate
@@ -3494,20 +3494,82 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         }
                                     else:
                                         # Legacy call to evaluate_profile (keeps tests/mocks passing perfectly)
+                                        # [BOT-BUILD-CIERRE-RUTA-LEGACY-H1] Capa B: el gas
+                                        # debe resolverse con el mismo fallback CRM que la
+                                        # rama ScoringService; de lo contrario R3/R4 y el
+                                        # score pueden divergir cuando el LLM omite el dato.
+                                        tiene_gas_val = (
+                                            f_args.get("tiene_gas_natural", False)
+                                            or (prospect_data or {}).get("tiene_gas_natural", False)
+                                        )
                                         res = self.motor_financiero.evaluate_profile(
                                             ocupacion_y_contrato=f_args.get("ocupacion_y_contrato", ""),
                                             contrato=f_args.get("contrato") or (prospect_data or {}).get("contrato", ""),
                                             ingresos_demostrables=(
                                                 f_args.get("ingresos_demostrables")
-                                                or f_args.get("ingresos_mensuales", "")
+                                                or f_args.get("ingresos_mensuales")
+                                                or (prospect_data or {}).get("ingresos_mensuales", "")
                                             ),
                                             historial_datacredito=f_args.get("historial_datacredito", ""),
                                             mora_y_paz_salvo=f_args.get("mora_y_paz_salvo", ""),
                                             gastos_vivienda=f_args.get("gastos_vivienda", ""),
-                                            tiene_gas_natural=f_args.get("tiene_gas_natural", False),
+                                            tiene_gas_natural=tiene_gas_val,
                                             plan_celular=f_args.get("plan_celular", "No"),
                                             entidad=f_args.get("entidad"),
                                             reportes=f_args.get("reportes")
+                                        )
+
+                                        # [BOT-BUILD-CIERRE-RUTA-LEGACY-H1] Capa B: el motor
+                                        # legacy puede no exponer cierre_ruta. Resolverlo con el
+                                        # SSOT y fail-closed a R2 si no es determinable. El else
+                                        # R1 de la selección de copy queda reservado a ruta 1.
+                                        cierre_ruta = res.get("cierre_ruta")
+                                        route_source = "motor"
+                                        if cierre_ruta not in (1, 2, 3, 4):
+                                            score_val = res.get("score")
+                                            if (
+                                                isinstance(score_val, (int, float))
+                                                and not isinstance(score_val, bool)
+                                            ):
+                                                try:
+                                                    cierre_ruta = scoring_service.resolve_cierre_route(
+                                                        int(score_val), tiene_gas_val
+                                                    )
+                                                    route_source = "ssot"
+                                                except Exception:
+                                                    logger.exception(
+                                                        "[CIERRE-RUTA-LEGACY-H1] Fallo resolviendo "
+                                                        "la ruta; fail-closed R2."
+                                                    )
+                                                    cierre_ruta = 2
+                                                    route_source = "fail_closed"
+                                            else:
+                                                logger.warning(
+                                                    "[CIERRE-RUTA-LEGACY-H1] score no numérico "
+                                                    "(%r); fail-closed R2.",
+                                                    score_val,
+                                                )
+                                                cierre_ruta = 2
+                                                route_source = "fail_closed"
+                                            # [BOT-BUILD-CIERRE-RUTA-LEGACY-H1] H-1: el SSOT
+                                            # también debe validarse. Un retorno fuera de 1-4
+                                            # sin excepción no puede caer al else R1.
+                                            if cierre_ruta not in (1, 2, 3, 4):
+                                                logger.warning(
+                                                    "[CIERRE-RUTA-LEGACY-H1] SSOT devolvió ruta "
+                                                    "inválida (%r); fail-closed R2.",
+                                                    cierre_ruta,
+                                                )
+                                                cierre_ruta = 2
+                                                route_source = "fail_closed"
+                                            res["cierre_ruta"] = cierre_ruta
+                                        logger.info(
+                                            "[CIERRE-RUTA-LEGACY-H1] score=%r gas=%r "
+                                            "cierre_ruta=%s source=%s",
+                                            res.get("score"),
+                                            tiene_gas_val,
+                                            cierre_ruta,
+                                            route_source,
                                         )
 
                                     # [AUD-SCORE-PERSIST-001] Mark the verbatim score for atomic

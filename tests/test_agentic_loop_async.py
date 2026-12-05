@@ -155,6 +155,8 @@ def _build_financial_service_empty_config():
         "requires_aval": False,
         "is_fallback": False,
     }
+    # [BOT-BUILD-CIERRE-RUTA-LEGACY-H1] Contrato explícito de ruta: 620 → R2.
+    mock_scoring.resolve_cierre_route.return_value = 2
 
     svc._config_service = mock_config
     svc._scoring_service = mock_scoring
@@ -197,6 +199,8 @@ def _build_financial_service_partners_exception():
         "requires_aval": True,
         "is_fallback": False,
     }
+    # [BOT-BUILD-CIERRE-RUTA-LEGACY-H1] Contrato explícito de ruta: 580 → R2.
+    mock_scoring.resolve_cierre_route.return_value = 2
 
     svc._config_service = mock_config
     svc._scoring_service = mock_scoring

@@ -701,7 +701,25 @@ class FinancialService:
             historial_datacredito=datacredito,
             mora_y_paz_salvo=data.get("mora_y_paz_salvo", "")
         )
-        
+
+        # [BOT-BUILD-CIERRE-RUTA-LEGACY-H1] Capa A: el motor legacy debe exponer
+        # la ruta canónica de cierre (4 rutas), no solo la estrategia histórica.
+        # `determine_strategy` devuelve BANCO para score >= 700, pero la doctrina
+        # de cierre manda R2 para 500-749. La ruta se resuelve con el SSOT y se
+        # agrega al contrato sin alterar strategy/entity/link_url.
+        gas_raw = data.get("tiene_gas_natural", data.get("has_gas_natural", False))
+        try:
+            cierre_ruta = self._scoring_service.resolve_cierre_route(score, gas_raw)
+            if cierre_ruta not in (1, 2, 3, 4):
+                cierre_ruta = None
+        except Exception:
+            logger.exception(
+                "[CIERRE-RUTA-LEGACY-H1] Fallo resolviendo cierre_ruta en "
+                "evaluate_profile; se devuelve None (la rama legacy de ai_brain "
+                "hará fail-closed a R2)."
+            )
+            cierre_ruta = None
+
         # [BOT-ARQ-E2E-095] Blindaje de partners: si Firestore devuelve {} o falla,
         # se registra traza forense y se usa fallback '#' para no colapsar el runtime.
         link_url = "#"
@@ -744,8 +762,19 @@ class FinancialService:
             "explanation": f"Basado en tu perfil (Score: {score}), la mejor opción es {strategy_info.get('entity', 'N/A')}.",
             "entidad": entidad,
             "reportes": reportes,
+            "cierre_ruta": cierre_ruta,
             "ponytail_score": ponytail_score_val
         }
+
+    def resolve_cierre_route(self, score: int, tiene_gas_natural: Any = False) -> int:
+        """
+        [BOT-BUILD-CIERRE-RUTA-LEGACY-H1] Delegación al SSOT de rutas de cierre.
+
+        La rama legacy de ai_brain usa este método para resolver la ruta cuando
+        el motor no la expone (mocks o contratos antiguos). La fuente de verdad
+        sigue siendo ScoringService.resolve_cierre_route.
+        """
+        return self._scoring_service.resolve_cierre_route(score, tiene_gas_natural)
 
     # Alias for legacy compatibility
     evaluar_perfil = evaluate_profile

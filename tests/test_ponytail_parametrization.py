@@ -192,6 +192,8 @@ class TestPonytailEvaluateProfile:
                 "requires_aval": False,
                 "is_fallback": False
             }
+            # [BOT-BUILD-CIERRE-RUTA-LEGACY-H1] Contrato explícito: 85 sin gas → R4.
+            mock_scoring.resolve_cierre_route.return_value = 4
             
             with patch.object(fs, '_config_service') as mock_config:
                 mock_config.get_partners_config.return_value = {"link_brilla": "https://example.com"}

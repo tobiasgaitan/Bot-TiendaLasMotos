@@ -378,6 +378,8 @@ def test_pin_14_financial_service_forward_contrato():
     assert result["score"] == 825
     assert result["strategy"] == "BANCO"
     assert result["entity"] == "Banco de Bogotá"
+    # [BOT-BUILD-CIERRE-RUTA-LEGACY-H1] 825 cierra en R1 (Banco).
+    assert result["cierre_ruta"] == 1
 
 
 @pytest.mark.asyncio

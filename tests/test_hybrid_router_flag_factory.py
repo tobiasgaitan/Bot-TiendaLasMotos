@@ -81,7 +81,12 @@ _C4_PINNED_HASHES: dict[str, str] = {
     # limpieza L2 del flag al inicio de `pensar_respuesta`, exclusión de claves
     # internas `_` en el prompt y exención de la directiva anti-crédito cuando
     # el gate autoriza el PASO 2 same-turn.
-    "app/services/ai_brain.py": "a35163accb0677a778ecd6edc13e6cc75530d9fb3bdc00e964c87736d328d7dc",
+    # [BOT-BUILD-CIERRE-RUTA-LEGACY-H1] Re-pin bajo la orden literal C4 del
+    # ticket: la rama legacy de `calculate_credit_score` pasa gas con fallback
+    # al CRM, alinea ingresos y resuelve/valida `cierre_ruta` con el SSOT
+    # (fail-closed a R2, incluida la re-validación del retorno del SSOT).
+    # Sin cambios en prompts.py ni personality.json.
+    "app/services/ai_brain.py": "ee90ec0c28005a1d5176bc94f3ac83d9b73a160ba17242c3f39bfa17afddad8b",
     "app/core/prompts.py": "46e8d92ea80df1634231c90f064772ce4214531ce43ab3cf1441640188628b20",
     "app/core/personality.json": "fb804dd205cd0b277f38304262aa41d54acfb3fdf56ba90de8096157473c7995",
 }
