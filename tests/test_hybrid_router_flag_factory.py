@@ -76,7 +76,12 @@ _C4_PINNED_HASHES: dict[str, str] = {
     # ticket: resolvedor único de inicial, simulación PASO 3 con Brilla + monto
     # (no 0), copy con Inicial/Plazo, plantilla PASO 3 sin "24 meses" estático
     # ni inicial porcentual, y routing_hint post-tool.
-    "app/services/ai_brain.py": "ff983d63d145e9ec7ab3772993618e88b9787d1890dd79f46581f59ef0649821",
+    # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184] Re-pin bajo la orden
+    # literal C4 del ticket: propagación de `credit_exception` al RoutingHint,
+    # limpieza L2 del flag al inicio de `pensar_respuesta`, exclusión de claves
+    # internas `_` en el prompt y exención de la directiva anti-crédito cuando
+    # el gate autoriza el PASO 2 same-turn.
+    "app/services/ai_brain.py": "a35163accb0677a778ecd6edc13e6cc75530d9fb3bdc00e964c87736d328d7dc",
     "app/core/prompts.py": "46e8d92ea80df1634231c90f064772ce4214531ce43ab3cf1441640188628b20",
     "app/core/personality.json": "fb804dd205cd0b277f38304262aa41d54acfb3fdf56ba90de8096157473c7995",
 }

@@ -69,6 +69,9 @@ class RoutingDecision:
     captured_count: int
     siguiente_pendiente: Optional[str]
     fase: Optional[str]
+    # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184] Espejo del flag del gate.
+    # Exime el backstop MATRIZ y hace visible el turno de PASO 2 same-turn.
+    credit_exception: bool = False
 
 
 @dataclass(frozen=True)
@@ -89,6 +92,10 @@ class RoutingHint:
     post_credit_tool: bool = False
     provider: Optional[str] = None
     reason: Optional[str] = None
+    # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184] El gate de PASO 1 marca
+    # este turno como excepción de crédito en primer contacto. El router lo usa
+    # para forzar PASO 2 (simulación ciega) y eximir el backstop MATRIZ.
+    credit_exception: bool = False
 
 
 @dataclass(frozen=True)
@@ -207,6 +214,9 @@ def route_by_context(
     routing_hint: Optional[RoutingHint] = None,
 ) -> RoutingDecision:
     """Decide proveedor según contenido/config. Nunca falla abierto: excepciones → Gemini."""
+    # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184] La excepción de crédito
+    # viaja en el hint (no en `contents`): el tool loop no recibe checklist.
+    credit_exception = bool(routing_hint and routing_hint.credit_exception)
     try:
         state = _parse_profiling_state(contents)
 
@@ -239,6 +249,7 @@ def route_by_context(
                     captured_count=state.captured_count,
                     siguiente_pendiente=state.siguiente_pendiente,
                     fase=state.fase,
+                    credit_exception=credit_exception,
                 )
             if routing_hint.provider:
                 return RoutingDecision(
@@ -247,7 +258,22 @@ def route_by_context(
                     captured_count=state.captured_count,
                     siguiente_pendiente=state.siguiente_pendiente,
                     fase=state.fase,
+                    credit_exception=credit_exception,
                 )
+
+        # R8: EXCEPCIÓN DE CRÉDITO EN PRIMER CONTACTO (PASO 2 same-turn).
+        # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184] La autoridad es el
+        # flag del gate: gana sobre la MATRIZ (captured_count/siguiente) y sobre
+        # el cierre de fase. Los overrides explícitos del caller ya retornaron.
+        if credit_exception:
+            return RoutingDecision(
+                provider="gemini",
+                reason="simulacion_ciega_paso2",
+                captured_count=state.captured_count,
+                siguiente_pendiente=state.siguiente_pendiente,
+                fase=state.fase,
+                credit_exception=True,
+            )
 
         # R1: CIERRE DE FASE (matriz completa).
         if state.siguiente_pendiente == "COMPLETO":
@@ -257,6 +283,7 @@ def route_by_context(
                 captured_count=state.captured_count,
                 siguiente_pendiente=state.siguiente_pendiente,
                 fase=state.fase,
+                credit_exception=credit_exception,
             )
 
         # R2/R3: MATRIZ de perfilamiento.
@@ -268,6 +295,7 @@ def route_by_context(
                     captured_count=state.captured_count,
                     siguiente_pendiente=state.siguiente_pendiente,
                     fase=state.fase,
+                    credit_exception=credit_exception,
                 )
             return RoutingDecision(
                 provider="deepseek",
@@ -275,6 +303,7 @@ def route_by_context(
                 captured_count=state.captured_count,
                 siguiente_pendiente=state.siguiente_pendiente,
                 fase=state.fase,
+                credit_exception=credit_exception,
             )
 
         # R4: PHASE_2 / simulación ciega (calculate_credit_score).
@@ -285,6 +314,7 @@ def route_by_context(
                 captured_count=state.captured_count,
                 siguiente_pendiente=state.siguiente_pendiente,
                 fase=state.fase,
+                credit_exception=credit_exception,
             )
 
         # R5: P1 catálogo.
@@ -296,6 +326,7 @@ def route_by_context(
                 captured_count=state.captured_count,
                 siguiente_pendiente=state.siguiente_pendiente,
                 fase=state.fase,
+                credit_exception=credit_exception,
             )
 
         # R6: FAQ / locations. El toolset debe ser FAQ EXPLÍCITO: un set vacío
@@ -307,6 +338,7 @@ def route_by_context(
                 captured_count=state.captured_count,
                 siguiente_pendiente=state.siguiente_pendiente,
                 fase=state.fase,
+                credit_exception=credit_exception,
             )
 
         # R7: default conservador.
@@ -316,6 +348,7 @@ def route_by_context(
             captured_count=state.captured_count,
             siguiente_pendiente=state.siguiente_pendiente,
             fase=state.fase,
+            credit_exception=credit_exception,
         )
     except Exception:
         logger.exception("🚨 [HYBRID ROUTER] Error en route_by_context; fallback a Gemini")
@@ -325,6 +358,7 @@ def route_by_context(
             captured_count=-1,
             siguiente_pendiente=None,
             fase=None,
+            credit_exception=credit_exception,
         )
 
 
@@ -353,6 +387,12 @@ def _has_premature_credit_tool(tool_calls: List[Dict[str, Any]], siguiente: Opti
 
 def _is_matrix_context(decision: RoutingDecision) -> bool:
     """True solo si la llamada pertenece al núcleo MATRIZ (profiling/frontera/cierre)."""
+    # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184] El turno de excepción y
+    # PASO 2 (Habeas) no son MATRIZ: la simulación ciega es legítima allí.
+    if decision.credit_exception:
+        return False
+    if decision.fase == "PHASE_2_HABEAS_DATA":
+        return False
     if decision.fase == "PHASE_3_CREDIT_PROFILING":
         return True
     if decision.captured_count > 0:
@@ -365,17 +405,26 @@ def _should_backstop(
     shim: _ResponseShim,
 ) -> Tuple[bool, str]:
     """Evalúa si la respuesta requiere re-enrute o red determinista."""
+    # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184] El gate ya autorizó el
+    # PASO 2 same-turn: ni el tool-call ni la pregunta de cierre deben ser
+    # reemplazados por la red determinista MATRIZ.
+    if decision.credit_exception:
+        return False, ""
+
     text = shim.text
     tool_calls = shim._tool_calls if hasattr(shim, "_tool_calls") else []
 
-    # CERO_TOOL_PREMATURO solo dentro del contexto MATRIZ; PASO 1/PASO 2 quedan fuera de alcance.
-    if _is_matrix_context(decision) and _has_premature_credit_tool(tool_calls, decision.siguiente_pendiente):
-        return True, "backstop_tool_prematuro"
+    # Los dos backstops viven DENTRO del contexto MATRIZ; PASO 1/PASO 2 quedan
+    # fuera de alcance (antes la desviación de orden se evaluaba en cualquier
+    # fase y reemplazaba preguntas legítimas de PASO 2).
+    if _is_matrix_context(decision):
+        if _has_premature_credit_tool(tool_calls, decision.siguiente_pendiente):
+            return True, "backstop_tool_prematuro"
 
-    if decision.siguiente_pendiente and decision.siguiente_pendiente != "COMPLETO":
-        q_count = _count_questions(text)
-        if q_count == 1 and not _matches_expected_field(text, decision.siguiente_pendiente):
-            return True, "backstop_desviacion_orden"
+        if decision.siguiente_pendiente and decision.siguiente_pendiente != "COMPLETO":
+            q_count = _count_questions(text)
+            if q_count == 1 and not _matches_expected_field(text, decision.siguiente_pendiente):
+                return True, "backstop_desviacion_orden"
 
     return False, ""
 
@@ -486,6 +535,11 @@ def _apply_backstop_sync(
 ) -> _ResponseShim:
     """Guard post-respuesta síncrono; máximo 1 re-enrute a Gemini."""
     backstop, reason = _should_backstop(decision, shim)
+    if decision.credit_exception:
+        logger.info(
+            "⏭️ [HYBRID PASO2] backstop_exempt reason=credit_exception fase=%s",
+            decision.fase,
+        )
     if not backstop:
         return shim
 
@@ -549,6 +603,11 @@ async def _apply_backstop_async(
 ) -> _ResponseShim:
     """Guard post-respuesta asíncrono; máximo 1 re-enrute a Gemini."""
     backstop, reason = _should_backstop(decision, shim)
+    if decision.credit_exception:
+        logger.info(
+            "⏭️ [HYBRID PASO2] backstop_exempt reason=credit_exception fase=%s",
+            decision.fase,
+        )
     if not backstop:
         return shim
 
@@ -610,12 +669,13 @@ class _HybridModelsSync:
     ) -> _ResponseShim:
         decision = route_by_context(contents, config)
         logger.info(
-            "🔀 [HYBRID ROUTE] provider=%s reason=%s captured_count=%s siguiente=%s fase=%s",
+            "🔀 [HYBRID ROUTE] provider=%s reason=%s captured_count=%s siguiente=%s fase=%s credit_exception=%s",
             decision.provider,
             decision.reason,
             decision.captured_count,
             decision.siguiente_pendiente,
             decision.fase,
+            decision.credit_exception,
         )
 
         try:
@@ -662,12 +722,13 @@ class _HybridAioModels:
     ) -> _ResponseShim:
         decision = route_by_context(contents, config)
         logger.info(
-            "🔀 [HYBRID ROUTE ASYNC] provider=%s reason=%s captured_count=%s siguiente=%s fase=%s",
+            "🔀 [HYBRID ROUTE ASYNC] provider=%s reason=%s captured_count=%s siguiente=%s fase=%s credit_exception=%s",
             decision.provider,
             decision.reason,
             decision.captured_count,
             decision.siguiente_pendiente,
             decision.fase,
+            decision.credit_exception,
         )
 
         try:
@@ -720,12 +781,13 @@ class HybridAioChat(DualProviderChat):
 
         decision = route_by_context(contents, config, routing_hint=routing_hint)
         logger.info(
-            "🔀 [HYBRID ROUTE ASYNC] provider=%s reason=%s captured_count=%s siguiente=%s fase=%s",
+            "🔀 [HYBRID ROUTE ASYNC] provider=%s reason=%s captured_count=%s siguiente=%s fase=%s credit_exception=%s",
             decision.provider,
             decision.reason,
             decision.captured_count,
             decision.siguiente_pendiente,
             decision.fase,
+            decision.credit_exception,
         )
 
         try:

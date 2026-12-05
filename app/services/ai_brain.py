@@ -800,6 +800,9 @@ class CerebroIA:
             siguiente_pendiente=siguiente,
             term_request_known=term_request_known,
             post_credit_tool=post_credit_tool,
+            # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184] Puente mínimo
+            # prospect → contrato del router; el flag lo sigue gobernando el gate.
+            credit_exception=bool((prospect_data or {}).get("_paso1_credit_exception")),
         )
 
     def _get_pending_funnel_question(self, phase: str, prospect_data: Optional[Dict[str, Any]]) -> str:
@@ -1275,9 +1278,11 @@ La FAQ no avanza el embudo. {one_shot}
         if not prospect_data:
             return "PHASE_1_PROFILING"
 
-        # [BOT-BUILD-FIRSTMSG-FALLBACK-103] El flag de excepción es efímero:
-        # se recalcula en cada turno y nunca debe filtrarse desde el anterior.
-        prospect_data.pop("_paso1_credit_exception", None)
+        # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184 / L2] El flag de
+        # excepción se limpia UNA vez por turno en `pensar_respuesta`, antes de
+        # esta evaluación. Antes se hacía `pop` aquí, pero esta función también
+        # se invoca desde `_create_tools` y podía borrar el flag entre el gate y
+        # la construcción del `RoutingHint`.
 
         # --- BLOQUEO PROTOCOLO COMPETENCIA (Directiva 2026) ---
         # Bloqueamos el avance a fase legal si la moto es de la competencia.
@@ -1512,6 +1517,12 @@ La FAQ no avanza el embudo. {one_shot}
         start_pcc = time.monotonic()
         forced_instruction = None
         forced_temp = None
+        # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184 / L2] El flag de
+        # excepción es efímero y de turno: se limpia aquí, una sola vez, antes
+        # de cualquier evaluación de fase. `_determine_funnel_phase` se invoca
+        # de nuevo en `_create_tools` y ya no debe borrarlo.
+        if prospect_data is not None:
+            prospect_data.pop("_paso1_credit_exception", None)
         turn_phase = self._determine_funnel_phase(prospect_data, history, count_block=True, texto=texto)
 
         # [BOT-PONYTAIL-200] Defensive initialization of parallel Ponytail state
@@ -2406,8 +2417,12 @@ REGLAS ESTRICTAS DE USO:
                 prospect_xml = ""
                 captured_data_xml = ""
                 if prospect_data and prospect_data.get("exists"):
-                    prospect_xml = "\n".join([f"    <{k}>{v}</{k}>" for k,v in prospect_data.items() if v and k not in ['exists', 'summary']])
-                    captured_fields = [k for k, v in prospect_data.items() if v and k not in ['exists', 'summary', 'ai_summary']]
+                    # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184] Las claves
+                    # internas (`_paso1_credit_exception`, `_catalog_top_*`,
+                    # `_credit_tool_rejected_this_turn`) son estado de control:
+                    # nunca deben filtrarse al prompt del LLM.
+                    prospect_xml = "\n".join([f"    <{k}>{v}</{k}>" for k,v in prospect_data.items() if v and not k.startswith('_') and k not in ['exists', 'summary']])
+                    captured_fields = [k for k, v in prospect_data.items() if v and not k.startswith('_') and k not in ['exists', 'summary', 'ai_summary']]
                     if captured_fields:
                         captured_data_xml = f"\n<datos_ya_capturados>\n" + "\n".join([f"  <{k}>{prospect_data[k]}</{k}>" for k in captured_fields]) + "\n</datos_ya_capturados>"
 
@@ -3260,7 +3275,11 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                 # neutraliza el dead-lock en el turno actual; PASO 2 sigue vivo para turnos
                                 # siguientes (fase ≥ PHASE_2 con moto canónica).
                                 _credit_keywords = _CREDIT_TURN_KEYWORDS
-                                if phase == "PHASE_1_PROFILING" and any(kw in str(texto).lower() for kw in _credit_keywords):
+                                if (
+                                    phase == "PHASE_1_PROFILING"
+                                    and not credit_exception
+                                    and any(kw in str(texto).lower() for kw in _credit_keywords)
+                                ):
                                     search_results += (
                                         "\n\n[DIRECTRIZ DE TURNO — MÁXIMA PRIORIDAD: completa ÚNICAMENTE el PASO 1 "
                                         "en ESTA respuesta: saludo (si aplica), ⭐ TOP RESULT, precio ($), imagen "

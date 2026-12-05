@@ -345,6 +345,60 @@ def test_12_noncredit_first_message_keeps_104_n_plus_one():
     assert phase_after_receipt == "PHASE_2_HABEAS_DATA"
 
 
+# ── Router híbrido: hint de excepción (184) ──────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_13_routing_hint_carries_credit_exception():
+    brain = _brain()
+    prospect = _prospect()
+    captured = {}
+
+    async def mock_gemini(*args, **kwargs):
+        captured["routing_hint"] = kwargs.get("routing_hint")
+        return _tool_response("calculate_credit_score")
+
+    with patch.object(brain, "_call_gemini_with_retry_async", side_effect=mock_gemini), \
+         patch("app.services.ai_brain.LANGFUSE_AVAILABLE", False), \
+         patch("app.services.ai_brain.SDK_AVAILABLE", True):
+        with pytest.raises(HabeasDataBypassInterrupt):
+            await brain.pensar_respuesta(
+                "Hola, quiero cotizar la Victory New Life a crédito",
+                prospect_data=prospect,
+                history=[],
+            )
+
+    hint = captured["routing_hint"]
+    assert hint is not None
+    assert hint.credit_exception is True
+    # L2: el flag sobrevive a la re-evaluación de fase de _create_tools.
+    assert prospect.get("_paso1_credit_exception") is True
+
+
+@pytest.mark.asyncio
+async def test_14_internal_credit_exception_flag_not_leaked_to_prompt():
+    brain = _brain()
+    prospect = _prospect()
+    captured = {}
+
+    async def mock_gemini(*args, **kwargs):
+        captured["prompt"] = args[1] if len(args) > 1 else ""
+        return _tool_response("calculate_credit_score")
+
+    with patch.object(brain, "_call_gemini_with_retry_async", side_effect=mock_gemini), \
+         patch("app.services.ai_brain.LANGFUSE_AVAILABLE", False), \
+         patch("app.services.ai_brain.SDK_AVAILABLE", True):
+        with pytest.raises(HabeasDataBypassInterrupt):
+            await brain.pensar_respuesta(
+                "Hola, quiero cotizar la Victory New Life a crédito",
+                prospect_data=prospect,
+                history=[],
+            )
+
+    assert "_paso1_credit_exception" not in captured["prompt"]
+    assert "_catalog_top_name" not in captured["prompt"]
+
+
 # ── Router híbrido: ids de tool calls ────────────────────────────────────────
 
 

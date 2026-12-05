@@ -757,17 +757,29 @@ def verify_paso2_session(
     backstop_entries = query_cloud_logging(
         service_name, project, start, end, "[HYBRID BACKSTOP ASYNC]", limit=100
     )
-    premature_none = 0
+    premature = 0
+    other_backstops = 0
     for entry in backstop_entries:
         text = (entry.get("textPayload") or "") + (entry.get("jsonPayload", {}).get("message") or "")
         m = HYBRID_BACKSTOP_RE.search(text)
         if not m:
             continue
-        reason, captured, siguiente, _depth = m.groups()
-        if reason == "backstop_tool_prematuro" and captured in ("0", "-1") and (not siguiente or siguiente == "None"):
-            premature_none += 1
-    if premature_none:
-        errors.append(f"backstop_tool_prematuro stripó {premature_none} llamada(s) PASO 2 (captured=0/None)")
+        reason, _captured, _siguiente, _depth = m.groups()
+        # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184] La sesión
+        # `paso2_cuota` es de un solo turno: CUALQUIER strip de
+        # calculate_credit_score es un fallo. Antes solo se contaba
+        # siguiente=None/"" y se ocultaba el caso real de la excepción de
+        # crédito: captured=0 con siguiente="Ocupación".
+        if reason == "backstop_tool_prematuro":
+            premature += 1
+        else:
+            other_backstops += 1
+    if premature:
+        errors.append(f"backstop_tool_prematuro stripó {premature} llamada(s) PASO 2")
+    if other_backstops:
+        errors.append(
+            f"{other_backstops} backstop(s) ajenos a PASO 2 reemplazaron la respuesta en la ventana"
+        )
 
     # Bug B: la simulación ciega de PASO 2 no persiste score_resultado; verificamos el egreso real.
     phone_entries = query_cloud_logging(service_name, project, start, end, phone, limit=200)

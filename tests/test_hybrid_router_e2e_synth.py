@@ -689,12 +689,16 @@ class TestLoggingZsf:
         _drive_matrix_loop(router)
 
         for r in _hybrid_route_records(caplog):
-            provider, reason, captured_count, siguiente, fase = r.args
+            # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184] `credit_exception`
+            # se anexa al final del log; las aserciones posicionales 0-4 no
+            # cambian.
+            provider, reason, captured_count, siguiente, fase = r.args[:5]
             assert provider in {"deepseek", "gemini"}
             assert isinstance(reason, str) and reason
             assert isinstance(captured_count, int)
             assert isinstance(siguiente, str)
             assert fase == "PHASE_3_CREDIT_PROFILING"
+            assert r.args[5] is False
 
     def test_backstop_logs_sin_pii(self, caplog: pytest.LogCaptureFixture) -> None:
         caplog.set_level(logging.INFO, logger="app.services.hybrid_llm_router")
