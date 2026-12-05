@@ -18,6 +18,18 @@ from app.services.llm_client_service import get_shared_llm_client, get_active_mo
 
 logger = logging.getLogger(__name__)
 
+# [BOT-PLAN-C6-ROUTE-COPY-001] Matchers mínimos aprobados de entidad financiera.
+# R-A: "banco" y el dominio canónico "bancodebogota" (sin "bancos" ni "Bancolombia").
+# R-B: "Brilla de Gases" o una recomendación contextual de Brilla; evita el
+# falso positivo del verbo ("la moto brilla").
+BANCO_ENTITY_RE = re.compile(r"\b(?:banco|bancodebogota)\b", re.IGNORECASE)
+
+BRILLA_ENTITY_RE = re.compile(
+    r"(?i)(?:brilla\s+de\s+gases|"
+    r"(?:cr[eé]dito|financiaci[oó]n|cupo|tramitar|recomiendo|aliad[oa])"
+    r"[^.\n]{0,20}\bbrilla\b)"
+)
+
 # Use the new unified google-genai SDK for semantic auditing
 try:
     from google import genai
@@ -85,6 +97,14 @@ class JudgeService:
         if not paso3_ok:
             return False, f"C10_PASO3_CONTRACT: {paso3_err}"
 
+        # --- GATE DE ENTIDAD Y RUTA (C6 + C7) ---
+        # [BOT-PLAN-C6-ROUTE-COPY-001] Se evalúa SIEMPRE, antes del bypass FAQ.
+        # El bypass solo puede omitir criterios de formato/catálogo (C1/C9/C5/C4);
+        # nunca la coherencia entre la entidad recomendada y la ruta determinista.
+        entity_ok, entity_err = self._check_entity_route_gate(ai_response, prospect_data)
+        if not entity_ok:
+            return False, entity_err
+
         # --- FAQ BYPASS GATE (BOT-BRAIN-FAQ-ROOT-CAUSE-HUNT-147) ---
         # Si run_checker ya determinó semánticamente que esta es una FAQ pura (sin intención
         # de catálogo ni moto_interest en CRM), cortocircuitamos C1 y C9 antes de evaluar.
@@ -92,7 +112,7 @@ class JudgeService:
         # falsos positivos en FAQs ("soporte" → "Sport", "requisitos" → avance de crédito).
         if is_faq_bypass:
             logger.info("✅ [JUDGE] FAQ bypass activo: omitiendo C1_VISUAL_LOCK y C9_CITY_MISSING.")
-            # C3, C2, C6, C7, C8 siguen activos para seguridad de datos y compliance.
+            # C3, C2 y C8 siguen activos dentro del bypass; C6/C7 ya se evaluaron antes.
             habeas_accepted_bypass = prospect_data.get("habeas_data_accepted", False)
             if not habeas_accepted_bypass and self._is_profiling_attempt(ai_response):
                 _phone = prospect_data.get("phone") or prospect_data.get("id", "unknown") if prospect_data else "unknown"
@@ -150,17 +170,7 @@ class JudgeService:
         if not parity_ok:
             return False, f"C2_FINANCIAL_PARITY: {parity_err}"
 
-        # --- CRITERIO 6: Scoring Accuracy (Logic) ---
-        # Check if recommended entity matches score.
-        scoring_ok, scoring_err = self._check_scoring_consistency(ai_response, prospect_data)
-        if not scoring_ok:
-            return False, f"C6_SCORING_INCONSISTENCY: {scoring_err}"
-
-        # --- CRITERIO 7: Brilla Protocol (Logic) ---
-        # If Brilla, must ask for ID + Gas.
-        if "Brilla" in ai_response and not ("cédula" in ai_response.lower() and "gas" in ai_response.lower()):
-            if "Crédito Brilla" in ai_response or "financiación Brilla" in ai_response:
-                return False, "C7_BRILLA_PROTOCOL: Falta solicitar Cédula y Recibos de Gas para Brilla."
+        # C6 y C7 ya se evaluaron en _check_entity_route_gate, antes del bypass FAQ.
 
         # --- CRITERIO 8: Conversion Path (Link check) ---
         # Verify links match SSOT and authorized domains.
@@ -446,6 +456,13 @@ class JudgeService:
         if not isinstance(prospect_data, dict):
             prospect_data = {}
 
+        # [BOT-PLAN-C6-ROUTE-COPY-001] Detección temprana de entidad. Si la
+        # respuesta no recomienda Banco/Brilla, no hay nada que comparar contra
+        # la ruta y se evita calcular score en FAQs puras.
+        text = text or ""
+        banco_recommended = bool(BANCO_ENTITY_RE.search(text))
+        brilla_recommended = bool(BRILLA_ENTITY_RE.search(text))
+
         # 1. Score autoritativo si fue persistido por la Vía B; si no, recomputo.
         score = None
         raw_score = prospect_data.get("score_resultado")
@@ -494,13 +511,7 @@ class JudgeService:
             logger.exception(f"❌ [C6] Error resolviendo ruta: {e}")
             return True, ""
 
-        # 4. Matchers de recomendación.
-        banco_recommended = "Banco" in text
-        brilla_recommended = bool(re.search(
-            r"(?i)(tramitar\s+por\s+brilla|cr[eé]dito\s+brilla|financiaci[oó]n\s+brilla|cupo\s+brilla|brilla\s+de\s+gases)",
-            text,
-        ))
-
+        # 4. Matchers de recomendación (case-insensitive, ya detectados arriba).
         if banco_recommended and ruta != 1:
             return False, (
                 f"R-A: Banco requiere ruta 1 (score >= 750); "
@@ -511,6 +522,31 @@ class JudgeService:
                 f"R-B: Brilla requiere ruta 3 (score <= 499 + gas afirmativo); "
                 f"ruta resuelta={ruta}, score={score}, gas={tiene_gas_natural!r}."
             )
+
+        return True, ""
+
+    def _check_brilla_protocol(self, text: str) -> Tuple[bool, str]:
+        """C7 — Protocolo Brilla alineado al matcher R-B case-insensitive."""
+        if not BRILLA_ENTITY_RE.search(text or ""):
+            return True, ""
+
+        lowered = (text or "").lower()
+        if "cédula" in lowered and "gas" in lowered:
+            return True, ""
+
+        return False, "Falta solicitar Cédula y Recibos de Gas para Brilla."
+
+    def _check_entity_route_gate(
+        self, text: str, prospect_data: Dict[str, Any]
+    ) -> Tuple[bool, str]:
+        """Gate único C6 + C7, evaluado siempre antes del bypass FAQ."""
+        scoring_ok, scoring_err = self._check_scoring_consistency(text, prospect_data)
+        if not scoring_ok:
+            return False, f"C6_SCORING_INCONSISTENCY: {scoring_err}"
+
+        brilla_ok, brilla_err = self._check_brilla_protocol(text)
+        if not brilla_ok:
+            return False, f"C7_BRILLA_PROTOCOL: {brilla_err}"
 
         return True, ""
 

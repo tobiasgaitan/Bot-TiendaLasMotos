@@ -405,3 +405,245 @@ def test_scoring_al_dia_exact_match():
     svc = ScoringService()
     pts = svc._get_points(svc.POINTS_HABIT, "al dia", default=0)
     assert pts == 1000, f"'al dia' debe dar 1000 pts. Obtuvo: {pts}"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# [BOT-PLAN-C6-ROUTE-COPY-001] C6/C7 case-insensitive + gate bajo FAQ
+# ─────────────────────────────────────────────────────────────────────────────
+
+_R_A_TEXTS = [
+    "Banco de Bogotá.",
+    "banco de Bogotá.",
+    "BANCO.",
+    "el banco.",
+    "Abre https://slm.bancodebogota.com/mctn45s5",
+]
+
+_R_B_TEXTS = [
+    "Brilla de Gases.",
+    "brilla de gases.",
+    "Te recomiendo Brilla.",
+    "te recomiendo Brilla.",
+    "CRÉDITO BRILLA.",
+    "financiación brilla.",
+    "cupo Brilla.",
+    "tramitar por brilla.",
+    "aliado Brilla.",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", _R_A_TEXTS)
+async def test_c6_r_a_case_insensitive_rechaza_ruta_no_banco(judge_service, response):
+    prospect_data = {
+        "ciudad": "Cali",
+        "score_resultado": 685,
+        "tiene_gas_natural": "No",
+        "habeas_data_accepted": True,
+    }
+    approved, reason = await judge_service.analyze_response(
+        "banco", response, prospect_data=prospect_data
+    )
+    assert not approved, f"'{response}' debió rechazarse por R-A. reason={reason!r}"
+    assert "C6_SCORING_INCONSISTENCY" in reason
+    assert "R-A" in reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", _R_A_TEXTS)
+async def test_c6_r_a_case_insensitive_permite_ruta_banco(judge_service, response):
+    prospect_data = {
+        "ciudad": "Cali",
+        "score_resultado": 800,
+        "tiene_gas_natural": "No",
+        "habeas_data_accepted": True,
+    }
+    approved, reason = await judge_service.analyze_response(
+        "banco", response, prospect_data=prospect_data
+    )
+    assert approved, f"'{response}' debió aprobarse en ruta 1. reason={reason!r}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", _R_B_TEXTS)
+async def test_c6_r_b_case_insensitive_rechaza_ruta_no_brilla(judge_service, response):
+    prospect_data = {
+        "ciudad": "Cali",
+        "score_resultado": 685,
+        "tiene_gas_natural": "No",
+        "habeas_data_accepted": True,
+    }
+    approved, reason = await judge_service.analyze_response(
+        "brilla", response, prospect_data=prospect_data
+    )
+    assert not approved, f"'{response}' debió rechazarse por R-B. reason={reason!r}"
+    assert "C6_SCORING_INCONSISTENCY" in reason
+    assert "R-B" in reason
+
+
+@pytest.mark.asyncio
+async def test_c6_r_b_permite_ruta_brilla_con_documentos(judge_service):
+    prospect_data = {
+        "ciudad": "Cali",
+        "score_resultado": 450,
+        "tiene_gas_natural": "Sí",
+        "habeas_data_accepted": True,
+    }
+    response = (
+        "Puedes tramitar por Brilla. Envíame tu cédula y los últimos recibos de gas."
+    )
+    approved, reason = await judge_service.analyze_response(
+        "brilla", response, prospect_data=prospect_data
+    )
+    assert approved, reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response",
+    [
+        "Podemos financiarte con Crédito Brilla.",
+        "Puedes tramitar por brilla.",
+    ],
+)
+async def test_c7_brilla_protocol_case_insensitive_rechaza_sin_documentos(
+    judge_service, response
+):
+    prospect_data = {
+        "ciudad": "Cali",
+        "score_resultado": 450,
+        "tiene_gas_natural": "Sí",
+        "habeas_data_accepted": True,
+    }
+    approved, reason = await judge_service.analyze_response(
+        "brilla", response, prospect_data=prospect_data
+    )
+    assert not approved
+    assert "C7_BRILLA_PROTOCOL" in reason
+
+
+@pytest.mark.asyncio
+async def test_c7_brilla_protocol_case_insensitive_permite_con_documentos(judge_service):
+    prospect_data = {
+        "ciudad": "Cali",
+        "score_resultado": 450,
+        "tiene_gas_natural": "Sí",
+        "habeas_data_accepted": True,
+    }
+    response = "Puedes tramitar por brilla. Envíame tu cédula y los recibos de gas."
+    approved, reason = await judge_service.analyze_response(
+        "brilla", response, prospect_data=prospect_data
+    )
+    assert approved, reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response,score,gas,criterion",
+    [
+        ("Banco de Bogotá.", 685, "No", "R-A"),
+        ("banco de Bogotá.", 685, "No", "R-A"),
+        ("Tramitar por brilla.", 685, "No", "R-B"),
+        ("Te recomiendo Brilla.", 685, "No", "R-B"),
+    ],
+)
+async def test_entity_route_gate_no_es_evadible_por_faq_bypass(
+    judge_service, response, score, gas, criterion
+):
+    prospect_data = {
+        "ciudad": "Cali",
+        "score_resultado": score,
+        "tiene_gas_natural": gas,
+        "habeas_data_accepted": True,
+    }
+    approved, reason = await judge_service.analyze_response(
+        "consulta",
+        response,
+        prospect_data=prospect_data,
+        is_faq_bypass=True,
+    )
+    assert not approved, f"FAQ bypass evadió C6 para '{response}'. reason={reason!r}"
+    assert "C6_SCORING_INCONSISTENCY" in reason
+    assert criterion in reason
+
+
+@pytest.mark.asyncio
+async def test_faq_pura_sin_entidad_sigue_aprobada(judge_service):
+    prospect_data = {
+        "ciudad": "Cali",
+        "score_resultado": 685,
+        "tiene_gas_natural": "No",
+        "habeas_data_accepted": True,
+    }
+    approved, reason = await judge_service.analyze_response(
+        "cual es el horario?",
+        "Nuestros asesores de soporte te ayudan de lunes a viernes.",
+        prospect_data=prospect_data,
+        is_faq_bypass=True,
+    )
+    assert approved, reason
+
+
+@pytest.mark.asyncio
+async def test_brilla_verbo_no_dispara_r_b(judge_service):
+    prospect_data = {
+        "ciudad": "Cali",
+        "score_resultado": 685,
+        "tiene_gas_natural": "No",
+        "habeas_data_accepted": True,
+    }
+    approved, reason = await judge_service.analyze_response(
+        "hola", "La moto brilla con el sol.", prospect_data=prospect_data
+    )
+    assert approved, f"El verbo 'brilla' no debe disparar R-B. reason={reason!r}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response",
+    ["Te recomiendo Bancolombia.", "Los bancos evalúan tu historial."],
+)
+async def test_c6_matcher_minimo_no_incluye_otros_bancos(judge_service, response):
+    """No-goal explícito: 'Bancolombia' y 'bancos' no disparan R-A."""
+    prospect_data = {
+        "ciudad": "Cali",
+        "score_resultado": 685,
+        "tiene_gas_natural": "No",
+        "habeas_data_accepted": True,
+    }
+    approved, reason = await judge_service.analyze_response(
+        "credito", response, prospect_data=prospect_data
+    )
+    assert approved, reason
+    assert "R-A" not in reason
+
+
+@pytest.mark.asyncio
+async def test_faq_bypass_productivo_rechaza_banco_minuscula(judge_service):
+    """Camino real: run_checker marca bypass y el Juez debe aplicar C6 igualmente."""
+    from app.services.agentic_loop_service import AgenticOrchestrator
+
+    orchestrator = AgenticOrchestrator()
+    pcc_result = orchestrator.run_checker(
+        "Te recomiendo financiar con un banco.",
+        is_catalog_query=False,
+        prospect_data={"nombre": "X", "ciudad": "Y"},
+        user_prompt="¿con qué banco me toca?",
+    )
+    assert pcc_result.get("bypass_strict") is True
+
+    prospect_data = {
+        "ciudad": "Cali",
+        "score_resultado": 685,
+        "tiene_gas_natural": "No",
+        "habeas_data_accepted": True,
+    }
+    approved, reason = await judge_service.analyze_response(
+        "¿con qué banco me toca?",
+        "Te recomiendo financiar con un banco.",
+        prospect_data=prospect_data,
+        is_faq_bypass=True,
+    )
+    assert not approved
+    assert "C6_SCORING_INCONSISTENCY" in reason
+    assert "R-A" in reason
