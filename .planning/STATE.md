@@ -1,6 +1,9 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.0 | Hito: BOT-BUILD-LLMROUTER-HYBRID-091 + BOT-BUILD-LLMROUTER-FIX-092 + BOT-SYNC-HYBRID-DOCS-093 + BOT-BUILD-HYBRID-SYNTH-094 + BOT-BUILD-HYBRID-CHATS-FIX-096 + BOT-BUILD-HYBRID-BACKSTOP-PASO2-100 + BOT-BUILD-HYBRID-PROBE-BUG-101 + BOT-BUILD-SYNC-HYBRID-CIERRE-102 — Arquitectura híbrida DeepSeek/Gemini certificada; backstop determinista doble acotado a contexto MATRIZ; sonda MATRIZ VERDE en vivo `matriz-fix-20260825-1054` scores 685/255 con frontera R2 viva; suite sintética E2E sin red (16 escenarios E/F/G/R/L/C) + superficie async de chat `aio.chats.create` (6 tests); C5-143 cerrado; C5-147 registrado como varianza de modelo PASO 2; suite agent-cli 978/978 PASSED; flag `llm_runtime/global.hybrid_routing_enabled` default false | Coherence Score: 1.000 (978 recolectados físico = 973 tests/ + 5 scripts/; 978/978 PASSED; 0 failed; 0 skipped)
+Versión: v10.78.10 | Hito: Reconciliación documental v10.78.10 | Coherence Score:  1.000 (Certificado vía GSD Framework — 1371/1371 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1371 items recolectados = 1366 tests/ + 5 scripts/)
+
+### Reconciliación documental (v10.78.10)
+Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 
 ### Current Position
 **Phase:** BOT-BUILD-SYNC-HYBRID-CIERRE-102 (v10.78.0) — sincronización documental del hito híbrido 091-101 y reinicio de la ventana F4.5 de monitoreo.
@@ -193,4 +196,4 @@ Versión: v10.78.0 | Hito: BOT-BUILD-LLMROUTER-HYBRID-091 + BOT-BUILD-LLMROUTER-
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-08-25 (BOT-BUILD-SYNC-HYBRID-CIERRE-102 completado; hito híbrido 091-101 documentado; ventana 48h reiniciada en T0 matriz-fix-20260825-1054)*
+*Last updated: 2026-12-05 (reconciliación documental a v10.78.10; Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.)*
