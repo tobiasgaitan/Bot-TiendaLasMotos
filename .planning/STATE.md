@@ -1,11 +1,20 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.13 | Hito: BOT-BUILD-C6-ROUTE-COPY-001 — feat: blindar Juez C6/C7 contra bypass case-sensitive y FAQ | Coherence Score:  1.000 (Certificado vía GSD Framework — 1403/1403 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1403 items recolectados = 1398 tests/ + 5 scripts/)
+Versión: v10.78.14 | Hito: BOT-BUILD-C5-189-PHASE1-MATRIZ-001 — feat: excluir PHASE_1 de MATRIZ para preservar cierre canónico PASO 1 | Coherence Score:  1.000 (Certificado vía GSD Framework — 1409/1409 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1409 items recolectados = 1404 tests/ + 5 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 
 ### Current Position
+**Phase:** BOT-BUILD-C5-189-PHASE1-MATRIZ-001 (v10.78.14) — feat: excluir PHASE_1 de MATRIZ para preservar cierre canónico PASO 1.
+- **Evidencia:** [BOT-BUILD-C5-189-PHASE1-MATRIZ-001] feat: excluir PHASE_1 de MATRIZ para preservar cierre canónico PASO 1
+- **Componentes:** `app/services/hybrid_llm_router.py`, `tests/test_hybrid_router_backstop_matrix_context.py`
+- **Certificación:** 1409/1409 PASSED (denominador M4-003: 1409 (1404 tests/ + 5 scripts/)); Score 1.000; INTACT
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.14):
+  - **Documento Maestro:** hito 58 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.14.
+  - **Verificación:** `npx agent-cli eval` → 1409/1409, Score 1.000.
+### Posición anterior (BOT-BUILD-C6-ROUTE-COPY-001)
 **Phase:** BOT-BUILD-C6-ROUTE-COPY-001 (v10.78.13) — feat: blindar Juez C6/C7 contra bypass case-sensitive y FAQ.
 - **Evidencia:** [BOT-BUILD-C6-ROUTE-COPY-001] feat: blindar Juez C6/C7 contra bypass case-sensitive y FAQ
 - **Componentes:** `app/services/judge_service.py`, `tests/test_judge_service.py`
@@ -215,12 +224,12 @@ Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 - **C5-147** (REGISTRADO, v10.78.0): varianza de modelo en simulación ciega de PASO 2 — live run `paso2-fix-20260825-1038` reportó ROJO por "egreso no contiene cuota/simulación de crédito" (el modelo no invocó `calculate_credit_score`). Clasificado como varianza de modelo, no como fallo del fix 100; el backstop MATRIZ permanece inerte en PASO 2. Seguimiento en ventana F4.5.
 - ~~**C5-041:** CERRADO — minScale=1 físico en Cloud Run confirmado en revisión 00447; header de consola stale (cosmético).~~
 
-**Previous:** BOT-BUILD-CIERRE-RUTA-LEGACY-H1 (v10.78.12) — Rama legacy honra doctrina de 4 rutas (Capa A + Capa B).
-**Current:** BOT-BUILD-C6-ROUTE-COPY-001 (v10.78.13) — feat: blindar Juez C6/C7 contra bypass case-sensitive y FAQ.
-**Next:** v10.78.13
+**Previous:** BOT-BUILD-C6-ROUTE-COPY-001 (v10.78.13) — feat: blindar Juez C6/C7 contra bypass case-sensitive y FAQ.
+**Current:** BOT-BUILD-C5-189-PHASE1-MATRIZ-001 (v10.78.14) — feat: excluir PHASE_1 de MATRIZ para preservar cierre canónico PASO 1.
+**Next:** v10.78.14
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-12-05 (BOT-BUILD-C6-ROUTE-COPY-001 completado; hito 57; v10.78.13)*
+*Last updated: 2026-12-05 (BOT-BUILD-C5-189-PHASE1-MATRIZ-001 completado; hito 58; v10.78.14)*
