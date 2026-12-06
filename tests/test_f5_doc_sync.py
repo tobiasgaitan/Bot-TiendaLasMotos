@@ -343,3 +343,636 @@ def test_commit_evidence_is_flattened_to_a_single_line() -> None:
     assert f5._flatten_evidence(body) == (
         "- Capa A: ruta SSOT. - Capa B: fallback CRM. Verificación: 1370/1370."
     )
+
+
+# ===========================================================================
+# BOT-BUILD-C5-196-F5-EVAL-LOG-DEPENDENCY — Opción C híbrida
+# ===========================================================================
+import argparse  # noqa: E402
+import os  # noqa: E402
+import subprocess  # noqa: E402
+
+SAMPLE_EVAL = (
+    "\x1b[1m━━━ EVAL REPORT ━━━\x1b[0m\n"
+    "  Tests passed : \x1b[32m978\x1b[0m\n"
+    "  Tests failed : \x1b[32m0\x1b[0m\n"
+    "  Total        : 978\n"
+    "  Score        : \x1b[32m1.000\x1b[0m (threshold: 0.9)\n"
+    "\x1b[32m✓ SCORE 1.000 ≥ 0.9\x1b[0m\n"
+    "978 passed, 0 failed in 85s\n"
+)
+
+DENOM978 = "978 (973 tests/ + 5 scripts/)"
+
+
+# ---- parse_eval_metrics (puro) --------------------------------------------
+def test_parse_eval_metrics_report_format() -> None:
+    m = f5.parse_eval_metrics(SAMPLE_EVAL)
+    assert (m.passed, m.failed, m.skipped, m.score) == (978, 0, 0, "1.000")
+
+
+def test_parse_eval_metrics_strips_ansi() -> None:
+    raw = "\x1b[1mScore        : \x1b[32m1.000\x1b[0m\n\x1b[32m978 passed\x1b[0m"
+    m = f5.parse_eval_metrics(raw)
+    assert m.passed == 978 and m.score == "1.000"
+
+
+def test_parse_eval_metrics_pytest_raw_with_score() -> None:
+    raw = "978 passed, 0 failed, 0 skipped in 85s\nScore 1.000"
+    m = f5.parse_eval_metrics(raw)
+    assert (m.passed, m.failed, m.skipped, m.score) == (978, 0, 0, "1.000")
+
+
+def test_parse_eval_metrics_missing_passed_raises() -> None:
+    with pytest.raises(f5.F5Error):
+        f5.parse_eval_metrics("Score : 1.000\nnada de passed")
+
+
+def test_parse_eval_metrics_missing_score_raises() -> None:
+    with pytest.raises(f5.F5Error):
+        f5.parse_eval_metrics("978 passed\nsin score")
+
+
+def test_parse_eval_metrics_non_clean_counts_parsed_but_validate_rejects() -> None:
+    raw = "977 passed, 1 failed\nScore : 0.999"
+    m = f5.parse_eval_metrics(raw)
+    assert m.failed == 1 and m.score == "0.999"
+    with pytest.raises(f5.F5Error):
+        f5.validate_eval(m, DENOM978)
+
+
+def test_parse_eval_metrics_skipped_parsed_but_validate_rejects() -> None:
+    raw = "977 passed, 0 failed, 1 skipped\nScore : 1.000"
+    m = f5.parse_eval_metrics(raw)
+    assert m.skipped == 1
+    with pytest.raises(f5.F5Error):
+        f5.validate_eval(m, DENOM978)
+
+
+# ---- read_eval_log frescura -----------------------------------------------
+def _write_log(root: Path, name: str = ".f5_eval.log", content: str = SAMPLE_EVAL) -> Path:
+    (root / ".planning").mkdir(parents=True, exist_ok=True)
+    p = root / ".planning" / name
+    p.write_text(content, encoding="utf-8")
+    return p
+
+
+def test_read_eval_log_not_exists_raises(tmp_path: Path) -> None:
+    with pytest.raises(f5.F5Error):
+        f5.read_eval_log(tmp_path / ".planning" / ".f5_eval.log")
+
+
+def test_read_eval_log_stale_raises(tmp_path: Path) -> None:
+    p = _write_log(tmp_path)
+    old = 1000.0
+    os.utime(p, (old, old))
+    with pytest.raises(f5.F5Error, match="stale"):
+        f5.read_eval_log(p, max_age_s=300, now=old + 301)
+
+
+def test_read_eval_log_stale_but_perfect_content_still_rejected(tmp_path: Path) -> None:
+    """Stale + passed==total + score 1.000 + failed=0 NO salva por timestamp."""
+    p = _write_log(tmp_path)
+    old = 1000.0
+    os.utime(p, (old, old))
+    with pytest.raises(f5.F5Error, match="stale"):
+        f5.read_eval_log(p, max_age_s=300, now=old + 9999)
+
+
+def test_read_eval_log_fresh_ok(tmp_path: Path) -> None:
+    p = _write_log(tmp_path)
+    now = p.stat().st_mtime
+    m = f5.read_eval_log(p, max_age_s=300, now=now + 60)
+    assert m.passed == 978 and m.score == "1.000"
+
+
+def test_read_eval_log_future_mtime_raises(tmp_path: Path) -> None:
+    p = _write_log(tmp_path)
+    future = p.stat().st_mtime + 10_000
+    os.utime(p, (future, future))
+    with pytest.raises(f5.F5Error, match="futuro"):
+        f5.read_eval_log(p, max_age_s=300, now=1000.0)
+
+
+def test_read_eval_log_max_age_override(tmp_path: Path) -> None:
+    p = _write_log(tmp_path)
+    old = 1000.0
+    os.utime(p, (old, old))
+    # umbral amplio → ok
+    assert f5.read_eval_log(p, max_age_s=100_000, now=old + 5000).passed == 978
+    # umbral estrecho → stale
+    with pytest.raises(f5.F5Error):
+        f5.read_eval_log(p, max_age_s=10, now=old + 5000)
+    # max_age_s=None desactiva frescura
+    assert f5.read_eval_log(p, max_age_s=None, now=old + 10**9).passed == 978
+
+
+def test_read_eval_log_default_max_age_300(tmp_path: Path) -> None:
+    assert f5.DEFAULT_EVAL_MAX_AGE_S == 300
+
+
+def test_read_eval_log_unparseable_raises(tmp_path: Path) -> None:
+    p = _write_log(tmp_path, content="basura sin métricas\n")
+    with pytest.raises(f5.F5Error):
+        f5.read_eval_log(p, max_age_s=None)
+
+
+def test_read_eval_log_now_injected_deterministic(tmp_path: Path) -> None:
+    p = _write_log(tmp_path)
+    base = p.stat().st_mtime
+    # con `now` inyectado no se usa time.time real
+    assert f5.read_eval_log(p, max_age_s=5, now=base + 4).passed == 978
+    with pytest.raises(f5.F5Error):
+        f5.read_eval_log(p, max_age_s=5, now=base + 6)
+
+
+# ---- run_eval_and_capture -------------------------------------------------
+class _FakeProc:
+    def __init__(self, returncode=0, stdout="", stderr=""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+def _patch_run(monkeypatch, proc=None, exc=None):
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
+        if exc is not None:
+            raise exc
+        return proc
+
+    monkeypatch.setattr(f5.subprocess, "run", fake_run)
+    return captured
+
+
+def test_run_eval_and_capture_exit0(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cap = _patch_run(monkeypatch, _FakeProc(0, SAMPLE_EVAL, ""))
+    m = f5.run_eval_and_capture(tmp_path, timeout=123)
+    assert m.passed == 978 and m.score == "1.000" and m.failed == 0
+    assert cap["cmd"] == list(f5.EVAL_COMMAND) == ["npx", "agent-cli", "eval"]
+    assert cap["kwargs"]["cwd"] == tmp_path
+    assert cap["kwargs"]["capture_output"] is True
+    assert cap["kwargs"]["timeout"] == 123
+    # no depende de archivo
+    assert not (tmp_path / ".planning" / ".f5_eval.log").exists()
+
+
+def test_run_eval_and_capture_exit1_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _patch_run(monkeypatch, _FakeProc(1, "977 passed, 1 failed", "Score 0.999"))
+    with pytest.raises(f5.F5Error, match="exit 1"):
+        f5.run_eval_and_capture(tmp_path)
+
+
+def test_run_eval_and_capture_npx_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _patch_run(monkeypatch, exc=FileNotFoundError("npx"))
+    with pytest.raises(f5.F5Error):
+        f5.run_eval_and_capture(tmp_path)
+
+
+def test_run_eval_and_capture_timeout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _patch_run(monkeypatch, exc=subprocess.TimeoutExpired(cmd="npx", timeout=900))
+    with pytest.raises(f5.F5Error, match="timeout"):
+        f5.run_eval_and_capture(tmp_path)
+
+
+def test_run_eval_and_capture_oserror(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _patch_run(monkeypatch, exc=OSError("boom"))
+    with pytest.raises(f5.F5Error):
+        f5.run_eval_and_capture(tmp_path)
+
+
+def test_run_eval_and_capture_unparseable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _patch_run(monkeypatch, _FakeProc(0, "ruido sin métricas", ""))
+    with pytest.raises(f5.F5Error):
+        f5.run_eval_and_capture(tmp_path)
+
+
+# ---- obtain_eval_metrics (Opción C) ---------------------------------------
+def test_obtain_default_uses_rerun_not_log(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    called = {"rerun": 0, "read": 0}
+
+    def fake_rerun(root, timeout=900):
+        called["rerun"] += 1
+        return _metrics(passed=978)
+
+    def fake_read(*a, **k):
+        called["read"] += 1
+        return _metrics(passed=978)
+
+    monkeypatch.setattr(f5, "run_eval_and_capture", fake_rerun)
+    monkeypatch.setattr(f5, "read_eval_log", fake_read)
+    # .f5_eval.log stale presente NO contamina el default
+    p = _write_log(tmp_path)
+    os.utime(p, (1000.0, 1000.0))
+
+    m = f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator=DENOM978)
+    assert m.passed == 978
+    assert called == {"rerun": 1, "read": 0}
+
+
+def test_obtain_no_rerun_uses_read_eval_log(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    _write_log(tmp_path)  # canonical .planning/.f5_eval.log fresco
+    called = {"rerun": 0, "read": 0}
+
+    def fake_rerun(root, timeout=900):
+        called["rerun"] += 1
+        return _metrics(passed=978)
+
+    orig_read = f5.read_eval_log
+
+    def counting_read(*a, **k):
+        called["read"] += 1
+        return orig_read(*a, **k)
+
+    monkeypatch.setattr(f5, "run_eval_and_capture", fake_rerun)
+    monkeypatch.setattr(f5, "read_eval_log", counting_read)
+
+    m = f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=True, denominator=DENOM978)
+    assert m.passed == 978
+    assert called == {"rerun": 0, "read": 1}
+
+
+def test_obtain_override_uses_injection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    custom = _write_log(tmp_path, name="custom_eval.log")
+    called = {"rerun": 0}
+
+    def fake_rerun(root, timeout=900):
+        called["rerun"] += 1
+        return _metrics(passed=978)
+
+    monkeypatch.setattr(f5, "run_eval_and_capture", fake_rerun)
+    m = f5.obtain_eval_metrics(
+        paths, eval_log_override=custom, no_rerun=False, denominator=DENOM978,
+        max_age_s=None,
+    )
+    assert m.passed == 978 and called["rerun"] == 0
+
+
+def test_obtain_no_rerun_missing_canonical_raises(tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=True, denominator=DENOM978)
+
+
+def test_obtain_rejects_path_outside_root(tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    outside = tmp_path.parent / "evil_eval.log"
+    outside.write_text(SAMPLE_EVAL, encoding="utf-8")
+    with pytest.raises(f5.F5Error, match="fuera de la raíz"):
+        f5.obtain_eval_metrics(paths, eval_log_override=outside, no_rerun=True, denominator=None, max_age_s=None)
+
+
+def test_obtain_rejects_dotdot_escape(tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    (tmp_path / ".planning").mkdir(exist_ok=True)
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(
+            paths, eval_log_override="../outside.log", no_rerun=True, denominator=None, max_age_s=None,
+        )
+
+
+def test_obtain_stale_injection_raises(tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    p = _write_log(tmp_path)
+    old = 1000.0
+    os.utime(p, (old, old))
+    with pytest.raises(f5.F5Error, match="stale"):
+        f5.obtain_eval_metrics(
+            paths, eval_log_override=None, no_rerun=True, denominator=DENOM978,
+            max_age_s=300, now=old + 9999,
+        )
+
+
+def test_obtain_passed_not_total_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    monkeypatch.setattr(f5, "run_eval_and_capture", lambda root, timeout=900: _metrics(passed=977))
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator=DENOM978)
+
+
+def test_obtain_stale_denominator_arg_rejected(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    monkeypatch.setattr(f5, "run_eval_and_capture", lambda root, timeout=900: _metrics(passed=978))
+    stale_denom = "9999 (9994 tests/ + 5 scripts/)"  # coherente pero passed != total
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator=stale_denom)
+
+
+def test_obtain_score_not_1_rejected(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    monkeypatch.setattr(f5, "run_eval_and_capture", lambda root, timeout=900: _metrics(passed=978, score="0.999"))
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator=DENOM978)
+
+
+def test_obtain_failed_or_skipped_rejected(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    monkeypatch.setattr(f5, "run_eval_and_capture", lambda root, timeout=900: _metrics(passed=978, failed=1))
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator=DENOM978)
+
+
+def test_obtain_does_not_read_f5_result_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    (tmp_path / ".planning" / ".f5_result.env").write_text(
+        "F5_TICKET=FAKE\nF5_VERSION=v99.99.99\n", encoding="utf-8"
+    )
+    read_paths = []
+    orig_read = f5.read_eval_log
+    monkeypatch.setattr(f5, "read_eval_log", lambda p, **k: read_paths.append(p) or orig_read(p, **k))
+    monkeypatch.setattr(f5, "run_eval_and_capture", lambda root, timeout=900: _metrics(passed=978))
+    f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator=DENOM978)
+    assert not any(str(p).endswith(".f5_result.env") for p in read_paths)
+    assert read_paths == []  # default no inyecta; no lee artefactos
+
+
+# ---- cmd_certify con eval interno -----------------------------------------
+def test_certify_uses_obtain_eval_metrics_not_f5_eval_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    paths = _write_fixture(tmp_path)  # no se crea .f5_eval.log
+    seen = {}
+
+    def fake_obtain(p, eval_log_override=None, no_rerun=False, denominator=None, **kw):
+        seen["eval_log_override"] = eval_log_override
+        seen["no_rerun"] = no_rerun
+        seen["denominator"] = denominator
+        # sanity: no leer archivo
+        return _metrics(passed=978)
+
+    monkeypatch.setattr(f5, "check_worktree", lambda *a, **k: None)
+    monkeypatch.setattr(f5, "commit_info", lambda *a, **k: _commit())
+    monkeypatch.setattr(f5, "collect_denominator", lambda root: DENOM978)
+    monkeypatch.setattr(f5, "obtain_eval_metrics", fake_obtain)
+    monkeypatch.setattr(
+        f5, "apply_certify",
+        lambda *a, **k: f5.CertifyResult("v10.1.0", "v10.1.1", 3, "NEW-TICKET", [], ""),
+    )
+
+    args = argparse.Namespace(
+        root=str(tmp_path), manifest=str(tmp_path / ".planning" / "m.json"),
+        allow_dirty_path=[], commit="a" * 40, c4_status=None,
+        denominator=None, eval_log=None, no_eval_rerun=False, eval_max_age=300.0,
+        next="siguiente.", date="2026-01-02", dry_run=False, stage=False, include_path=[],
+    )
+    rc = f5.cmd_certify(args)
+    assert rc == 0
+    assert seen == {"eval_log_override": None, "no_rerun": False, "denominator": DENOM978}
+    assert not (tmp_path / ".planning" / ".f5_eval.log").exists()
+
+
+def test_certify_injection_passes_flags(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _write_fixture(tmp_path)
+    seen = {}
+    monkeypatch.setattr(f5, "check_worktree", lambda *a, **k: None)
+    monkeypatch.setattr(f5, "commit_info", lambda *a, **k: _commit())
+    monkeypatch.setattr(f5, "collect_denominator", lambda root: DENOM978)
+    monkeypatch.setattr(
+        f5, "obtain_eval_metrics",
+        lambda p, eval_log_override=None, no_rerun=False, denominator=None, **kw:
+            seen.update(eval_log_override=eval_log_override, no_rerun=no_rerun, max_age_s=kw.get("max_age_s"))
+            or _metrics(passed=978),
+    )
+    monkeypatch.setattr(
+        f5, "apply_certify",
+        lambda *a, **k: f5.CertifyResult("v10.1.0", "v10.1.1", 3, "NEW-TICKET", [], ""),
+    )
+    args = argparse.Namespace(
+        root=str(tmp_path), manifest=str(tmp_path / ".planning" / "m.json"),
+        allow_dirty_path=[], commit="a" * 40, c4_status=None, denominator=None,
+        eval_log=".planning/.f5_eval.log", no_eval_rerun=True, eval_max_age=120.0,
+        next="siguiente.", date="2026-01-02", dry_run=False, stage=False, include_path=[],
+    )
+    assert f5.cmd_certify(args) == 0
+    assert seen == {"eval_log_override": ".planning/.f5_eval.log", "no_rerun": True, "max_age_s": 120.0}
+
+
+def test_parse_eval_metrics_rejects_score_embedded_in_duration_without_label() -> None:
+    """[C5-196-HARDENING H1] sin `Score` válido no se acepta `1.000s`."""
+    with pytest.raises(f5.F5Error):
+        f5.parse_eval_metrics("978 passed, 0 failed in 1.000s")
+
+
+def test_parse_eval_metrics_bare_score_on_own_line_fallback() -> None:
+    """[C5-196-HARDENING H1] fallback anclado a línea propia con solo `x.yyy`."""
+    m = f5.parse_eval_metrics("978 passed, 0 failed\n1.000\n")
+    assert (m.passed, m.failed, m.skipped, m.score) == (978, 0, 0, "1.000")
+
+
+def test_read_eval_log_rejects_nan_max_age(tmp_path: Path) -> None:
+    """[C5-196-HARDENING H2] `nan` no puede esquivar la frescura."""
+    p = _write_log(tmp_path)
+    old = 1000.0
+    os.utime(p, (old, old))
+    with pytest.raises(f5.F5Error):
+        f5.read_eval_log(p, max_age_s=float("nan"), now=old + 9999)
+
+
+def test_read_eval_log_rejects_negative_max_age(tmp_path: Path) -> None:
+    """[C5-196-HARDENING H2] `max_age_s` negativo → F5Error."""
+    p = _write_log(tmp_path)
+    with pytest.raises(f5.F5Error):
+        f5.read_eval_log(p, max_age_s=-1.0, now=p.stat().st_mtime)
+
+
+def test_read_eval_log_inf_max_age_disables_stale(tmp_path: Path) -> None:
+    """[C5-196-HARDENING H2] `inf` explícito mapea a `None` (desactivar)."""
+    p = _write_log(tmp_path)
+    old = 1000.0
+    os.utime(p, (old, old))
+    m = f5.read_eval_log(p, max_age_s=float("inf"), now=old + 10**9)
+    assert m.passed == 978 and m.score == "1.000"
+
+
+# ---- reconcile bug fix -----------------------------------------------------
+def test_reconcile_without_eval_works_documental(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _write_fixture(tmp_path)
+    seen = {}
+    monkeypatch.setattr(
+        f5, "apply_reconcile",
+        lambda paths, **kw: seen.update(kw) or "",
+    )
+    # no se exige log; obtain no se llama
+    monkeypatch.setattr(f5, "obtain_eval_metrics", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no debe")))
+    args = argparse.Namespace(
+        root=str(tmp_path), manifest=str(tmp_path / ".planning" / "m.json"),
+        to="v10.1.0", note="n", date="2026-01-02", dry_run=True, stage=False,
+        eval_log=None, no_eval_rerun=False, eval_max_age=300.0,
+    )
+    assert f5.cmd_reconcile(args) == 0
+    assert seen["metrics"] is None and seen["denominator"] is None
+
+
+def test_reconcile_eval_log_default_is_none() -> None:
+    parser = f5.build_parser()
+    args = parser.parse_args(["reconcile", "--to", "v10.1.0"])
+    assert args.eval_log is None  # bug `if args.eval_log` siempre truthy arreglado
+    assert args.no_eval_rerun is False
+    assert args.eval_max_age == float(f5.DEFAULT_EVAL_MAX_AGE_S)
+
+
+def test_reconcile_metrics_only_explicit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _write_fixture(tmp_path)
+    called = {"obtain": 0}
+    monkeypatch.setattr(f5, "apply_reconcile", lambda paths, **kw: "")
+    monkeypatch.setattr(f5, "collect_denominator", lambda root: DENOM978)
+    def fake_obtain(*a, **k):
+        called["obtain"] += 1
+        return _metrics(passed=978)
+    monkeypatch.setattr(f5, "obtain_eval_metrics", fake_obtain)
+    args = argparse.Namespace(
+        root=str(tmp_path), manifest=str(tmp_path / ".planning" / "m.json"),
+        to="v10.1.0", note="n", date="2026-01-02", dry_run=True, stage=False,
+        eval_log=None, no_eval_rerun=True, eval_max_age=300.0,
+    )
+    assert f5.cmd_reconcile(args) == 0
+    assert called["obtain"] == 1
+
+
+# ---- backfill no auto-activación -------------------------------------------
+def test_backfill_stale_f5_eval_log_present_does_not_activate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_fixture(tmp_path)
+    p = _write_log(tmp_path)
+    os.utime(p, (1000.0, 1000.0))  # stale canonical presente
+    seen = {}
+    monkeypatch.setattr(f5, "load_manifest", lambda path: {"entries": []})
+    monkeypatch.setattr(f5, "obtain_eval_metrics", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no debe")))
+    monkeypatch.setattr(
+        f5, "apply_backfill",
+        lambda paths, **kw: seen.update(kw) or f5.BackfillResult("v10.1.0", 1, 1, [], ""),
+    )
+    args = argparse.Namespace(
+        root=str(tmp_path), manifest=str(p.parent / "m.json"),
+        collect_denominators=False, collect_only=False, date="2026-01-02",
+        dry_run=True, stage=False, eval_log=None, no_eval_rerun=False, eval_max_age=300.0,
+    )
+    assert f5.cmd_backfill(args) == 0
+    assert seen["metrics"] is None and seen["denominator"] is None
+
+
+# ---- 14 casos negativos obligatorios (resumen explícito) -------------------
+def test_neg_01_certify_log_missing(tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=True, denominator=DENOM978)
+
+
+def test_neg_02_injection_stale(tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path); p = _write_log(tmp_path)
+    os.utime(p, (1000.0, 1000.0))
+    with pytest.raises(f5.F5Error, match="stale"):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=True, denominator=DENOM978, now=99999.0, max_age_s=300)
+
+
+def test_neg_03_stale_perfect_content_rejected(tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path); p = _write_log(tmp_path)
+    os.utime(p, (1000.0, 1000.0))
+    with pytest.raises(f5.F5Error, match="stale"):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=True, denominator=DENOM978, now=99999.0, max_age_s=300)
+
+
+def test_neg_04_fresh_but_passed_not_total(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    monkeypatch.setattr(f5, "run_eval_and_capture", lambda root, timeout=900: _metrics(passed=977))
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator=DENOM978)
+
+
+def test_neg_05_non_canonical_path(tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    outside = tmp_path.parent / "x.log"; outside.write_text(SAMPLE_EVAL, encoding="utf-8")
+    with pytest.raises(f5.F5Error, match="fuera de la raíz"):
+        f5.obtain_eval_metrics(paths, eval_log_override=outside, no_rerun=True, denominator=None, max_age_s=None)
+
+
+def test_neg_06_unparseable(tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path); _write_log(tmp_path, content="nada")
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=True, denominator=DENOM978, max_age_s=None)
+
+
+def test_neg_06b_missing_score(tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path); _write_log(tmp_path, content="978 passed\nsin score")
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=True, denominator=DENOM978, max_age_s=None)
+
+
+def test_neg_06c_missing_passed(tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path); _write_log(tmp_path, content="Score : 1.000\nsin passed")
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=True, denominator=DENOM978, max_age_s=None)
+
+
+def test_neg_07_eval_interno_exit_nonzero(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    _patch_run(monkeypatch, _FakeProc(1, "977 passed, 1 failed", "Score 0.999"))
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator=DENOM978)
+
+
+def test_neg_08_npx_or_uv_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    _patch_run(monkeypatch, exc=FileNotFoundError("npx"))
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator=DENOM978)
+
+
+def test_neg_09_failed_and_skipped(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    monkeypatch.setattr(f5, "run_eval_and_capture", lambda root, timeout=900: _metrics(passed=978, skipped=1))
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator=DENOM978)
+
+
+def test_neg_10_score_not_1(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    monkeypatch.setattr(f5, "run_eval_and_capture", lambda root, timeout=900: _metrics(passed=978, score="1.0000"))
+    # score "1.0000" != "1.000" → rechaza (estricto); usamos 0.999 para caso claro
+    monkeypatch.setattr(f5, "run_eval_and_capture", lambda root, timeout=900: _metrics(passed=978, score="0.999"))
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator=DENOM978)
+
+
+def test_neg_11_passed_not_total(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    monkeypatch.setattr(f5, "run_eval_and_capture", lambda root, timeout=900: _metrics(passed=1))
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator=DENOM978)
+
+
+def test_neg_12_total_stale_denominator(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    monkeypatch.setattr(f5, "run_eval_and_capture", lambda root, timeout=900: _metrics(passed=978))
+    # `--denominator` viejo → total != passed → fail-closed
+    with pytest.raises(f5.F5Error):
+        f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator="9999 (9994 tests/ + 5 scripts/)")
+    # denominador incoherente (total != tests+scripts) → DenominatorError
+    with pytest.raises(f5.DenominatorError):
+        f5.parse_denominator("978 (900 tests/ + 5 scripts/)")
+
+
+def test_neg_13_f5_result_env_not_source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    (tmp_path / ".planning" / ".f5_result.env").write_text("F5_TICKET=X\nF5_VERSION=v9.9.9\n", encoding="utf-8")
+    monkeypatch.setattr(f5, "run_eval_and_capture", lambda root, timeout=900: _metrics(passed=978))
+    m = f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=False, denominator=DENOM978)
+    assert m.passed == 978 and m.score == "1.000"
+
+
+def test_neg_14_reconcile_without_eval_no_log(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _write_fixture(tmp_path)
+    monkeypatch.setattr(f5, "apply_reconcile", lambda paths, **kw: "")
+    args = argparse.Namespace(
+        root=str(tmp_path), manifest=str(tmp_path / ".planning" / "m.json"),
+        to="v10.1.0", note="n", date=None, dry_run=True, stage=False,
+        eval_log=None, no_eval_rerun=False, eval_max_age=300.0,
+    )
+    assert f5.cmd_reconcile(args) == 0

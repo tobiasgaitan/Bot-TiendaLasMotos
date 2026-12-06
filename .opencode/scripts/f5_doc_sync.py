@@ -26,6 +26,7 @@ import argparse
 import datetime as _dt
 import difflib
 import json
+import math
 import os
 import re
 import shlex
@@ -33,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Sequence
@@ -59,6 +61,12 @@ ROADMAP_REL = Path(".planning/ROADMAP.md")
 DEFAULT_MANIFEST_REL = Path(".planning/f5_backfill_172.json")
 DEFAULT_EVAL_LOG_REL = Path(".planning/.f5_eval.log")
 DEFAULT_RESULT_ENV_REL = Path(".planning/.f5_result.env")
+# [BOT-BUILD-C5-196-F5-EVAL-LOG-DEPENDENCY] Opción C híbrida:
+#   - default seguro: ejecutar `npx agent-cli eval` internamente;
+#   - inyección explícita: log en ruta canónica con frescura < 5 min.
+DEFAULT_EVAL_MAX_AGE_S = 300
+DEFAULT_EVAL_TIMEOUT_S = 900
+EVAL_COMMAND = ("npx", "agent-cli", "eval")
 
 
 class F5Error(RuntimeError):
@@ -1331,12 +1339,15 @@ def collect_denominator_for_commit(
 # ---------------------------------------------------------------------------
 
 
-def read_eval_log(path: Path) -> EvalMetrics:
-    if not path.exists():
-        raise F5Error(
-            f"No existe el log de eval {path}. Ejecuta `npx agent-cli eval | tee {path}`."
-        )
-    text = ANSI_RE.sub("", path.read_text(encoding="utf-8", errors="replace"))
+def parse_eval_metrics(text: str) -> EvalMetrics:
+    """Extrae métricas de eval de un texto crudo (puro, sin I/O).
+
+    Acepta el reporte de `npx agent-cli eval` (`Tests passed : N`,
+    `Tests failed`, `Score :`) y la salida cruda de pytest (`N passed`,
+    `M failed`, `K skipped`, `x.yyy`). Quita códigos ANSI. Fail-closed:
+    si no hay `passed` ni `score`, `F5Error`.
+    """
+    text = ANSI_RE.sub("", text)
 
     def _first(pattern: str, default: int | None = None) -> int | None:
         match = re.search(pattern, text)
@@ -1351,9 +1362,12 @@ def read_eval_log(path: Path) -> EvalMetrics:
     if failed is None:
         failed = _first(r"(\d+)\s+failed", 0)
     skipped = _first(r"(\d+)\s+skipped", 0)
-    score_match = re.search(r"Score\s*:\s*([\d.]+)", text)
+    # [BOT-BUILD-C5-196-HARDENING H1] exigir etiqueta `Score` (`Score\s*:?`) y,
+    # si no hay etiqueta, anclar el fallback a una línea propia con solo `x.yyy`.
+    # No aceptar un `1.000s`/`0.999` suelto dentro de otro texto (e.g. duración).
+    score_match = re.search(r"Score\s*:?\s*([\d.]+)", text)
     if score_match is None:
-        score_match = re.search(r"([01]\.\d{3})", text)
+        score_match = re.search(r"(?m)^\s*([01]\.\d{3})\s*$", text)
     if passed is None or score_match is None:
         raise F5Error("No se pudo parsear el log de eval (passed/score).")
     return EvalMetrics(
@@ -1362,6 +1376,161 @@ def read_eval_log(path: Path) -> EvalMetrics:
         skipped=int(skipped or 0),
         score=score_match.group(1),
     )
+
+
+def _validate_eval_freshness(
+    path: Path,
+    *,
+    max_age_s: float | None,
+    now: float | None,
+) -> None:
+    """Fail-closed si el log de eval es stale o tiene mtime futuro.
+
+    [BOT-BUILD-C5-196-HARDENING H2] `max_age_s` no finito (`nan`, `-inf`) o
+    negativo → `F5Error`. `+inf` explícito se mapea a `None` (desactivar
+    frescura); `max_age_s=None` también desactiva. `math.isfinite` se usa.
+    """
+    if max_age_s is None:
+        return
+    # `+inf` explícito → desactivar; cualquier otro no-finito → rechazar.
+    if isinstance(max_age_s, float) and math.isinf(max_age_s):
+        if max_age_s == math.inf:
+            return
+        raise F5Error(
+            f"`max_age_s` no finito ({max_age_s!r}); rechazado. Usa None o inf para desactivar."
+        )
+    try:
+        finite = math.isfinite(max_age_s)
+    except (TypeError, ValueError) as exc:
+        raise F5Error(f"`max_age_s` no numérico/finito: {max_age_s!r}.") from exc
+    if not finite:
+        raise F5Error(
+            f"`max_age_s` no finito ({max_age_s!r}); rechazado. Usa None o inf para desactivar."
+        )
+    if max_age_s < 0:
+        raise F5Error(f"`max_age_s` negativo ({max_age_s!r}); rechazado.")
+    mtime = path.stat().st_mtime
+    current = time.time() if now is None else now
+    if not math.isfinite(current):
+        raise F5Error(f"`now` no finito ({current!r}); no se valida frescura stale.")
+    age = current - mtime
+    if age < 0:
+        raise F5Error(
+            f"Log de eval {path} con mtime futuro; no se certifica con evidencia stale."
+        )
+    if age > max_age_s:
+        raise F5Error(
+            f"Log de eval {path} stale: edad {age:.0f}s > {max_age_s:.0f}s. "
+            "Re-ejecuta `npx agent-cli eval` o usa el eval interno (sin --no-eval-rerun)."
+        )
+
+
+def read_eval_log(
+    path: Path,
+    *,
+    max_age_s: float | None = DEFAULT_EVAL_MAX_AGE_S,
+    now: float | None = None,
+) -> EvalMetrics:
+    """Lee métricas de eval desde un archivo, con validación de frescura.
+
+    Fail-closed si no existe, no parsea, es stale o tiene mtime futuro.
+    `max_age_s=None` desactiva la comprobación de frescura. `now` es
+    inyectable para tests deterministas.
+    """
+    if not path.exists():
+        raise F5Error(
+            f"No existe el log de eval {path}. Ejecuta `npx agent-cli eval | tee {path}`."
+        )
+    _validate_eval_freshness(path, max_age_s=max_age_s, now=now)
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return parse_eval_metrics(text)
+
+
+def run_eval_and_capture(root: Path, timeout: int = DEFAULT_EVAL_TIMEOUT_S) -> EvalMetrics:
+    """Ejecuta `npx agent-cli eval` internamente y parsea su salida.
+
+    No lee `.f5_eval.log`. Fail-closed ante `npx` ausente, timeout,
+    `returncode != 0` (incl. score < 0.9 de `cmdEval`) o salida no parseable.
+    `cwd=root`. Reusa `parse_eval_metrics`; no duplica regex.
+    """
+    root = Path(root)
+    try:
+        result = subprocess.run(
+            list(EVAL_COMMAND),
+            cwd=root,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except FileNotFoundError as exc:
+        raise F5Error(
+            f"`{EVAL_COMMAND[0]}` no encontrado en PATH; no se puede ejecutar `npx agent-cli eval`."
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise F5Error(
+            f"`npx agent-cli eval` excedió timeout={timeout}s; no se certifica."
+        ) from exc
+    except OSError as exc:
+        raise F5Error(f"No se pudo ejecutar `npx agent-cli eval`: {exc}") from exc
+
+    combined = (result.stdout or "") + "\n" + (result.stderr or "")
+    if result.returncode != 0:
+        # `cmdEval` exit 1 si score<0.9; también cualquier fallo del runner.
+        raise F5Error(
+            f"`npx agent-cli eval` exit {result.returncode}; no se certifica. "
+            f"cola={ANSI_RE.sub('', combined).strip()[-400:]!r}"
+        )
+    return parse_eval_metrics(combined)
+
+
+def _resolve_eval_log_path(paths: RepoPaths, override: Path | str | None) -> Path:
+    """Ruta canónica de inyección; rechaza escapes fuera de `root`, no-archivo."""
+    root = paths.root.resolve()
+    if override is None:
+        candidate = paths.eval_log
+    else:
+        raw = Path(override)
+        candidate = raw if raw.is_absolute() else (root / raw)
+    candidate = candidate.resolve()
+    if candidate != root and root not in candidate.parents:
+        raise F5Error(
+            f"Log de eval fuera de la raíz del repo: {candidate}; se exige ruta canónica dentro de {root}."
+        )
+    if not candidate.exists():
+        raise F5Error(f"No existe el log de eval inyectado {candidate}.")
+    if not candidate.is_file():
+        raise F5Error(f"El log de eval inyectado no es un archivo: {candidate}.")
+    return candidate
+
+
+def obtain_eval_metrics(
+    paths: RepoPaths,
+    eval_log_override: Path | str | None = None,
+    no_rerun: bool = False,
+    denominator: str | None = None,
+    *,
+    max_age_s: float | None = DEFAULT_EVAL_MAX_AGE_S,
+    now: float | None = None,
+    timeout: int = DEFAULT_EVAL_TIMEOUT_S,
+) -> EvalMetrics:
+    """Obtiene métricas de eval — Opción C híbrida — sin bajar invariantes.
+
+    - Default seguro (A): `no_rerun=False` y sin override → `run_eval_and_capture`.
+    - Inyección explícita (B): `no_rerun=True` o `eval_log_override` → `read_eval_log`
+      con ruta canónica + frescura < `max_age_s`. Nunca silencioso.
+    - Si `denominator` se proporciona, aplica `validate_eval` (fail-closed).
+      `certify` además re-valida y `apply_certify` re-verifica; `validate_eval`
+      permanece intacto.
+    """
+    if no_rerun or eval_log_override is not None:
+        log_path = _resolve_eval_log_path(paths, eval_log_override)
+        metrics = read_eval_log(log_path, max_age_s=max_age_s, now=now)
+    else:
+        metrics = run_eval_and_capture(paths.root, timeout=timeout)
+
+    if denominator is not None:
+        validate_eval(metrics, denominator)
+    return metrics
 
 
 def validate_eval(metrics: EvalMetrics, denominator: str) -> None:
@@ -1476,11 +1645,22 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 def cmd_reconcile(args: argparse.Namespace) -> int:
     paths = RepoPaths.from_root(
-        Path(args.root), manifest=Path(args.manifest), eval_log=Path(args.eval_log)
+        Path(args.root), manifest=Path(args.manifest), eval_log=None
     )
-    metrics = read_eval_log(paths.eval_log) if args.eval_log else None
-    denominator = collect_denominator(paths.root) if metrics else None
-    if metrics and denominator:
+    metrics = None
+    denominator = None
+    # [BOT-BUILD-C5-196-F5-EVAL-LOG-DEPENDENCY] bug `if args.eval_log` arreglado:
+    # `--eval-log` default None; modo métricas SOLO si el caller lo pide
+    # explícitamente (--eval-log PATH o --no-eval-rerun). Reconciliar sin eval
+    # funciona documental. Nunca silencioso; `validate_eval` intacto.
+    if args.eval_log is not None or args.no_eval_rerun:
+        metrics = obtain_eval_metrics(
+            paths,
+            eval_log_override=args.eval_log,
+            no_rerun=args.no_eval_rerun,
+            max_age_s=args.eval_max_age,
+        )
+        denominator = collect_denominator(paths.root)
         validate_eval(metrics, denominator)
     diff = apply_reconcile(
         paths,
@@ -1499,12 +1679,22 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
 
 def cmd_certify(args: argparse.Namespace) -> int:
     paths = RepoPaths.from_root(
-        Path(args.root), manifest=Path(args.manifest), eval_log=Path(args.eval_log)
+        Path(args.root), manifest=Path(args.manifest), eval_log=None
     )
     check_worktree(paths.root, args.allow_dirty_path)
     commit = commit_info(paths.root, args.commit, c4_status=args.c4_status)
-    metrics = read_eval_log(paths.eval_log)
     denominator = args.denominator or collect_denominator(paths.root)
+    # [BOT-BUILD-C5-196-F5-EVAL-LOG-DEPENDENCY] Opción C:
+    # default eval interno; inyección explícita con ruta + frescura; nunca se
+    # lee un `.f5_eval.log` stale por accidente. `validate_eval` + `apply_certify`
+    # + `_atomic_write` sin cambios.
+    metrics = obtain_eval_metrics(
+        paths,
+        eval_log_override=args.eval_log,
+        no_rerun=args.no_eval_rerun,
+        denominator=denominator,
+        max_age_s=args.eval_max_age,
+    )
     validate_eval(metrics, denominator)
     result = apply_certify(
         paths,
@@ -1529,16 +1719,26 @@ def cmd_certify(args: argparse.Namespace) -> int:
 
 def cmd_backfill(args: argparse.Namespace) -> int:
     paths = RepoPaths.from_root(
-        Path(args.root), manifest=Path(args.manifest), eval_log=Path(args.eval_log)
+        Path(args.root), manifest=Path(args.manifest), eval_log=None
     )
     if args.collect_denominators:
         collect_backfill_denominators(paths.root, paths.manifest)
         if args.collect_only:
             return 0
     manifest = load_manifest(paths.manifest)
-    metrics = read_eval_log(paths.eval_log) if paths.eval_log.exists() else None
-    denominator = collect_denominator(paths.root) if metrics else None
-    if metrics and denominator:
+    # [BOT-BUILD-C5-196-F5-EVAL-LOG-DEPENDENCY] backfill histórico NO auto-activa
+    # métricas por el mero hecho de que `.f5_eval.log` exista. Métricas opcionales
+    # y EXPLÍCITAS (--eval-log PATH o --no-eval-rerun); `validate_eval` intacto.
+    metrics = None
+    denominator = None
+    if args.eval_log is not None or args.no_eval_rerun:
+        metrics = obtain_eval_metrics(
+            paths,
+            eval_log_override=args.eval_log,
+            no_rerun=args.no_eval_rerun,
+            max_age_s=args.eval_max_age,
+        )
+        denominator = collect_denominator(paths.root)
         validate_eval(metrics, denominator)
     result = apply_backfill(
         paths,
@@ -1587,8 +1787,29 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--manifest", default=str(DEFAULT_MANIFEST_REL), help="Ruta del manifest de backfill"
     )
+    # [BOT-BUILD-C5-196-F5-EVAL-LOG-DEPENDENCY] default seguro: eval interno.
+    # `--eval-log` es override de inyección explícita (no truthy por defecto).
     parser.add_argument(
-        "--eval-log", default=str(DEFAULT_EVAL_LOG_REL), help="Log de `npx agent-cli eval`"
+        "--eval-log",
+        default=None,
+        help=(
+            "Ruta a un log de `npx agent-cli eval` para inyectar (ruta canónica, "
+            f"frescura < {DEFAULT_EVAL_MAX_AGE_S}s). Default None → eval interno."
+        ),
+    )
+    parser.add_argument(
+        "--no-eval-rerun",
+        action="store_true",
+        help=(
+            "Opt-in inyección: NO re-ejecutar eval; exige log fresco "
+            f"(default `{DEFAULT_EVAL_LOG_REL}`, frescura < eval-max-age)."
+        ),
+    )
+    parser.add_argument(
+        "--eval-max-age",
+        type=float,
+        default=float(DEFAULT_EVAL_MAX_AGE_S),
+        help=f"Frescura máxima del log inyectado en segundos (default {DEFAULT_EVAL_MAX_AGE_S}).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
