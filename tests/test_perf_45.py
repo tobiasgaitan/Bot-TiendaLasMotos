@@ -105,9 +105,9 @@ async def test_fallback_price_parsing():
             # Verify that calculate_payment was called with correct parsed price (6200000.0)
             mock_financial.calculate_payment.assert_called_once_with(
                 precio=6200000.0,
-                inicial=0,
+                inicial=620000.0,
                 plazo_meses=24,
-                entidad="Crediorbe",
+                entidad="Brilla de Gases",
                 moto_cc=0.0,
                 category="Urban"
             )      
