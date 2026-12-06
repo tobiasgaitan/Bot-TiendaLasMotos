@@ -148,6 +148,53 @@ class TestPaso2NotBackstopped:
 
 
 # ---------------------------------------------------------------------------
+# PASO 1 (BOT-PLAN-C5-189-PHASE1-MATRIZ-001)
+# ---------------------------------------------------------------------------
+class TestPaso1NotBackstopped:
+    def test_paso1_profiling_con_capturas_no_es_matriz(self) -> None:
+        """PASO 1 con datos capturados no es MATRIZ: el cierre canónico no se sustituye."""
+        decision = RoutingDecision(
+            provider="deepseek",
+            reason="turno_4_profiling",
+            captured_count=3,
+            siguiente_pendiente="Ocupación",
+            fase="PHASE_1_PROFILING",
+        )
+        shim = _FakeToolShim(text="¿Quieres ver más detalles de la moto?", tool_calls=[])
+        backstop, reason = _should_backstop(decision, shim)
+        assert backstop is False
+        assert reason == ""
+
+    def test_paso1_profiling_ruta_productiva_no_backstop(self) -> None:
+        """Reproduce el turno real: checklist PHASE_1 + 3 capturados → deepseek turno_4."""
+        from app.services.hybrid_llm_router import RoutingHint, route_by_context
+
+        hint = RoutingHint(
+            phase="PHASE_1_PROFILING",
+            captured_count=3,
+            siguiente_pendiente="Ocupación",
+        )
+        decision = route_by_context([], None, routing_hint=hint)
+        assert decision.reason == "turno_4_profiling"
+
+        shim = _FakeToolShim(text="¿Quieres ver más detalles de la moto?", tool_calls=[])
+        assert _should_backstop(decision, shim) == (False, "")
+
+    def test_paso1_profiling_con_capturas_no_backstop_tool_prematuro(self) -> None:
+        """El gate es compartido; el tool prematuro en PASO 1 lo rechaza ai_brain
+        (TOOL REJECTION, L3320-3342), no el router."""
+        decision = RoutingDecision(
+            provider="deepseek",
+            reason="turno_4_profiling",
+            captured_count=3,
+            siguiente_pendiente="Ocupación",
+            fase="PHASE_1_PROFILING",
+        )
+        shim = _FakeToolShim(text=None, tool_calls=_credit_tool())
+        assert _should_backstop(decision, shim) == (False, "")
+
+
+# ---------------------------------------------------------------------------
 # Mordidas de arquitectura
 # ---------------------------------------------------------------------------
 class TestBackstopMordidas:
@@ -200,6 +247,9 @@ class TestBackstopMordidas:
         ("PHASE_3_CREDIT_PROFILING", 8, "COMPLETO", True),
         ("PHASE_2_HABEAS_DATA", 0, None, False),
         ("PHASE_1_PROFILING", 0, None, False),
+        ("PHASE_1_PROFILING", 3, "Ocupación", False),
+        ("PHASE_1_PROFILING", 0, "Ocupación", False),
+        ("PHASE_1_PROFILING", 7, "COMPLETO", False),
         (None, 0, None, False),
         (None, 0, "COMPLETO", False),
     ],

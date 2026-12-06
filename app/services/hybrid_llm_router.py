@@ -391,6 +391,12 @@ def _is_matrix_context(decision: RoutingDecision) -> bool:
     # PASO 2 (Habeas) no son MATRIZ: la simulación ciega es legítima allí.
     if decision.credit_exception:
         return False
+    # [BOT-PLAN-C5-189-PHASE1-MATRIZ-001] PASO 1 no es MATRIZ: el cierre
+    # canónico (precio + imagen + Ficha Técnica) no se sustituye por una
+    # pregunta de matriz. Va antes de captured_count porque en PASO 1 el
+    # checklist puede traer 3+ campos capturados.
+    if decision.fase == "PHASE_1_PROFILING":
+        return False
     if decision.fase == "PHASE_2_HABEAS_DATA":
         return False
     if decision.fase == "PHASE_3_CREDIT_PROFILING":
