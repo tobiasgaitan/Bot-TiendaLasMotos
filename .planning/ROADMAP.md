@@ -1,6 +1,8 @@
 # Roadmap - Bot-TiendaLasMotos
  
 ## Tasks Completadas (v10.47.5+)
+- [x] **BOT-BUILD-C5-194 (v10.78.19): C5-194 fixture inconsistente cierre_ruta** [[BOT-BUILD-C5-194] commit `9569a7e`; componentes: `tests/test_cierre_ruta_legacy_h1.py`. C5-194 cerrado. Certificación: 1503/1503 PASSED (denominador M4-003: 1503 (1471 tests/ + 32 scripts/)); Score 1.000; C4 intacto. ΔM4-003=0.]
+- [x] **BOT-BUILD-184 (v10.78.18): robustez y observabilidad router híbrido** [commit `0ccb57b`; componentes: `app/services/hybrid_llm_router.py`, `tests/test_184_credit_exception_router.py`, `tests/test_firstmsg_credit_exception_103.py`. Certificación: 1503/1503 PASSED; Score 1.000; C4 intacto.]
 - [x] **BOT-BUILD-C5-197-INFRA-NODE24-001 (v10.78.17): feat: migrar 13 actions de Node 20 a Node 24 en workflows** [[BOT-BUILD-C5-197-INFRA-NODE24-001] feat: migrar 13 actions de Node 20 a Node 24 en workflows; componentes: `.github/workflows/deploy-beta.yml`, `.github/workflows/deploy.yml`, `.github/workflows/qa-pipeline.yml`. Certificación: 1497/1497 PASSED (denominador M4-003: 1497 (1465 tests/ + 32 scripts/)); Score 1.000; C4 intacto.]
 - [x] **BOT-BUILD-C5-196-HARDENING (v10.78.16): Fix colateral test_perf_45: mock de credenciales Google (necesario para certify C5-196)** [[BOT-BUILD-C5-196-HARDENING] Fix colateral test_perf_45: mock de credenciales Google (necesario para certify C5-196); componentes: `tests/test_perf_45.py`. Certificación: 1497/1497 PASSED (denominador M4-003: 1497 (1465 tests/ + 32 scripts/)); Score 1.000; C4 intacto.]
 - [x] **BOT-BUILD-C5-187-EVAL-ROUTER-PARITY-001 (v10.78.15): feat: paridad eval↔producción del router híbrido (backstop + gate)** [[BOT-BUILD-C5-187-EVAL-ROUTER-PARITY-001] feat: paridad eval↔producción del router híbrido (backstop + gate); componentes: `scripts/china_eval/common/hybrid_router.py`, `scripts/china_eval/test_hybrid_router_parity.py`. Certificación: 1436/1436 PASSED (denominador M4-003: 1436 (1404 tests/ + 32 scripts/)); Score 1.000; INTACT]
@@ -174,4 +176,4 @@
 •  Decisión de tráfico a producción tras ventana F4.5 del híbrido.
 
 ---
-*Last updated: 2026-12-06 (BOT-BUILD-C5-197-INFRA-NODE24-001 completado; denominador 1497 (1465 tests/ + 32 scripts/))*
+*Last updated: 2026-12-06 (BOT-BUILD-C5-194 completado; hito 63; v10.78.19; denominador 1503)*
