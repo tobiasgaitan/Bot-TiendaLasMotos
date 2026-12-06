@@ -216,8 +216,10 @@ def route_by_context(
     """Decide proveedor según contenido/config. Nunca falla abierto: excepciones → Gemini."""
     # [BOT-BUILD-HYBRID-ROUTER-CREDIT-EXCEPTION-184] La excepción de crédito
     # viaja en el hint (no en `contents`): el tool loop no recibe checklist.
-    credit_exception = bool(routing_hint and routing_hint.credit_exception)
+    credit_exception = False
     try:
+        if routing_hint is not None:
+            credit_exception = bool(routing_hint.credit_exception)
         state = _parse_profiling_state(contents)
 
         # [BOT-BUILD-BLINDSTUDY-ARGS-FAQ-183] El caller puede declarar el estado
@@ -542,7 +544,7 @@ def _apply_backstop_sync(
     """Guard post-respuesta síncrono; máximo 1 re-enrute a Gemini."""
     backstop, reason = _should_backstop(decision, shim)
     if decision.credit_exception:
-        logger.info(
+        logger.debug(
             "⏭️ [HYBRID PASO2] backstop_exempt reason=credit_exception fase=%s",
             decision.fase,
         )
@@ -610,7 +612,7 @@ async def _apply_backstop_async(
     """Guard post-respuesta asíncrono; máximo 1 re-enrute a Gemini."""
     backstop, reason = _should_backstop(decision, shim)
     if decision.credit_exception:
-        logger.info(
+        logger.debug(
             "⏭️ [HYBRID PASO2] backstop_exempt reason=credit_exception fase=%s",
             decision.fase,
         )

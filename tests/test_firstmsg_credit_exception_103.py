@@ -378,11 +378,14 @@ async def test_13_routing_hint_carries_credit_exception():
 @pytest.mark.asyncio
 async def test_14_internal_credit_exception_flag_not_leaked_to_prompt():
     brain = _brain()
-    prospect = _prospect()
-    captured = {}
+    prospect = _prospect(_catalog_top_name="SENTINEL_CATALOG_LEAK")
+    captured = {"prompts": []}
 
     async def mock_gemini(*args, **kwargs):
-        captured["prompt"] = args[1] if len(args) > 1 else ""
+        prompt = kwargs.get("contents")
+        if prompt is None and len(args) > 1:
+            prompt = args[1]
+        captured["prompts"].append(prompt)
         return _tool_response("calculate_credit_score")
 
     with patch.object(brain, "_call_gemini_with_retry_async", side_effect=mock_gemini), \
@@ -395,8 +398,22 @@ async def test_14_internal_credit_exception_flag_not_leaked_to_prompt():
                 history=[],
             )
 
-    assert "_paso1_credit_exception" not in captured["prompt"]
-    assert "_catalog_top_name" not in captured["prompt"]
+    # La fixture debe haber inyectado ambos datos internos: sin esto, las
+    # aserciones de no-fuga serían vacuas.
+    assert prospect.get("_paso1_credit_exception") is True
+    assert prospect.get("_catalog_top_name") == "SENTINEL_CATALOG_LEAK"
+
+    prompts = captured["prompts"]
+    assert prompts
+    string_prompts = [prompt for prompt in prompts if isinstance(prompt, str)]
+    assert string_prompts
+    assert all(prompt for prompt in string_prompts)
+    assert any("VICTORY NEW LIFE" in prompt for prompt in string_prompts)
+
+    for prompt in string_prompts:
+        assert "_paso1_credit_exception" not in prompt
+        assert "_catalog_top_name" not in prompt
+        assert "SENTINEL_CATALOG_LEAK" not in prompt
 
 
 # ── Router híbrido: ids de tool calls ────────────────────────────────────────
