@@ -1,11 +1,20 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.16 | Hito: BOT-BUILD-C5-196-HARDENING — Fix colateral test_perf_45: mock de credenciales Google (necesario para certify C5-196) | Coherence Score:  1.000 (Certificado vía GSD Framework — 1497/1497 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1497 items recolectados = 1465 tests/ + 32 scripts/)
+Versión: v10.78.17 | Hito: BOT-BUILD-C5-197-INFRA-NODE24-001 — feat: migrar 13 actions de Node 20 a Node 24 en workflows | Coherence Score:  1.000 (Certificado vía GSD Framework — 1497/1497 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1497 items recolectados = 1465 tests/ + 32 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 
 ### Current Position
+**Phase:** BOT-BUILD-C5-197-INFRA-NODE24-001 (v10.78.17) — feat: migrar 13 actions de Node 20 a Node 24 en workflows.
+- **Evidencia:** [BOT-BUILD-C5-197-INFRA-NODE24-001] feat: migrar 13 actions de Node 20 a Node 24 en workflows
+- **Componentes:** `.github/workflows/deploy-beta.yml`, `.github/workflows/deploy.yml`, `.github/workflows/qa-pipeline.yml`
+- **Certificación:** 1497/1497 PASSED (denominador M4-003: 1497 (1465 tests/ + 32 scripts/)); Score 1.000; C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.17):
+  - **Documento Maestro:** hito 61 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.17.
+  - **Verificación:** `npx agent-cli eval` → 1497/1497, Score 1.000.
+### Posición anterior (BOT-BUILD-C5-196-HARDENING)
 **Phase:** BOT-BUILD-C5-196-HARDENING (v10.78.16) — Fix colateral test_perf_45: mock de credenciales Google (necesario para certify C5-196).
 - **Evidencia:** [BOT-BUILD-C5-196-HARDENING] Fix colateral test_perf_45: mock de credenciales Google (necesario para certify C5-196)
 - **Componentes:** `tests/test_perf_45.py`
@@ -242,12 +251,12 @@ Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 - **C5-147** (REGISTRADO, v10.78.0): varianza de modelo en simulación ciega de PASO 2 — live run `paso2-fix-20260825-1038` reportó ROJO por "egreso no contiene cuota/simulación de crédito" (el modelo no invocó `calculate_credit_score`). Clasificado como varianza de modelo, no como fallo del fix 100; el backstop MATRIZ permanece inerte en PASO 2. Seguimiento en ventana F4.5.
 - ~~**C5-041:** CERRADO — minScale=1 físico en Cloud Run confirmado en revisión 00447; header de consola stale (cosmético).~~
 
-**Previous:** BOT-BUILD-C5-187-EVAL-ROUTER-PARITY-001 (v10.78.15) — feat: paridad eval↔producción del router híbrido (backstop + gate).
-**Current:** BOT-BUILD-C5-196-HARDENING (v10.78.16) — Fix colateral test_perf_45: mock de credenciales Google (necesario para certify C5-196).
-**Next:** BOT-BUILD-C5-196-HARDENING: Endurecer parser score, frescura fail-closed, comando F5 canónico + fixes colaterales 183-B y test_perf_45
+**Previous:** BOT-BUILD-C5-196-HARDENING (v10.78.16) — Fix colateral test_perf_45: mock de credenciales Google (necesario para certify C5-196).
+**Current:** BOT-BUILD-C5-197-INFRA-NODE24-001 (v10.78.17) — feat: migrar 13 actions de Node 20 a Node 24 en workflows.
+**Next:** BOT-BUILD-C5-197-INFRA-NODE24-001: migrar 13 actions de Node 20 a Node 24 en workflows
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-12-06 (BOT-BUILD-C5-196-HARDENING completado; hito 60; v10.78.16)*
+*Last updated: 2026-12-06 (BOT-BUILD-C5-197-INFRA-NODE24-001 completado; hito 61; v10.78.17)*
