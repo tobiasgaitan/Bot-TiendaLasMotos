@@ -497,7 +497,7 @@ async def test_legacy_branch_uses_crm_income_when_llm_omits():
             "rate_key": "banco",
             "link_url": "https://slm.bancodebogota.com/mctn45s5",
             "requires_aval": False,
-            "cierre_ruta": 2,
+            "cierre_ruta": 1,
         }
     )
     await _run_legacy_turn(
