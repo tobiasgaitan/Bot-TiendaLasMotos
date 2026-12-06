@@ -1293,8 +1293,14 @@ class DualProviderChat:
 
         return messages
 
-    async def send_message(self, contents: Any, config: Any = None) -> Any:
-        """Envía un turno y retorna respuesta google-genai-shapped."""
+    async def send_message(self, contents: Any, config: Any = None, **kwargs: Any) -> Any:
+        """Envía un turno y retorna respuesta google-genai-shapped.
+
+        ``routing_hint`` (183-B) solo lo consume el router híbrido; aquí se
+        acepta y se ignora para que `ai_brain` pueda pasarlo sin condicionar
+        el proveedor activo.
+        """
+        kwargs.pop("routing_hint", None)
         # F1.5: medir el historial ANTES de append para poder contar cuántos
         # mensajes OpenAI aporta el turno actual después de la conversión.
         prev_turn_messages = len(self.to_openai_messages())
