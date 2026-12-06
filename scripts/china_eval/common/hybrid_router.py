@@ -53,6 +53,25 @@ class RoutingDecision:
     reason: str
     captured_count: int
     siguiente_pendiente: Optional[str]
+    # [BOT-PLAN-C5-189-EVAL-PARITY-001] Espejo de producción: la fase habilita
+    # la exclusión de PASO 1 en el gate MATRIZ y credit_exception exime el
+    # backstop del turno de simulación ciega same-turn.
+    fase: Optional[str] = None
+    credit_exception: bool = False
+
+
+@dataclass(frozen=True)
+class RoutingHint:
+    """Estado real del embudo declarado por el caller (subconjunto de producción).
+
+    El eval no tiene overrides de provider/reason; solo necesita los campos
+    que alimentan `_is_matrix_context` y el gate de backstop.
+    """
+
+    captured_count: Optional[int] = None
+    siguiente_pendiente: Optional[str] = None
+    fase: Optional[str] = None
+    credit_exception: bool = False
 
 
 def _extract_last_checklist(prompt_text: str) -> str:
@@ -66,28 +85,73 @@ def _extract_last_checklist(prompt_text: str) -> str:
     return blocks[-1] if blocks else ""
 
 
-def _parse_profiling_state(prompt_text: str) -> tuple[int, Optional[str]]:
+def _parse_profiling_state(
+    prompt_text: str,
+) -> tuple[int, Optional[str], Optional[str]]:
     latest = _extract_last_checklist(prompt_text)
     captured_count = len(re.findall(r'<item[^>]+estado="CAPTURADO"', latest))
     m = re.search(r"<siguiente_pendiente>([^<]+)</siguiente_pendiente>", latest)
     siguiente = m.group(1).strip() if m else None
-    return captured_count, siguiente
+    # El prompt del eval ACUMULA un <fase_actual> por turno: la fase vigente del
+    # turno actual es la última. Producción usa el primer match porque recibe
+    # solo el prompt del turno, no el historial completo.
+    fases = re.findall(r"<fase_actual>([^<]+)</fase_actual>", prompt_text)
+    fase = fases[-1].strip() if fases else None
+    return captured_count, siguiente, fase
 
 
-def route_by_context(prompt_text: str) -> RoutingDecision:
+def route_by_context(
+    prompt_text: str,
+    routing_hint: Optional[RoutingHint] = None,
+) -> RoutingDecision:
     """Decide proveedor según el prompt; nunca falla abierto."""
     try:
-        captured_count, siguiente = _parse_profiling_state(prompt_text)
+        captured_count, siguiente, fase = _parse_profiling_state(prompt_text)
+
+        if routing_hint is not None:
+            if routing_hint.captured_count is not None:
+                captured_count = routing_hint.captured_count
+            if routing_hint.siguiente_pendiente is not None:
+                siguiente = routing_hint.siguiente_pendiente
+            if routing_hint.fase is not None:
+                fase = routing_hint.fase
+
+        credit_exception = bool(routing_hint and routing_hint.credit_exception)
+        if credit_exception:
+            return RoutingDecision(
+                "gemini", "simulacion_ciega_paso2",
+                captured_count, siguiente, fase, True,
+            )
+
+        # Fallback histórico: conserva el substring cuando no hay <fase_actual>.
+        fase_efectiva = fase or (
+            "PHASE_3_CREDIT_PROFILING"
+            if "PHASE_3_CREDIT_PROFILING" in prompt_text
+            else None
+        )
+
         if siguiente == "COMPLETO":
-            return RoutingDecision("gemini", "cierre_fase_completo", captured_count, siguiente)
-        if captured_count > 0 or "PHASE_3_CREDIT_PROFILING" in prompt_text:
+            return RoutingDecision(
+                "gemini", "cierre_fase_completo",
+                captured_count, siguiente, fase_efectiva,
+            )
+        if captured_count > 0 or fase_efectiva == "PHASE_3_CREDIT_PROFILING":
             if captured_count >= 7:
-                return RoutingDecision("gemini", "frontera_turno_7_matriz", captured_count, siguiente)
-            return RoutingDecision("deepseek", f"turno_{captured_count + 1}_profiling", captured_count, siguiente)
-        return RoutingDecision("deepseek", "default_profiling", captured_count, siguiente)
+                return RoutingDecision(
+                    "gemini", "frontera_turno_7_matriz",
+                    captured_count, siguiente, fase_efectiva,
+                )
+            return RoutingDecision(
+                "deepseek", f"turno_{captured_count + 1}_profiling",
+                captured_count, siguiente, fase_efectiva,
+            )
+        return RoutingDecision(
+            "deepseek", "default_profiling",
+            captured_count, siguiente, fase_efectiva,
+        )
     except Exception as exc:
         logger.exception("[HYBRID EVAL] route_by_context falló: %s", exc)
-        return RoutingDecision("gemini", "route_fallback_gemini", -1, None)
+        return RoutingDecision("gemini", "route_fallback_gemini", -1, None, None)
 
 
 def _count_questions(text: str | None) -> int:
@@ -108,16 +172,43 @@ def _has_premature_credit_tool(tool_calls: list[dict[str, Any]], siguiente: Opti
     return any(tc.get("function", {}).get("name") == "calculate_credit_score" for tc in tool_calls)
 
 
+def _is_matrix_context(decision: RoutingDecision) -> bool:
+    """True solo si la llamada pertenece al núcleo MATRIZ (profiling/frontera/cierre)."""
+    if decision.credit_exception:
+        return False
+    # [BOT-PLAN-C5-189-EVAL-PARITY-001] PASO 1 no es MATRIZ: el cierre canónico
+    # (precio + imagen + Ficha Técnica) no se sustituye por una pregunta de
+    # matriz. Va antes de captured_count porque en PASO 1 el checklist puede
+    # traer 3+ campos capturados.
+    if decision.fase == "PHASE_1_PROFILING":
+        return False
+    if decision.fase == "PHASE_2_HABEAS_DATA":
+        return False
+    if decision.fase == "PHASE_3_CREDIT_PROFILING":
+        return True
+    if decision.captured_count > 0:
+        return True
+    return bool(decision.siguiente_pendiente and decision.siguiente_pendiente != "COMPLETO")
+
+
 def _should_backstop(
     decision: RoutingDecision,
     content: str | None,
     tool_calls: list[dict[str, Any]],
 ) -> tuple[bool, str]:
-    if _has_premature_credit_tool(tool_calls, decision.siguiente_pendiente):
-        return True, "backstop_tool_prematuro"
-    if decision.siguiente_pendiente and decision.siguiente_pendiente != "COMPLETO":
-        if _count_questions(content) == 1 and not _matches_expected_field(content, decision.siguiente_pendiente):
-            return True, "backstop_desviacion_orden"
+    if decision.credit_exception:
+        return False, ""
+
+    if _is_matrix_context(decision):
+        if _has_premature_credit_tool(tool_calls, decision.siguiente_pendiente):
+            return True, "backstop_tool_prematuro"
+
+        if decision.siguiente_pendiente and decision.siguiente_pendiente != "COMPLETO":
+            if _count_questions(content) == 1 and not _matches_expected_field(
+                content, decision.siguiente_pendiente
+            ):
+                return True, "backstop_desviacion_orden"
+
     return False, ""
 
 
