@@ -34,7 +34,7 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # [BOT-BUILD-SECURITY-202] Barrera anti-filtración de secretos (Fase 5).
       # Escanea el rango del push/PR: bloquea cualquier credencial NUEVA con
@@ -42,7 +42,7 @@ jobs:
       # completo se ejecuta como verificación única post-scrub (Fase 3, H-A);
       # activarlo aquí antes del scrub dejaría el gate rojo por la deuda histórica.
       - name: Secret Leak Gate (Gitleaks)
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3.0.0
 
       # [BOT-BUILD-CICD-SECRET-REF-204] Guard de regresión: PROHIBIDO reintroducir
       # WHATSAPP_TOKEN como literal en flags de env vars de cualquier workflow
@@ -78,17 +78,17 @@ jobs:
           echo "✅ FORENSIC: workflows limpios de inyección literal, mutación IAM y lectura de metadata."
 
       - name: Setup Node.js Environment
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: '20'
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.13'
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v8.3.2
         with:
           version: "latest"
           enable-cache: false
