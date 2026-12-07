@@ -1,11 +1,20 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.19 | Hito: [BOT-BUILD-C5-194] — C5-194 fixture inconsistente cierre_ruta | Coherence Score:  1.000 (Certificado vía GSD Framework — 1503/1503 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1503 items recolectados = 1471 tests/ + 32 scripts/)
+Versión: v10.78.22 | Hito: [BOT-BUILD-C5-201] — Help CLI: documentar 9 flags sin help en reconcile/backfill | Coherence Score:  1.000 (Certificado vía GSD Framework — 1512/1512 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1512 items recolectados = 1480 tests/ + 32 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 
 ### Current Position
+**Phase:** [BOT-BUILD-C5-201] (v10.78.22) — Help CLI: documentar 9 flags sin help en reconcile/backfill.
+- **Evidencia:** commit c4c7354; tag v10.78.22; verificación `npx agent-cli eval` 1512/1512 Score 1.000
+- **Componentes:** `.opencode/scripts/f5_doc_sync.py`, `tests/test_f5_doc_sync.py`
+- **Certificación:** 1512/1512 PASSED (denominador M4-003: 1512 (1480 tests/ + 32 scripts/)); Score 1.000; C4 intacto. ΔM4-003=+9
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.22):
+  - **Documento Maestro:** hito 64 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.22.
+  - **Verificación:** `npx agent-cli eval` → 1512/1512, Score 1.000.
+### Posición anterior (BOT-BUILD-C5-194)
 **Phase:** BOT-BUILD-C5-194 (v10.78.19) — C5-194 fixture inconsistente cierre_ruta.
 - **Evidencia:** commit 9569a7e, tag v10.78.19
 - **Componentes:** `tests/test_cierre_ruta_legacy_h1.py`
@@ -251,12 +260,12 @@ Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 - **C5-147** (REGISTRADO, v10.78.0): varianza de modelo en simulación ciega de PASO 2 — live run `paso2-fix-20260825-1038` reportó ROJO por "egreso no contiene cuota/simulación de crédito" (el modelo no invocó `calculate_credit_score`). Clasificado como varianza de modelo, no como fallo del fix 100; el backstop MATRIZ permanece inerte en PASO 2. Seguimiento en ventana F4.5.
 - ~~**C5-041:** CERRADO — minScale=1 físico en Cloud Run confirmado en revisión 00447; header de consola stale (cosmético).~~
 
-**Previous:** BOT-BUILD-C5-197 (v10.78.17)
-**Current:** BOT-BUILD-C5-194 (v10.78.19)
-**Next:** C5-194a — git push origin v10.78.19
+**Previous:** BOT-BUILD-C5-194 (v10.78.19)
+**Current:** [BOT-BUILD-C5-201] (v10.78.22) — Help CLI: documentar 9 flags sin help en reconcile/backfill.
+**Next:** Pendiente de definición.
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-12-06 (BOT-BUILD-C5-194 completado; hito 63; v10.78.19)*
+*Last updated: 2026-12-06 ([BOT-BUILD-C5-201] completado; hito 64; v10.78.22; denominador 1512 (1480 tests/ + 32 scripts/); Score 1.000)*
