@@ -577,7 +577,7 @@ def test_obtain_default_uses_rerun_not_log(monkeypatch: pytest.MonkeyPatch, tmp_
 
 def test_obtain_no_rerun_uses_read_eval_log(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     paths = _write_fixture(tmp_path)
-    _write_log(tmp_path)  # canonical .planning/.f5_eval.log fresco
+    p = _write_log(tmp_path)  # canonical .planning/.f5_eval.log fresco
     called = {"rerun": 0, "read": 0}
 
     def fake_rerun(root, timeout=900):
@@ -593,7 +593,13 @@ def test_obtain_no_rerun_uses_read_eval_log(monkeypatch: pytest.MonkeyPatch, tmp
     monkeypatch.setattr(f5, "run_eval_and_capture", fake_rerun)
     monkeypatch.setattr(f5, "read_eval_log", counting_read)
 
-    m = f5.obtain_eval_metrics(paths, eval_log_override=None, no_rerun=True, denominator=DENOM978)
+    m = f5.obtain_eval_metrics(
+        paths,
+        eval_log_override=None,
+        no_rerun=True,
+        denominator=DENOM978,
+        now=p.stat().st_mtime,
+    )
     assert m.passed == 978
     assert called == {"rerun": 0, "read": 1}
 
