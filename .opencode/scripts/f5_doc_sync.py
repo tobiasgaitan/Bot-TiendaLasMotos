@@ -1818,10 +1818,26 @@ def build_parser() -> argparse.ArgumentParser:
 
     reconcile = sub.add_parser("reconcile", help="Sincroniza STATE/ROADMAP con el doc")
     reconcile.add_argument("--to", required=True, help="Versión objetivo, p.ej. v10.78.10")
-    reconcile.add_argument("--note", default="backfill v10.78.1–v10.78.10")
-    reconcile.add_argument("--date", default=None)
-    reconcile.add_argument("--dry-run", action="store_true")
-    reconcile.add_argument("--stage", action="store_true")
+    reconcile.add_argument(
+        "--note",
+        default="backfill v10.78.1–v10.78.10",
+        help="Texto de Reconciliación documental y *Last updated*; no crea hitos.",
+    )
+    reconcile.add_argument(
+        "--date",
+        default=None,
+        help="Fecha ISO para *Last updated*; default: hoy.",
+    )
+    reconcile.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Imprime diff; no escribe ni stagea.",
+    )
+    reconcile.add_argument(
+        "--stage",
+        action="store_true",
+        help="Stagea DOCUMENTO_MAESTRO, STATE y ROADMAP; no con --dry-run.",
+    )
     reconcile.set_defaults(func=cmd_reconcile)
 
     certify = sub.add_parser("certify", help="Certifica un commit y escribe el hito")
@@ -1847,11 +1863,31 @@ def build_parser() -> argparse.ArgumentParser:
     certify.set_defaults(func=cmd_certify)
 
     backfill = sub.add_parser("backfill", help="Inserta hitos históricos sin bump")
-    backfill.add_argument("--date", default=None)
-    backfill.add_argument("--collect-denominators", action="store_true")
-    backfill.add_argument("--collect-only", action="store_true")
-    backfill.add_argument("--dry-run", action="store_true")
-    backfill.add_argument("--stage", action="store_true")
+    backfill.add_argument(
+        "--date",
+        default=None,
+        help="Fecha ISO para *Last updated*; default: hoy.",
+    )
+    backfill.add_argument(
+        "--collect-denominators",
+        action="store_true",
+        help="Recalcula denominador por commit y lo guarda en el manifest.",
+    )
+    backfill.add_argument(
+        "--collect-only",
+        action="store_true",
+        help="Junto a --collect-denominators: actualiza manifest y sale; solo, no protege.",
+    )
+    backfill.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Imprime diff; no escribe ni stagea.",
+    )
+    backfill.add_argument(
+        "--stage",
+        action="store_true",
+        help="Stagea los 3 .md + manifest; no con --dry-run.",
+    )
     backfill.set_defaults(func=cmd_backfill)
 
     return parser

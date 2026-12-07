@@ -350,6 +350,7 @@ def test_commit_evidence_is_flattened_to_a_single_line() -> None:
 # ===========================================================================
 import argparse  # noqa: E402
 import os  # noqa: E402
+import re  # noqa: E402
 import subprocess  # noqa: E402
 
 SAMPLE_EVAL = (
@@ -976,3 +977,184 @@ def test_neg_14_reconcile_without_eval_no_log(monkeypatch: pytest.MonkeyPatch, t
         eval_log=None, no_eval_rerun=False, eval_max_age=300.0,
     )
     assert f5.cmd_reconcile(args) == 0
+
+
+# ---- O1: --collect-only NO es guardia sin --collect-denominators -------------
+def test_o1_m1_collect_only_alone_does_not_prevent_backfill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """O1-M1 (mordida): `--collect-only` solo NO protege; apply_backfill corre.
+
+    Congela el comportamiento real y engañoso. Si este pin falla porque
+    apply_backfill ya no se ejecuta, NO lo borres: en el MISMO commit cambia
+    el help de --collect-only (hoy advierte "solo, no protege") y este pin.
+    """
+    seen = {"apply": 0, "collect": 0}
+    monkeypatch.setattr(
+        f5, "collect_backfill_denominators",
+        lambda *a, **k: seen.__setitem__("collect", seen["collect"] + 1),
+    )
+    monkeypatch.setattr(f5, "load_manifest", lambda path: {"entries": []})
+    monkeypatch.setattr(
+        f5, "apply_backfill",
+        lambda paths, **kw: seen.__setitem__("apply", seen["apply"] + 1)
+        or f5.BackfillResult("v10.1.0", 1, 1, [], ""),
+    )
+    args = argparse.Namespace(
+        root=str(tmp_path), manifest=str(tmp_path / ".planning" / "m.json"),
+        collect_denominators=False, collect_only=True, date="2026-01-02",
+        dry_run=True, stage=False, eval_log=None, no_eval_rerun=False,
+        eval_max_age=300.0,
+    )
+    assert f5.cmd_backfill(args) == 0
+    assert seen == {"apply": 1, "collect": 0}   # ni protege ni recolecta
+
+
+def test_o1_m2_collect_only_with_collect_denominators_stops_before_backfill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """O1-M2: con ambas flags solo se actualiza el manifest; no hay sync."""
+    seen = {"collect": 0}
+    monkeypatch.setattr(
+        f5, "collect_backfill_denominators",
+        lambda *a, **k: seen.__setitem__("collect", seen["collect"] + 1),
+    )
+    monkeypatch.setattr(
+        f5, "load_manifest",
+        lambda path: pytest.fail("load_manifest no debe ejecutarse tras --collect-only"),
+    )
+    monkeypatch.setattr(
+        f5, "apply_backfill",
+        lambda paths, **kw: pytest.fail("apply_backfill no debe ejecutarse con --collect-only"),
+    )
+    args = argparse.Namespace(
+        root=str(tmp_path), manifest=str(tmp_path / ".planning" / "m.json"),
+        collect_denominators=True, collect_only=True, date="2026-01-02",
+        dry_run=True, stage=False, eval_log=None, no_eval_rerun=False,
+        eval_max_age=300.0,
+    )
+    assert f5.cmd_backfill(args) == 0
+    assert seen["collect"] == 1
+
+
+# ---- O2: `format_help()` no deja flags con nombre y sin descripción ---------
+_OPTION_LINE = re.compile(
+    r"^(?P<indent>\s+)(?P<flags>-\S.*?)(?:\s{2,}(?P<desc>\S.*))?$"
+)
+_HELP_HEADERS = {"options:", "optional arguments:"}  # 3.10+ / <3.10
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _flags_without_description(help_text: str) -> list[str]:
+    """Flags cuya entrada de help no tiene descripción (ni inline ni envuelta)."""
+    lines = help_text.splitlines()
+    start = next(
+        (i for i, line in enumerate(lines) if line.strip() in _HELP_HEADERS), None
+    )
+    if start is None:
+        return ["<falta sección 'options:'>"]
+    missing: list[str] = []
+    i = start + 1
+    while i < len(lines):
+        line = lines[i]
+        if not line.strip():
+            i += 1
+            continue
+        match = _OPTION_LINE.match(line)
+        if not match:
+            i += 1
+            continue
+        if match.group("desc"):
+            i += 1
+            continue
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if nxt.strip() and _indent(nxt) > _indent(line):
+            i += 2  # descripción envuelta en la línea siguiente
+            continue
+        missing.append(match.group("flags").strip())
+        i += 1
+    return missing
+
+
+def _subparser(parser: argparse.ArgumentParser, name: str):
+    action = next(
+        a for a in parser._actions if isinstance(a, argparse._SubParsersAction)
+    )
+    return action.choices[name]
+
+
+@pytest.mark.parametrize("command", ["reconcile", "backfill"])
+def test_o2_help_renders_every_flag_with_description(command: str, capsys) -> None:
+    """O2: `format_help()` no deja flags con nombre y sin descripción."""
+    with pytest.raises(SystemExit) as exc:
+        f5.main([command, "--help"])
+    assert exc.value.code == 0
+    text = capsys.readouterr().out
+    assert _flags_without_description(text) == [], (
+        f"{command}: flags renderizados sin descripción: "
+        f"{_flags_without_description(text)}"
+    )
+
+
+@pytest.mark.parametrize("command", ["reconcile", "backfill"])
+def test_o2_every_action_has_non_empty_help(command: str) -> None:
+    sub = _subparser(f5.build_parser(), command)
+    undocumented = [
+        action.option_strings
+        for action in sub._actions
+        if action.option_strings and not (action.help or "").strip()
+    ]
+    assert undocumented == []
+
+
+RECONCILE_HELP = {
+    "--note": "Texto de Reconciliación documental y *Last updated*; no crea hitos.",
+    "--date": "Fecha ISO para *Last updated*; default: hoy.",
+    "--dry-run": "Imprime diff; no escribe ni stagea.",
+    "--stage": "Stagea DOCUMENTO_MAESTRO, STATE y ROADMAP; no con --dry-run.",
+}
+BACKFILL_HELP = {
+    "--date": "Fecha ISO para *Last updated*; default: hoy.",
+    "--collect-denominators": "Recalcula denominador por commit y lo guarda en el manifest.",
+    "--collect-only": "Junto a --collect-denominators: actualiza manifest y sale; solo, no protege.",
+    "--dry-run": "Imprime diff; no escribe ni stagea.",
+    "--stage": "Stagea los 3 .md + manifest; no con --dry-run.",
+}
+
+
+@pytest.mark.parametrize(
+    "command,expected",
+    [("reconcile", RECONCILE_HELP), ("backfill", BACKFILL_HELP)],
+)
+def test_o2_help_texts_are_exact(command: str, expected: dict[str, str], capsys) -> None:
+    with pytest.raises(SystemExit):
+        f5.main([command, "--help"])
+    flat = " ".join(capsys.readouterr().out.split())  # inmune al wrapping
+    for flag, text in expected.items():
+        # admite metavar opcional: "--note NOTE Texto..." / "--dry-run Texto..."
+        pattern = rf"{re.escape(flag)}(\s+[A-Z][A-Z0-9_-]*)?\s+{re.escape(text)}"
+        assert re.search(pattern, flat), f"{command}: help de {flag} no coincide"
+
+
+# ---- C2: colateral registrado (fuera de C5-201), sin tocar certify ----------
+CERTIFY_UNDOCUMENTED = frozenset(
+    {"--date", "--denominator", "--c4-status", "--dry-run", "--stage"}
+)
+
+
+def test_c2_certify_undocumented_flags_are_registered() -> None:
+    """Colateral C2 (fuera de C5-201): flags de certify sin help, congelados."""
+    sub = _subparser(f5.build_parser(), "certify")
+    undocumented = {
+        option
+        for action in sub._actions
+        if action.option_strings and not (action.help or "").strip()
+        for option in action.option_strings
+    }
+    assert undocumented == CERTIFY_UNDOCUMENTED, (
+        "Si documentaste un flag de certify, actualiza este pin y el registro "
+        "de colaterales. Si añadiste uno nuevo, regístralo antes de certificar."
+    )
