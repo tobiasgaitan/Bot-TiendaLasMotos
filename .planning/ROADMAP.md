@@ -1,6 +1,7 @@
 # Roadmap - Bot-TiendaLasMotos
  
 ## Tasks Completadas (v10.47.5+)
+- [x] **BOT-BUILD-C5-083-REFRESH-INSTANCE (v10.78.26): Cierre C5-083 (refresh_strict instance scope)** [commit 668e8c4; tag v10.78.27; eval 1627/1627 Score 1.000; refresh_strict instance scope; C5-083 cerrado; componentes: app/core/config_loader.py,app/routers/admin.py,tests/test_admin_refresh_endpoint.py,tests/test_refresh_strict_instance.py. Certificación: 1627/1627 PASSED (denominador M4-003: 1627 (1622 tests/ + 5 scripts/)); Score 1.000; intacto]
 - [x] **BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 (v10.78.26): Bypass FAQ preserva pivote de competencia verificado; fixes F1–F5** [[BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001] commit 5bc8d65; tag v10.78.26; componentes: `app/routers/whatsapp.py`, `app/services/ai_brain.py`, `tests/test_faq_bypass_competencia_001.py`, `tests/test_price_lock_egress_037.py`, `tests/test_hybrid_router_flag_factory.py`. Certificación: 1564/1564 PASSED (denominador M4-003: 1564 (1532 tests/ + 32 scripts/)); Score 1.000; C4 autorizado para app/services/ai_brain.py; app/core/prompts.py + app/core/personality.json intactos.]
 - [x] **BOT-INFRA-H6-FIX (v10.78.25): Versionar manual canónico F5 y des-ignorar AUDITOR_INSTRUCTIONS.md; incluye C5-209-FIX (compatibilidad bash 3.2 en bloque F5)** [[BOT-INFRA-H6-FIX] Versionar manual canónico F5 y des-ignorar AUDITOR_INSTRUCTIONS.md; componentes: `.gitignore`, `.opencode/AUDITOR_INSTRUCTIONS.md`. Certificación: 1520/1520 PASSED (denominador M4-003: 1520 (1488 tests/ + 32 scripts/)); Score 1.000; C4 intacto.]
 - [x] **BOT-BUILD-C5-208 (v10.78.24): Bump header-only por spans con fail-closed (H1-H5)** [[BOT-BUILD-C5-208] Bump header-only por spans con fail-closed (H1-H5); componentes: `.opencode/scripts/f5_doc_sync.py`, `tests/test_f5_doc_sync.py`. Certificación: 1520/1520 PASSED (denominador M4-003: 1520 (1488 tests/ + 32 scripts/)); Score 1.000; C4 intacto.]
@@ -193,4 +194,4 @@
 - **Tests:** `tests/test_f5_append_milestone.py`; `tests/test_f5_doc_sync.py` `94 passed`; full eval actual `1591`, **documental denominador permanece 1564**; no hito69; no bump `v10.78.27`; no `f5 certify`; no tag rewrite.
 - **Bash 3.2:** verificado; no shell changes C5-214; safe `"${arr[@]+"${arr[@]}"}"`; no Bash4; no `sed`, no `sed /g`.
 
-*Last updated: 2026-12-08 (BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 completado; denominador 1564 (1532 tests/ + 32 scripts/))*
+*Last updated: 2026-12-08 (BOT-BUILD-C5-083-REFRESH-INSTANCE completado; denominador 1627 (1622 tests/ + 5 scripts/))*

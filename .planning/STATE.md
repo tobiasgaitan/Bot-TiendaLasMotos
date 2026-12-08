@@ -1,11 +1,20 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.26 | Hito: BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 — Bypass FAQ preserva pivote de competencia verificado; fixes F1–F5 | Coherence Score:  1.000 (Certificado vía GSD Framework — 1564/1564 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1564 items recolectados = 1532 tests/ + 32 scripts/)
+Versión: v10.78.26 | Hito: BOT-BUILD-C5-083-REFRESH-INSTANCE — Cierre C5-083 (refresh_strict instance scope) | Coherence Score:  1.000 (Certificado vía GSD Framework — 1627/1627 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1627 items recolectados = 1622 tests/ + 5 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 
 ### Current Position
+**Phase:** BOT-BUILD-C5-083-REFRESH-INSTANCE (v10.78.26) — Cierre C5-083 (refresh_strict instance scope).
+- **Evidencia:** commit 668e8c4; tag v10.78.27; eval 1627/1627 Score 1.000; refresh_strict instance scope; C5-083 cerrado
+- **Componentes:** app/core/config_loader.py,app/routers/admin.py,tests/test_admin_refresh_endpoint.py,tests/test_refresh_strict_instance.py
+- **Certificación:** 1627/1627 PASSED (denominador M4-003: 1627 (1622 tests/ + 5 scripts/)); Score 1.000; intacto
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.26):
+  - **Documento Maestro:** hito 69 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.26.
+  - **Verificación:** `npx agent-cli eval` → 1627/1627, Score 1.000.
+### Posición anterior (BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001)
 **Phase:** BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 (v10.78.26) — Bypass FAQ preserva pivote de competencia verificado; fixes F1–F5.
 - **Evidencia:** [BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001] commit 5bc8d65; tag v10.78.26; eval 1564/1564 Score 1.000; F1 _detect + 4/350; F2 UNPRESERVABLE reason=detect_failed; F3 match_price; F4 retry 1×; F5 competitor/top_name.
 - **Componentes:** `app/routers/whatsapp.py`, `app/services/ai_brain.py`, `tests/test_faq_bypass_competencia_001.py`, `tests/test_price_lock_egress_037.py`, `tests/test_hybrid_router_flag_factory.py`
@@ -302,12 +311,12 @@ Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-INFRA-H6-FIX (v10.78.25) — Versionar manual canónico F5 y des-ignorar AUDITOR_INSTRUCTIONS.md; incluye C5-209-FIX (compatibilidad bash 3.2 en bloque F5).
-**Current:** BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 (v10.78.26) — Bypass FAQ preserva pivote de competencia verificado; fixes F1–F5.
-**Next:** BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 (v10.78.26): Bypass FAQ preserva pivote de competencia verificado; fixes F1–F5
+**Previous:** BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 (v10.78.26) — Bypass FAQ preserva pivote de competencia verificado; fixes F1–F5.
+**Current:** BOT-BUILD-C5-083-REFRESH-INSTANCE (v10.78.26) — Cierre C5-083 (refresh_strict instance scope).
+**Next:** BOT-BUILD-C5-083-REFRESH-INSTANCE
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-12-08 (BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 completado; hito 68; v10.78.26)*
+*Last updated: 2026-12-08 (BOT-BUILD-C5-083-REFRESH-INSTANCE completado; hito 69; v10.78.26)*
