@@ -1,6 +1,7 @@
 # Roadmap - Bot-TiendaLasMotos
  
 ## Tasks Completadas (v10.47.5+)
+- [x] **BOT-INFRA-H6-FIX (v10.78.25): Versionar manual canónico F5 y des-ignorar AUDITOR_INSTRUCTIONS.md; incluye C5-209-FIX (compatibilidad bash 3.2 en bloque F5)** [[BOT-INFRA-H6-FIX] Versionar manual canónico F5 y des-ignorar AUDITOR_INSTRUCTIONS.md; componentes: `.gitignore`, `.opencode/AUDITOR_INSTRUCTIONS.md`. Certificación: 1520/1520 PASSED (denominador M4-003: 1520 (1488 tests/ + 32 scripts/)); Score 1.000; C4 intacto.]
 - [x] **BOT-BUILD-C5-208 (v10.78.24): Bump header-only por spans con fail-closed (H1-H5)** [[BOT-BUILD-C5-208] Bump header-only por spans con fail-closed (H1-H5); componentes: `.opencode/scripts/f5_doc_sync.py`, `tests/test_f5_doc_sync.py`. Certificación: 1520/1520 PASSED (denominador M4-003: 1520 (1488 tests/ + 32 scripts/)); Score 1.000; C4 intacto.]
 - [x] **BOT-BUILD-C5-202 (v10.78.23): Test determinista: inyectar now en test_obtain_no_rerun_uses_read_eval_log** [[BOT-BUILD-C5-202] Test determinista: inyectar now en test_obtain_no_rerun_uses_read_eval_log; componentes: `tests/test_f5_doc_sync.py`. Certificación: 1512/1512 PASSED (denominador M4-003: 1512 (1480 tests/ + 32 scripts/)); Score 1.000; INTACT]
 - [x] **[BOT-BUILD-C5-201] (v10.78.22): Help CLI: documentar 9 flags sin help en reconcile/backfill** [commit c4c7354; tag v10.78.22; componentes: `.opencode/scripts/f5_doc_sync.py`, `tests/test_f5_doc_sync.py`. Certificación: 1512/1512 PASSED (denominador M4-003: 1512 (1480 tests/ + 32 scripts/)); Score 1.000. C4 intacto. ΔM4-003=+9.]
@@ -170,6 +171,9 @@
 |-------|------|--------|------|
 | 1 | Similitud Multimodal e Integración | Completed | 2026-07-11 |
 
+## Hallazgos descartados
+- **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
+
 ## Próximos Pasos
 •  Monitoreo F4.5 ventana 48h iniciada en T0 `matriz-fix-20260825-1054` (~2026-08-25T15:56Z); checkpoints +8h/+24h/+48h.
 •  Observabilidad: dashboard de métricas de ruteo (`HYBRID ROUTE`) y backstops (`HYBRID BACKSTOP`) en Langfuse.
@@ -179,4 +183,4 @@
 •  Decisión de tráfico a producción tras ventana F4.5 del híbrido.
 
 ---
-*Last updated: 2026-12-08 (BOT-BUILD-C5-208 completado; denominador 1520 (1488 tests/ + 32 scripts/))*
+*Last updated: 2026-12-08 (BOT-INFRA-H6-FIX completado; denominador 1520 (1488 tests/ + 32 scripts/))*
