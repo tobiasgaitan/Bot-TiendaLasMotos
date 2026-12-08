@@ -2442,6 +2442,31 @@ async def _pipeline_egress(
         catalog_top_name = prospect_data.pop("_catalog_top_name", None)
         catalog_top_image = prospect_data.pop("_catalog_top_image", None)
 
+    # [BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001] Consume el estado efímero del
+    # pivote verificado. Se poppea SIEMPRE para no contaminar el CRM ni el
+    # siguiente turno. Sin contexto válido, se desactiva (fail-safe).
+    preserve_competitor_pivot = False
+    competitor_pivot_context = None
+    if prospect_data and isinstance(prospect_data, dict):
+        preserve_competitor_pivot = bool(
+            prospect_data.pop("_competitor_pivot_validated", False)
+        )
+        _raw_pivot_context = prospect_data.pop("_competitor_pivot_context", None)
+        if preserve_competitor_pivot and isinstance(_raw_pivot_context, dict):
+            competitor_pivot_context = {**_raw_pivot_context, "trace_id": turn_id}
+        elif preserve_competitor_pivot:
+            logger.warning(
+                "⚠️ [COMPETITOR-PIVOT] flag validated sin contexto; "
+                "preservación desactivada."
+            )
+            preserve_competitor_pivot = False
+    _pivot_kwargs = {}
+    if preserve_competitor_pivot and competitor_pivot_context:
+        _pivot_kwargs = {
+            "preserve_competitor_pivot": True,
+            "competitor_pivot_context": competitor_pivot_context,
+        }
+
     # Check for AI Handoff
     if response_text.startswith("HANDOFF_TRIGGERED"):
         if score_marker:
@@ -2512,6 +2537,7 @@ async def _pipeline_egress(
                                     caption=caption,
                                     phone_number_id=phone_number_id,
                                     turn_id=turn_id,
+                                    **_pivot_kwargs,
                                 )
 
                                 # [BOT-BUILD-PASO1-PRESENTATION-104] Recibo del PASO 1
@@ -2599,7 +2625,11 @@ async def _pipeline_egress(
                 # payload; leaving the token would show the wrong model URL.
                 caption = re.sub(r'!\[[\s\S]*?\]\s*\((https?://[^\s\)]+)\)', '', cleaned_response_text)
                 caption = re.sub(r'\[IMAGE:\s*(https?://[^\s\]]+)\]', '', caption).strip()
-                caption = _coerce_caption_price_lock(caption, turn_id=turn_id)
+                caption = _coerce_caption_price_lock(
+                    caption,
+                    turn_id=turn_id,
+                    **_pivot_kwargs,
+                )
                 logger.info(
                     f"🖼️ [EGRESS-FORENSIC] turn_id={turn_id} Strategy A canonical injection: "
                     f"image_url={catalog_top_image} top_name={catalog_top_name} reason={inject_reason}"
@@ -2611,6 +2641,7 @@ async def _pipeline_egress(
                     caption=caption,
                     phone_number_id=phone_number_id,
                     turn_id=turn_id,
+                    **_pivot_kwargs,
                 )
 
                 # [BOT-BUILD-PASO1-PRESENTATION-104] Recibo del PASO 1: la imagen
@@ -2640,6 +2671,9 @@ async def _pipeline_egress(
             extra["score_persist"] = score_marker
         if catalog_top_name:
             extra["recommended_model"] = catalog_top_name
+        if preserve_competitor_pivot:
+            extra["preserve_competitor_pivot"] = True
+            extra["competitor_pivot_context"] = competitor_pivot_context
 
         # [BOT-BUILD-PASO1-PRESENTATION-104] Recibo del PASO 1 en el egreso
         # unificado: se sella DESPUÉS del envío exitoso (imagen Markdown + precio
@@ -2666,6 +2700,8 @@ async def _process_and_send_egress_message(
     *,
     score_persist: Optional[Union[Dict[str, Any], int, float]] = None,
     recommended_model: Optional[str] = None,
+    preserve_competitor_pivot: bool = False,
+    competitor_pivot_context: Optional[Dict[str, Any]] = None,
 ):
     """
     [BOT-BUGFIX-UNIFIED-EGRESS-PIPELINE-125] Pipeline unificado de egreso de mensajes.
@@ -2677,6 +2713,12 @@ async def _process_and_send_egress_message(
     se pasa, la firma de llamada y el eco save(model) permanecen exactamente
     como el pin CH-5/PEI-1..5. Solo se materializa en turnos con score post-consentimiento.
     """
+    _pivot_kwargs = {}
+    if preserve_competitor_pivot and competitor_pivot_context:
+        _pivot_kwargs = {
+            "preserve_competitor_pivot": True,
+            "competitor_pivot_context": competitor_pivot_context,
+        }
     try:
         # --- [BOT-PLAN-HARDENING-EGRESS-FUNNEL-001] URL-Lock de entrada ---
         # Toda URL extraída/generada por el LLM se valida contra la whitelist
@@ -2719,7 +2761,13 @@ async def _process_and_send_egress_message(
                 caption = caption[:split_idx].strip()
             
             logger.info(f"📸 Strategy A (Caption): url={image_url}")
-            await _send_whatsapp_image(user_phone, image_url, caption=caption, phone_number_id=phone_number_id)
+            await _send_whatsapp_image(
+                user_phone,
+                image_url,
+                caption=caption,
+                phone_number_id=phone_number_id,
+                **_pivot_kwargs,
+            )
             
             if overflow_text:
                 logger.info(f"📤 Sending overflow text ({len(overflow_text)} chars)")
@@ -2728,7 +2776,12 @@ async def _process_and_send_egress_message(
             # Store the cleaned text for history to avoid raw markdown clutter
             response_text = cleaned_response_text 
         else:
-            await _send_whatsapp_message(user_phone, response_text, phone_number_id=phone_number_id)
+            await _send_whatsapp_message(
+                user_phone,
+                response_text,
+                phone_number_id=phone_number_id,
+                **_pivot_kwargs,
+            )
         
         # Save Bot Response to History (PERSISTENCE FIX)
         if memory_service_module.memory_service:
@@ -2996,9 +3049,184 @@ def _price_lock_merge(caption: str, price_first: bool = False) -> str:
     return "\n".join(lines)
 
 
+def _normalize_pivot_text(value: str) -> str:
+    """Normaliza solo para comparar; jamás reescribe el texto emitido."""
+    import unicodedata
+
+    text = str(value or "").lower().strip()
+    text = "".join(
+        c for c in unicodedata.normalize("NFD", text)
+        if unicodedata.category(c) != "Mn"
+    )
+    return re.sub(r"\s+", " ", text)
+
+
+def _price_amount_value(text: str) -> Optional[int]:
+    """Valor numérico de un monto COP, tolerante a `.`/`,` de miles.
+
+    Solo se usa para VERIFICAR que el monto emitido corresponde al del
+    `matches[0]`; jamás reescribe el texto.
+    """
+    match = re.search(r"\$\s*([\d.,]*\d)", str(text or ""))
+    if not match:
+        return None
+    digits = re.sub(r"[.,]", "", match.group(1))
+    try:
+        return int(digits)
+    except (TypeError, ValueError):
+        return None
+
+
+def _detect_valid_competitor_pivot(
+    caption: str,
+    context: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, str]]:
+    """[BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001] Defensa en profundidad.
+
+    El contexto efímero lo valida ai_brain contra la evidencia del turno; aquí
+    se re-verifica contra el caption real antes de rescatar el pivote.
+    """
+    if not caption or not isinstance(context, dict):
+        return None
+    pivot_line = str(context.get("pivot_line") or "").strip()
+    match_name = str(context.get("match_name") or "").strip()
+    match_price = str(context.get("match_price") or "").strip()
+    match_image = str(context.get("match_image") or "").strip()
+    competitor = str(context.get("competitor") or "").strip()
+    if not (pivot_line and match_name and match_price and match_image and competitor):
+        return None
+    if pivot_line not in caption:
+        return None
+    norm_match = _normalize_pivot_text(match_name)
+    norm_pivot = _normalize_pivot_text(pivot_line)
+    if norm_match not in norm_pivot:
+        return None
+    if _normalize_pivot_text(competitor) not in norm_pivot:
+        return None
+
+    lines = [line.strip() for line in caption.splitlines() if line.strip()]
+    ficha_line = next(
+        (line for line in lines if line.lower().startswith("ficha tecnica:")),
+        None,
+    )
+    if not ficha_line:
+        return None
+    ficha_model = re.split(r"[·|$]", ficha_line.split(":", 1)[1], maxsplit=1)[0]
+    if _normalize_pivot_text(ficha_model) != norm_match:
+        return None
+
+    price_match = _PRICE_AMOUNT_RE.search(caption)
+    if not price_match:
+        return None
+    # [F3] El monto emitido debe corresponder al precio del match verificado.
+    # Se comparan valores normalizados (`.`/`,` de miles) para no romper los
+    # formatos canónicos con SOAT/Matrícula/trámites o PRICE_PACKAGE_ANCHOR.
+    if _price_amount_value(price_match.group(0)) != _price_amount_value(match_price):
+        return None
+    question_line = next(
+        (line for line in reversed(lines) if "?" in line or "¿" in line), None
+    )
+    if not question_line:
+        return None
+    safe_image, _ = egress_guard.enforce_image_url(match_image)
+    if not safe_image:
+        return None
+    return {
+        "pivot_line": pivot_line,
+        "ficha_line": ficha_line,
+        "price": price_match.group(0).strip(),
+        "question_line": question_line,
+        "model_name": match_name,
+        "image_url": safe_image,
+    }
+
+
+def _render_competitor_pivot_caption(
+    parts: Optional[Dict[str, str]],
+) -> Optional[str]:
+    """Reconstruye un caption ≤4 líneas/350 chars conservando el pivote verbatim."""
+    if not parts:
+        return None
+    pivot = parts["pivot_line"]
+    ficha = parts["ficha_line"]
+    price = parts["price"]
+    question = parts["question_line"]
+    model = parts["model_name"]
+
+    candidates: List[List[str]] = []
+    if _caption_has_price(ficha):
+        candidates.append([pivot, ficha, question])
+        candidates.append([pivot, f"{ficha} · {price}", question])
+    else:
+        candidates.append([pivot, ficha, price, question])
+        candidates.append([pivot, f"{ficha} · 💰 Precio: {price}", question])
+    candidates.append([pivot, f"Ficha Tecnica: {model} · 💰 Precio: {price}", question])
+
+    seen = set()
+    for candidate_lines in candidates:
+        candidate = "\n".join(candidate_lines)
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        if len(candidate.splitlines()) > 4 or len(candidate) > 350:
+            continue
+        if pivot not in candidate or question not in candidate:
+            continue
+        if not _caption_has_price(candidate):
+            continue
+        if candidate != egress_guard.enforce_length(candidate):
+            continue
+        return candidate
+    return None
+
+
+def _rescue_competitor_pivot_top4(
+    caption: str,
+    context: Optional[Dict[str, Any]],
+) -> Optional[str]:
+    """[BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001] Rescue determinista del pivote.
+
+    Solo actúa si el pivote del caption sigue siendo coherente con el modelo
+    verificado del catálogo; nunca inventa ventaja, precio ni equivalencia.
+    """
+    parts = _detect_valid_competitor_pivot(caption, context)
+    trace_id = str((context or {}).get("trace_id") or "N/A")
+    competitor = str((context or {}).get("competitor") or "")
+    if parts is None:
+        # [F2] Un pivote que no pasa la detección no se descarta en silencio:
+        # queda registrado para que la pérdida sea auditable.
+        logger.error(
+            f"🚨 [COMPETITOR-PIVOT-UNPRESERVABLE] trace_id={trace_id} "
+            f"competitor={competitor} original_chars={len(caption)} "
+            f"reason=detect_failed"
+        )
+        return None
+    rendered = _render_competitor_pivot_caption(parts)
+    if rendered is None:
+        # [F5] `competitor` es la marca competidora; el modelo recomendado es
+        # `top_name`, no el competidor.
+        logger.error(
+            f"🚨 [COMPETITOR-PIVOT-UNPRESERVABLE] trace_id={trace_id} "
+            f"competitor={competitor} top_name={parts['model_name']} "
+            f"original_chars={len(caption)} "
+            f"reason=no_candidate_within_4_lines_350_chars"
+        )
+        return None
+    logger.info(
+        f"🛡️ [COMPETITOR-PIVOT-RESCUE] trace_id={trace_id} "
+        f"competitor={competitor} "
+        f"top_name={parts['model_name']} original_chars={len(caption)} "
+        f"output_chars={len(rendered)} tier=Competitor-Pivot-Rescue"
+    )
+    return rendered
+
+
 def _coerce_caption_price_lock(
     caption: str,
     turn_id: Optional[str] = None,
+    *,
+    preserve_competitor_pivot: bool = False,
+    competitor_pivot_context: Optional[Dict[str, Any]] = None,
 ) -> str:
     r"""
     [BOT-BUILD-PRICE-LOCK-037 + T3-074] Wrapper price-aware de enforce_length.
@@ -3017,6 +3245,27 @@ def _coerce_caption_price_lock(
 
         original_chars = len(caption)
         post = egress_guard.enforce_length(caption)
+
+        # [BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001] El recorte de 4/350 puede
+        # borrar el pivote de competencia. Solo se rescata con contexto
+        # verificado aguas arriba (tool + match + pivote); el default False
+        # conserva byte-idéntico el comportamiento histórico.
+        if preserve_competitor_pivot and competitor_pivot_context:
+            # [F1] El fast-path reutiliza la MISMA validación que el rescue:
+            # no basta un pivote presente + una línea Ficha cualquiera. Se exige
+            # coherencia completa (modelo, competidor, precio) y contrato 4/350.
+            if (
+                _detect_valid_competitor_pivot(post, competitor_pivot_context)
+                and len(post.splitlines()) <= 4
+                and len(post) <= 350
+            ):
+                return post
+            _pivot_rescue = _rescue_competitor_pivot_top4(
+                caption, competitor_pivot_context
+            )
+            if _pivot_rescue is not None and _caption_has_price(_pivot_rescue):
+                return _pivot_rescue
+
         if _caption_has_price(post):
             return post
 
@@ -3230,7 +3479,15 @@ def _extract_message_data(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         )
         return None
 
-async def _send_whatsapp_message(to_phone: str, message_text: str, phone_number_id: Optional[str] = None, *, meta_sender=None) -> bool:
+async def _send_whatsapp_message(
+    to_phone: str,
+    message_text: str,
+    phone_number_id: Optional[str] = None,
+    *,
+    meta_sender=None,
+    preserve_competitor_pivot: bool = False,
+    competitor_pivot_context: Optional[Dict[str, Any]] = None,
+) -> bool:
     """
     Send WhatsApp message via WhatsAppService.
 
@@ -3248,6 +3505,12 @@ async def _send_whatsapp_message(to_phone: str, message_text: str, phone_number_
     # de cierre). Cubre TODA ruta que despacha texto a Meta (fallbacks del Juez,
     # confirmaciones, overflow de caption, retry-degradado).
     message_text, _url_lock_report = egress_guard.enforce_urls(message_text)
+    if preserve_competitor_pivot and competitor_pivot_context:
+        _pivot_rescue = _rescue_competitor_pivot_top4(
+            message_text, competitor_pivot_context
+        )
+        if _pivot_rescue is not None:
+            message_text = _pivot_rescue
     message_text = egress_guard.enforce_length(message_text)
     try:
         await meta_sender.send_text_message(to_phone, message_text, phone_number_id=phone_number_id)
@@ -3295,6 +3558,8 @@ async def _send_whatsapp_image(
     *,
     meta_sender=None,
     turn_id: Optional[str] = None,
+    preserve_competitor_pivot: bool = False,
+    competitor_pivot_context: Optional[Dict[str, Any]] = None,
 ) -> bool:
     """Send Image via WhatsAppService.
 
@@ -3322,7 +3587,12 @@ async def _send_whatsapp_image(
         return False
     image_url = safe_image_url
     if caption:
-        caption = _coerce_caption_price_lock(caption, turn_id=turn_id)
+        caption = _coerce_caption_price_lock(
+            caption,
+            turn_id=turn_id,
+            preserve_competitor_pivot=preserve_competitor_pivot,
+            competitor_pivot_context=competitor_pivot_context,
+        )
     try:
         data = await meta_sender.send_image_message(
             to_phone, image_url, caption, phone_number_id=phone_number_id

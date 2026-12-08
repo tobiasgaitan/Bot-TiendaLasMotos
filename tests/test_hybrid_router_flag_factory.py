@@ -86,7 +86,11 @@ _C4_PINNED_HASHES: dict[str, str] = {
     # al CRM, alinea ingresos y resuelve/valida `cierre_ruta` con el SSOT
     # (fail-closed a R2, incluida la re-validación del retorno del SSOT).
     # Sin cambios en prompts.py ni personality.json.
-    "app/services/ai_brain.py": "ee90ec0c28005a1d5176bc94f3ac83d9b73a160ba17242c3f39bfa17afddad8b",
+    # [BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 / -FIX] Re-pin bajo la orden
+    # literal C4 del ticket: propagación de `_competitor_pivot_validated`,
+    # helpers puros de validación del pivote y bounded retry 1× (F4). Sin
+    # cambios en prompts.py ni personality.json.
+    "app/services/ai_brain.py": "fa15a0e8250a5e3a4951cbf23672a66b66f6acae6d19baed3013fa2ef95efede",
     "app/core/prompts.py": "46e8d92ea80df1634231c90f064772ce4214531ce43ab3cf1441640188628b20",
     "app/core/personality.json": "fb804dd205cd0b277f38304262aa41d54acfb3fdf56ba90de8096157473c7995",
 }

@@ -420,6 +420,114 @@ def _resolve_credit_term(raw_value: Any, fallback: int = credit_term.DEFAULT_TER
     return credit_term.DEFAULT_TERM_MONTHS
 
 
+# ---------------------------------------------------------------------------
+# [BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001] Pivote de competencia verificado.
+# El bypass FAQ no debe descartar el pivote que exige
+# MANEJO_DE_REFERENCIAS_NO_ENCONTRADAS_Y_COMPETENCIA cuando search_catalog
+# devolvió una equivalencia válida. Los helpers son puros (sin I/O).
+# ---------------------------------------------------------------------------
+
+_COMPETITOR_PIVOT_RE = re.compile(
+    r"No manejo\s+(?:la|el|los|las)?\s*(?P<competitor>[^,\n]+?)\s+directamente"
+    r"\s*,\s*pero tengo\s+(?:la|el|los|las)?\s*(?P<rest>.+)$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_competitor_pivot_name(value: Any) -> str:
+    """Normaliza solo para comparar nombres; nunca reescribe el texto emitido."""
+    import unicodedata
+
+    text = str(value or "").lower().strip()
+    text = "".join(
+        c for c in unicodedata.normalize("NFD", text)
+        if unicodedata.category(c) != "Mn"
+    )
+    return re.sub(r"\s+", " ", text)
+
+
+def _extract_competitor_pivot(caption: str) -> Optional[Dict[str, str]]:
+    """Primera línea con estructura de pivote; devuelve la línea VERBATIM."""
+    if not caption:
+        return None
+    for raw_line in str(caption).splitlines():
+        line = raw_line.strip()
+        match = _COMPETITOR_PIVOT_RE.search(line)
+        if not match:
+            continue
+        rest = match.group("rest").strip()
+        model = re.split(r"\s+que es su equivalente\b", rest, maxsplit=1, flags=re.IGNORECASE)[0]
+        model = re.split(r"[.,;]", model, maxsplit=1)[0].strip()
+        return {
+            "pivot_line": line,
+            "competitor": match.group("competitor").strip(),
+            "model_name": model,
+        }
+    return None
+
+
+def _validated_competitor_pivot_context(
+    ai_response: str,
+    *,
+    query: str,
+    is_competitor_query: bool,
+    search_catalog_called: bool,
+    catalog_returned_results: bool,
+    matches: List[Dict[str, Any]],
+    top_name: str,
+    moto_interest: str,
+) -> Optional[Dict[str, str]]:
+    """Contexto efímero solo si TODAS las condiciones de evidencia se cumplen.
+
+    - search_catalog ejecutado y con resultados;
+    - matches[0] con nombre, precio e imagen;
+    - top_name / moto_interest coinciden con matches[0];
+    - query es de competencia y el pivote nombra ese competidor;
+    - el pivote nombra exactamente el modelo verificado del catálogo.
+    """
+    if not (
+        ai_response
+        and is_competitor_query
+        and search_catalog_called
+        and catalog_returned_results
+        and isinstance(matches, (list, tuple))
+        and matches
+    ):
+        return None
+    match = matches[0]
+    if not isinstance(match, dict):
+        return None
+    match_name = str(match.get("name") or "").strip()
+    match_price = str(
+        match.get("formatted_price") or match.get("price") or match.get("precio") or ""
+    ).strip()
+    match_image = str(match.get("image_url") or match.get("imagen_url") or "").strip()
+    if not (match_name and match_price and match_image):
+        return None
+
+    normalized_match = _normalize_competitor_pivot_name(match_name)
+    for value in (top_name, moto_interest):
+        if value and _normalize_competitor_pivot_name(value) != normalized_match:
+            return None
+
+    pivot = _extract_competitor_pivot(ai_response)
+    if not pivot:
+        return None
+    if _normalize_competitor_pivot_name(pivot["model_name"]) != normalized_match:
+        return None
+    if not pivot["competitor"]:
+        return None
+    if _normalize_competitor_pivot_name(pivot["competitor"]) not in _normalize_competitor_pivot_name(query):
+        return None
+
+    return {
+        **pivot,
+        "match_name": match_name,
+        "match_price": match_price,
+        "match_image": match_image,
+    }
+
+
 class CerebroIA:
     """
     AI Brain for intelligent conversation handling.
@@ -2124,6 +2232,12 @@ REGLAS ESTRICTAS DE USO:
         if not self.client: 
             logger.error("🚨 [AI FALLBACK REASON]: SDK Client not initialized")
             return self._fallback_response(texto, history)
+
+        # [BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001] Estado efímero turn-scoped:
+        # se limpia al inicio y se repone solo si el pivote final es verificable.
+        if prospect_data is not None:
+            prospect_data.pop("_competitor_pivot_validated", None)
+            prospect_data.pop("_competitor_pivot_context", None)
         
         # 0. AUDIT PROBE (Garantizada al inicio de la inferencia)
         logger.info(f"🔍 [AUDIT PII] conversation_text: {texto}")
@@ -3012,6 +3126,118 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         )
                                     except Exception as _lf_gen_err:
                                         logger.warning(f"⚠️ [LANGFUSE] generation update failed: {_lf_gen_err}")
+
+                            # [BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001] El bypass FAQ
+                            # no debe borrar el pivote de competencia en egreso.
+                            # Se marca SOLO con evidencia completa (tool + match +
+                            # pivote que nombra el modelo verificado).
+                            if prospect_data is not None:
+                                _pivot_evidence = dict(
+                                    query=str(locals().get("query", "") or ""),
+                                    is_competitor_query=bool(
+                                        locals().get("is_competitor_query", False)
+                                    ),
+                                    search_catalog_called=search_catalog_called,
+                                    catalog_returned_results=catalog_returned_results,
+                                    matches=locals().get("matches", []) or [],
+                                    top_name=str(prospect_data.get("_catalog_top_name") or ""),
+                                    moto_interest=str(prospect_data.get("moto_interest") or ""),
+                                )
+                                _pivot_context = _validated_competitor_pivot_context(
+                                    ai_response, **_pivot_evidence
+                                )
+                                if _pivot_context:
+                                    # [F4] Bounded retry 1×: si el pivote verificado no
+                                    # cabe en 4/350, pedir UNA compactación al modelo.
+                                    # Sin loop, sin recursión y sin inventar datos.
+                                    _pivot_compact = "skip"
+                                    try:
+                                        from app.routers.whatsapp import (
+                                            _detect_valid_competitor_pivot,
+                                            _render_competitor_pivot_caption,
+                                        )
+                                        _pivot_parts = _detect_valid_competitor_pivot(
+                                            ai_response, _pivot_context
+                                        )
+                                        _pivot_compact = _render_competitor_pivot_caption(
+                                            _pivot_parts
+                                        )
+                                    except Exception:
+                                        logger.exception(
+                                            "⚠️ [COMPETITOR-PIVOT] Fallo evaluando compactación; sin retry."
+                                        )
+                                        _pivot_compact = "skip"
+                                    if _pivot_compact is None:
+                                        logger.warning(
+                                            "[COMPETITOR-PIVOT] pivote verificado no preservable "
+                                            "en 4/350; retry compacto 1×."
+                                        )
+                                        _retry_instruction = (
+                                            "[SYSTEM: Tu pivote de competencia excede el contrato "
+                                            "de 4 líneas/350 chars. Conserva el MISMO competidor "
+                                            "y el MISMO modelo del catálogo, con la estructura "
+                                            "canónica: 'No manejo la <competencia> directamente, "
+                                            "pero tengo la <modelo> que es su equivalente ideal y "
+                                            "superior por <ventaja breve>'. No inventes otro "
+                                            "modelo, otra equivalencia ni un precio distinto. "
+                                            "Emite SOLO: pivote + 'Ficha Tecnica: <modelo>' + "
+                                            "precio ($) + pregunta de cierre + imagen Markdown. "
+                                            "No saludes. No añadas explicación.]"
+                                        )
+                                        _retry_response = await self._call_gemini_with_retry_async(
+                                            chat.send_message,
+                                            _retry_instruction,
+                                            config=types.GenerateContentConfig(
+                                                temperature=0.1, tools=[]
+                                            ),
+                                        )
+                                        _retry_text = ""
+                                        if (
+                                            _retry_response.candidates
+                                            and _retry_response.candidates[0].content.parts
+                                        ):
+                                            _retry_text = "".join(
+                                                part.text
+                                                for part in _retry_response.candidates[0].content.parts
+                                                if part.text
+                                            ).strip()
+                                        _retry_context = (
+                                            _validated_competitor_pivot_context(
+                                                _retry_text, **_pivot_evidence
+                                            )
+                                            if _retry_text else None
+                                        )
+                                        _retry_compact = None
+                                        if _retry_context:
+                                            try:
+                                                _retry_compact = _render_competitor_pivot_caption(
+                                                    _detect_valid_competitor_pivot(
+                                                        _retry_text, _retry_context
+                                                    )
+                                                )
+                                            except Exception:
+                                                logger.exception(
+                                                    "⚠️ [COMPETITOR-PIVOT] Fallo evaluando retry."
+                                                )
+                                                _retry_compact = None
+                                        if _retry_context and _retry_compact is not None:
+                                            ai_response = _retry_text
+                                            _pivot_context = _retry_context
+                                        else:
+                                            logger.error(
+                                                "[COMPETITOR-PIVOT-UNPRESERVABLE] "
+                                                "reason=retry_failed original_chars=%s",
+                                                len(ai_response),
+                                            )
+                                if _pivot_context:
+                                    prospect_data["_competitor_pivot_validated"] = True
+                                    prospect_data["_competitor_pivot_context"] = _pivot_context
+                                logger.info(
+                                    "[PCC-FORENSIC] has_pivot=%s "
+                                    "preserve_competitor_pivot=%s",
+                                    bool(_pivot_context),
+                                    bool(_pivot_context),
+                                )
 
                             return ai_response
                         except Exception as e:

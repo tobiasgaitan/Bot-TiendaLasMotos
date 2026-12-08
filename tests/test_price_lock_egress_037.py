@@ -701,3 +701,57 @@ def test_p22_greeting_with_literal_price_prefix_excluded(caplog):
     )
     assert re.search(r"\$6[\.,]?790[\.,]?000", out), f"precio perdido: {out!r}"
     assert "¿Con quién tengo el gusto?" in out
+
+
+# ──────────────── P23/P24 COMPETITOR-PIVOT (BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001) ────────────────
+_PIVOT_LINE = (
+    "No manejo la Boxer directamente, pero tengo la TVS SPORT 100 ELS "
+    "que es su equivalente ideal y superior por su eficiencia y diseño."
+)
+_PIVOT_CONTEXT = {
+    "pivot_line": _PIVOT_LINE,
+    "competitor": "Boxer",
+    "match_name": "TVS SPORT 100 ELS",
+    "match_price": "$6.649.999 (incluye SOAT, Matrícula y trámites)",
+    "match_image": IMG_URL,
+    "trace_id": "P24",
+}
+
+
+def test_p23_competitor_pivot_flag_defaults_false():
+    """Sin flag explícito, la firma nueva es byte-idéntica al comportamiento P1-P22."""
+    caption = (
+        f"{_PIVOT_LINE}\n"
+        "Ficha Tecnica: TVS SPORT 100 ELS\n"
+        "$6.649.999 (incluye SOAT, Matrícula y trámites)\n"
+        "¿Te gustaría conocer más detalles de esta moto?"
+    )
+    legacy = _coerce_caption_price_lock(caption, turn_id="P23")
+    explicit = _coerce_caption_price_lock(
+        caption,
+        turn_id="P23",
+        preserve_competitor_pivot=False,
+        competitor_pivot_context=None,
+    )
+    assert legacy == explicit
+
+
+def test_p24_competitor_pivot_is_preserved_with_verified_context(caplog):
+    caption = (
+        f"{_PIVOT_LINE}\n"
+        "Ficha Tecnica: TVS SPORT 100 ELS\n"
+        "$6.649.999 (incluye SOAT, Matrícula y trámites)\n"
+        "¿Te gustaría conocer más detalles de esta moto?"
+    )
+    with caplog.at_level(logging.INFO):
+        out = _coerce_caption_price_lock(
+            caption,
+            turn_id="P24",
+            preserve_competitor_pivot=True,
+            competitor_pivot_context=_PIVOT_CONTEXT,
+        )
+    assert _PIVOT_LINE in out
+    assert "Ficha Tecnica: TVS SPORT 100 ELS" in out
+    assert re.search(r"\$6[\.,]?649[\.,]?999", out)
+    assert len(out.splitlines()) <= 4
+    assert len(out) <= 350
