@@ -58,6 +58,11 @@ bot-tiendalasmotos.zip
 tmp_prompt_to_sync.txt
 *.json
 *.json
+
+# [BOT-BUILD-FINANCIAL-PARITY-154V2] Los artefactos del gate de paridad son
+# fuente versionada (snapshot, capturas Tier A y golden Tier B), no output local.
+!infra/parity/*.json
+
 graphify-out/
 node_modules/
 S-TOON-Protocol/
@@ -69,4 +74,5 @@ S-TOON-Protocol/
 # [BOT-BUILD-TOOLING-087] Versionar SOLO la plantilla de config Opencode
 !.opencode/
 .opencode/*
+!.opencode/AUDITOR_INSTRUCTIONS.md
 !.opencode/opencode.json.example
