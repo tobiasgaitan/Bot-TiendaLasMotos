@@ -538,14 +538,24 @@ def _update_m4_canonical(lines: list[str], version: str, denominator: str) -> No
         + f"{total} recolectados = {tests} tests/ + {scripts} scripts/"
         + "**."
     )
-    for index, line in enumerate(lines):
-        if line.startswith("Cifras canónicas (M4-003"):
-            line, _ = M4_CANONICAL_RE.subn(canonical, line, count=1)
+    for index, original_line in enumerate(lines):
+        if original_line.startswith("Cifras canónicas (M4-003"):
+            line, replacement_count = M4_CANONICAL_RE.subn(
+                canonical, original_line, count=1
+            )
+            if replacement_count == 0:
+                raise F5Error(
+                    "La línea 'Cifras canónicas (M4-003' no tiene la forma "
+                    "esperada; no se puede actualizar."
+                )
             line = re.sub(
                 r"\b\d+ items puntuables\b", f"{total} items puntuables", line
             )
             lines[index] = line
             return
+    raise F5Error(
+        "No se encontró la línea 'Cifras canónicas (M4-003'; no se puede actualizar."
+    )
 
 
 def _phase_ticket(line: str) -> str:
@@ -729,6 +739,74 @@ def apply_reconcile(
     return diff
 
 
+def _replace_header_version_spans(
+    header: str, old_version: str, new_version: str
+) -> str:
+    """Replace exactly the title + ``Versión:`` version spans on line 1.
+
+    Rebuilds the header from immutable segments; never rewrites any other
+    occurrence (e.g. ``Estado: ... PUSH`` evidence or historical references).
+    Fail-closed: any span_count != 2 or field mismatch raises ``F5Error``
+    and callers must write nothing.
+    """
+    title_match = re.search(r"\((v\d+\.\d+\.\d+)\)", header)
+    version_match = HEADER_VERSION_RE.search(header)
+
+    spans: list[tuple[int, int]] = []
+    title_value: str | None = None
+    version_value: str | None = None
+
+    if title_match is not None:
+        title_value = title_match.group(1)
+        spans.append((title_match.start(1), title_match.end(1)))
+
+    if version_match is not None:
+        version_value_match = VERSION_RE.search(version_match.group(0))
+        if version_value_match is not None:
+            version_value = version_value_match.group(0)
+            version_start = version_match.start() + version_value_match.start()
+            version_end = version_match.start() + version_value_match.end()
+            spans.append((version_start, version_end))
+
+    span_count = len(spans)
+    if span_count != 2:
+        raise F5Error(
+            "Se esperaban exactamente 2 spans de versión en el header "
+            f"(título + Versión); span_count={span_count}."
+        )
+
+    if title_value != version_value:
+        raise F5Error(
+            f"Versión del título ({title_value!r}) no coincide con el campo "
+            f"'Versión:' ({version_value!r}); no se puede bumpear."
+        )
+    if title_value != old_version or version_value != old_version:
+        raise F5Error(
+            f"La versión {old_version} no aparece en el header; no se puede bumpear. "
+            f"título={title_value!r} Versión={version_value!r}."
+        )
+
+    ordered_spans = sorted(spans, key=lambda span: span[0])
+    if ordered_spans[0][1] > ordered_spans[1][0]:
+        raise F5Error("Los spans de versión en el header se solapan; no se puede bumpear.")
+
+    segments: list[str] = []
+    cursor = 0
+    for start, end in ordered_spans:
+        segments.append(header[cursor:start])
+        segments.append(new_version)
+        cursor = end
+    segments.append(header[cursor:])
+
+    replacement_count = len(ordered_spans)
+    if replacement_count != 2:
+        raise F5Error(
+            f"Reemplazos de versión esperados=2, encontrados={replacement_count}."
+        )
+
+    return "".join(segments)
+
+
 def apply_certify(
     paths: RepoPaths,
     *,
@@ -804,13 +882,10 @@ def apply_certify(
     doc_lines[doc.matrix_insert:doc.matrix_insert] = [matrix_row]
     doc_lines[doc.milestone_insert:doc.milestone_insert] = [milestone_line]
 
-    # Header-only version bump: never touch historical milestone lines.
+    # Header-only version bump: exactly two spans (título + Versión); never
+    # touch historical milestones, PUSH evidence, or any other line.
     header = doc_lines[0]
-    if previous_version not in header:
-        raise F5Error(
-            f"La versión {previous_version} no aparece en el header; no se puede bumpear."
-        )
-    doc_lines[0] = header.replace(previous_version, version)
+    doc_lines[0] = _replace_header_version_spans(header, previous_version, version)
     doc_lines[0] = _replace_coherence(doc_lines[0], denominator, metrics.score)
     _update_m4_canonical(doc_lines, version, denominator)
 

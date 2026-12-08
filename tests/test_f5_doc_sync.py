@@ -26,7 +26,7 @@ sys.modules[spec.name] = f5
 spec.loader.exec_module(f5)
 
 DENOMINATOR = "978 (973 tests/ + 5 scripts/)"
-DOC = """# Doc (v10.1.0)   Versión:  v10.1.0 (OLD-B)   Estado:  BETA · Coherence Score:  1.000 (978/978)
+DOC = """# Doc (v10.1.0)   Versión:  v10.1.0 (OLD-B)   Estado:  PRODUCTION READY / GCP LIVE (Beta) — v10.1.0 PUSH 2026-01-01 · Coherence Score:  1.000 (978/978)
 
 🚀   Últimos Hitos Consolidados (Línea de Producción)
 2. **OLD-B (v10.1.0): Viejo B** [Evidencia B. Certificación: 978/978 PASSED; Score 1.000.]
@@ -126,6 +126,127 @@ def test_certify_bumps_header_only_and_never_rewrites_history(tmp_path: Path) ->
     table = [line for line in doc if line.startswith("|")]
     assert "---" in table[1], "el separador de la matriz debe seguir al encabezado"
     assert "NEW-TICKET" in table[2], "la fila nueva debe ir tras el separador"
+
+
+def test_certify_production_header_rewrites_exactly_two_spans(tmp_path: Path) -> None:
+    """Mutation test: production-shaped header has 3 version occurrences.
+
+    With an unbounded ``replace``, the third occurrence inside the
+    ``Estado: ... PUSH`` evidence field would also be rewritten. Only the
+    title span (A) and ``Versión:`` span (B) may change.
+    """
+    production_header = (
+        "# Doc (v10.1.0)   Versión:  v10.1.0 (OLD-B)   "
+        "Estado:  PRODUCTION READY / GCP LIVE (Beta) — v10.1.0 PUSH 2026-01-01 · "
+        "Coherence Score:  1.000 (978/978)"
+    )
+    assert production_header.count("v10.1.0") == 3, "fixture needs production shape"
+    production_doc = production_header + DOC[DOC.index("\n") :]
+
+    paths = _write_fixture(tmp_path, doc=production_doc)
+
+    f5.apply_certify(
+        paths,
+        commit=_commit(),
+        denominator=DENOMINATOR,
+        metrics=_metrics(),
+        next_text="siguiente.",
+        date_str="2026-01-02",
+    )
+
+    doc = paths.doc.read_text(encoding="utf-8").splitlines()
+    header = doc[0]
+
+    assert header.startswith("# Doc (v10.1.1)"), header
+    assert "Versión:  v10.1.1" in header, header
+    assert header.count("v10.1.0") == 1, (
+        "only the PUSH evidence span may retain the old version: " + header
+    )
+    assert header.count("v10.1.1") == 2, header
+    assert "v10.1.0 PUSH 2026-01-01" in header, header
+    assert (
+        "Estado:  PRODUCTION READY / GCP LIVE (Beta) — v10.1.0 PUSH 2026-01-01 · "
+        in header
+    ), header
+
+
+def test_replace_header_version_spans_reconstructs_only_title_and_versión() -> None:
+    """Byte-preservation: immutable segments are concatenated verbatim."""
+    old = (
+        "🛡️  Documento Maestro: Estado de Desarrollo Core (v10.78.23)   "
+        "Versión:  v10.78.23 (BOT-BUILD-X + BOT-BUILD-Y — nota)   "
+        "Estado:  PRODUCTION READY / GCP LIVE (Beta) — v10.78.23 PUSH 2026-08-25 · "
+        "Coherence Score:  1.000 (x)"
+    )
+    new = f5._replace_header_version_spans(old, "v10.78.23", "v10.78.24")
+    expected = (
+        "🛡️  Documento Maestro: Estado de Desarrollo Core (v10.78.24)   "
+        "Versión:  v10.78.24 (BOT-BUILD-X + BOT-BUILD-Y — nota)   "
+        "Estado:  PRODUCTION READY / GCP LIVE (Beta) — v10.78.23 PUSH 2026-08-25 · "
+        "Coherence Score:  1.000 (x)"
+    )
+    assert new == expected
+    # C1: conteo exacto, ni más ni menos de 2 reemplazos.
+    assert new.count("v10.78.24") == 2
+    # Campo PUSH (3ª ocurrencia) intacto; resto byte-idéntico.
+    assert "v10.78.23 PUSH 2026-08-25" in new
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "sin versión alguna en el header",
+        "# Doc (v10.1.0)   Estado: sin campo Versión",
+        "# Doc (v10.1.0)   Versión:",
+    ],
+)
+def test_replace_header_version_spans_span_count_fails_closed(header: str) -> None:
+    old_version = "v10.1.0"
+    with pytest.raises(f5.F5Error, match="span_count="):
+        f5._replace_header_version_spans(header, old_version, "v10.1.1")
+
+
+def test_certify_aborts_before_write_when_title_and_versión_diverge(
+    tmp_path: Path,
+) -> None:
+    """C2: título y Versión: deben ser idénticos antes de modificar; cero escrituras."""
+    divergent_doc = DOC.replace("Versión:  v10.1.0", "Versión:  v10.1.99", 1)
+    paths = _write_fixture(tmp_path, doc=divergent_doc)
+
+    doc_path = tmp_path / "docs" / "DOCUMENTO_MAESTRO.md"
+    state_path = tmp_path / ".planning" / "STATE.md"
+    roadmap_path = tmp_path / ".planning" / "ROADMAP.md"
+    snapshots = {
+        p: p.read_text(encoding="utf-8") for p in (doc_path, state_path, roadmap_path)
+    }
+
+    with pytest.raises(f5.F5Error, match="no coincide con el campo 'Versión:'"):
+        f5.apply_certify(
+            paths,
+            commit=_commit(),
+            denominator=DENOMINATOR,
+            metrics=_metrics(),
+            next_text="siguiente.",
+            date_str="2026-01-02",
+        )
+
+    assert {p: p.read_text(encoding="utf-8") for p in snapshots} == snapshots
+
+
+def test_update_m4_canonical_fails_closed_when_subn_matches_nothing() -> None:
+    """C3: `subn` con count==0 sobre línea M4 existente debe lanzar F5Error."""
+    lines = [
+        "Cifras canónicas (M4-003, vigente post-v10.1.0): formato corrupto.",
+    ]
+    with pytest.raises(f5.F5Error, match="forma"):
+        f5._update_m4_canonical(lines, "v10.1.1", DENOMINATOR)
+
+
+def test_update_m4_canonical_fails_closed_when_line_missing() -> None:
+    """C3: sin línea M4, no hay skip silencioso."""
+    lines = ["Línea sin cifras canónicas."]
+    with pytest.raises(f5.F5Error, match="No se encontró"):
+        f5._update_m4_canonical(lines, "v10.1.1", DENOMINATOR)
 
 
 def test_certify_syncs_state_and_roadmap(tmp_path: Path) -> None:
