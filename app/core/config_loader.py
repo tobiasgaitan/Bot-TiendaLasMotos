@@ -6,14 +6,20 @@ Loads and manages dynamic configuration from Firestore for:
 - Catalog configuration
 """
 
+import hashlib
 import logging
 import threading
+import uuid
 from typing import Dict, Any, Optional, List
-from datetime import datetime
+from datetime import datetime, timezone
 
 from google.cloud import firestore
 
 logger = logging.getLogger(__name__)
+
+
+class ConfigRefreshError(RuntimeError):
+    """Fail-closed error raised when strict configuration reload cannot proceed."""
 
 
 class ConfigLoader:
@@ -63,6 +69,7 @@ class ConfigLoader:
         self._routing_rules: Optional[Dict[str, Any]] = None
         self._catalog_config: Optional[Dict[str, Any]] = None
         self._last_loaded: Optional[datetime] = None
+        self._instance_id = uuid.uuid4().hex
         # [BOT-BUILD-REFACTOR-03-05-RESIDUAL]
         # WHY: RLock de escritura. Serializa load_all()/refresh() entre hilos
         # (el startup diferido y el refresh admin vía asyncio.to_thread comparten
@@ -239,6 +246,62 @@ class ConfigLoader:
         """
         logger.info("🔄 Refreshing v8.0.0 configurations...")
         self.load_all()
+
+    def refresh_strict(self) -> Dict[str, Any]:
+        """Reload ``juan_pablo_personality`` strictly from Firestore.
+
+        Unlike :meth:`load_all`, this administrative reload is fail-closed:
+        Firestore read errors, missing documents, invalid payloads and invalid
+        ``system_instruction`` leave every in-memory cache untouched. No repo,
+        JSON, prompt or hard-coded fallback is used.
+
+        The Firestore read happens before a single atomic replacement of
+        ``_juan_pablo_personality``. Concurrent readers see either the complete
+        previous dictionary or the complete Firestore dictionary, never an empty
+        or partial snapshot. Routing/catalog caches and commercial state are not
+        modified. Scope is this receiving instance only.
+
+        Returns source/revision digest, per-instance id, changed flag, reload
+        timestamp. ``revision`` is content-addressed and ``source_digest`` is
+        SHA-256 of Firestore ``system_instruction``.
+        """
+        with self._write_lock:
+            doc_ref = self._db.collection("configuracion").document("juan_pablo_personality")
+            doc = doc_ref.get()
+
+            if not doc.exists:
+                raise ConfigRefreshError("Firestore document configuracion/juan_pablo_personality not found")
+
+            raw_personality = doc.to_dict()
+            if not isinstance(raw_personality, dict):
+                raise ConfigRefreshError("Firestore personality payload must be a dictionary")
+
+            instruction = raw_personality.get("system_instruction")
+            if not isinstance(instruction, str) or not instruction.strip():
+                raise ConfigRefreshError("Firestore personality system_instruction must be a non-empty string")
+
+            new_personality = dict(raw_personality)
+            source_digest = hashlib.sha256(instruction.encode("utf-8")).hexdigest()
+            revision = source_digest
+
+            current_personality = self._juan_pablo_personality or {}
+            changed = current_personality != new_personality
+
+            reloaded_now = datetime.now(timezone.utc)
+            reloaded_at = reloaded_now.isoformat().replace("+00:00", "Z")
+            result = {
+                "source_digest": source_digest,
+                "revision": revision,
+                "instance_id": self._instance_id,
+                "changed": changed,
+                "reloaded_at": reloaded_at,
+            }
+
+            # Commit only after ALL reads + validation succeed. Assign references
+            # last; no defaults or partial state are ever published.
+            self._juan_pablo_personality = new_personality
+            self._last_loaded = reloaded_now
+            return result
     
     # ==================== Default Configurations ====================
     

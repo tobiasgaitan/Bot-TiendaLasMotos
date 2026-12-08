@@ -7,7 +7,9 @@ Does NOT rely on global memory_service to avoid 503 errors during startup.
 """
 
 import asyncio
+import hmac
 import logging
+import uuid
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Header, Body
@@ -297,82 +299,91 @@ async def reset_handoff(
 
 
 
+def _admin_key_matches(provided_key: str, configured_key: str) -> bool:
+    """Constant-time admin key comparison; never reveal comparison details."""
+    try:
+        return hmac.compare_digest(provided_key, configured_key)
+    except (TypeError, ValueError):
+        return False
+
+
 @router.post("/refresh-config")
 async def refresh_config(
     x_admin_api_key: Optional[str] = Header(None, alias="X-Admin-API-Key")
 ):
+    """Strictly reload this receiving instance's Firestore personality cache.
+
+    Authentication uses ``X-Admin-API-Key`` and ``settings.admin_api_key``.
+    Missing, empty, invalid server/caller keys are rejected. Strict Firestore
+    validation or read failures return sanitized 503 and preserve the previous
+    in-memory snapshot. No defaults or repo fallbacks are used.
+
+    ``POST /api/admin/refresh-config``; no body. Scope is ``instance``; this
+    does not claim cluster-wide invalidation across horizontally scaled Cloud
+    Run instances.
+
+    200 returns only ``source_digest``, ``revision``, ``instance_id``,
+    ``changed``, ``reloaded_at``. No instruction/prompt content is returned.
+    401 invalid/missing key; 503 Firestore/validation/ConfigLoader failure.
     """
-    Force-reload the in-memory ConfigLoader cache from Firestore.
+    provided_key = x_admin_api_key if isinstance(x_admin_api_key, str) else ""
+    configured_key = getattr(settings, "admin_api_key", "") or ""
 
-    SECURITY: Protected by X-Admin-API-Key header (same as all admin endpoints).
-    
-    WHY THIS EXISTS:
-    ConfigLoader is a Singleton that caches all config (system_instruction,
-    routing_rules, catalog_config) in memory at startup. In a horizontally
-    scaled Cloud Run environment, warm instances keep stale config in memory
-    even after the Firestore document is patched.
-    
-    Hitting this endpoint forces the running instance to drop its cache and
-    re-read all configuration from Firestore, without requiring a full redeploy.
+    if (
+        not provided_key.strip()
+        or not isinstance(configured_key, str)
+        or not configured_key.strip()
+        or not _admin_key_matches(provided_key, configured_key)
+    ):
+        logger.warning("🔒 Unauthorized refresh-config attempt")
+        raise HTTPException(
+            status_code=401,
+            detail="Missing or invalid API key. Provide X-Admin-API-Key header.",
+        )
 
-    USAGE (after running scripts/patch_prompt.py):
-        curl -X POST https://<your-service-url>/api/admin/refresh-config \\
-             -H "X-Admin-API-Key: moto_master_2026"
-
-    Returns:
-        200: Config reloaded successfully, with a summary of what was loaded.
-        401: Invalid or missing API key.
-        500: ConfigLoader unavailable or Firestore read failed.
-    """
-    # ========================================================================
-    # AUTHENTICATION (fail-closed — reject all without valid key)
-    # ========================================================================
-    if not x_admin_api_key:
-        logger.warning("🔒 Unauthorized refresh-config attempt: missing API key")
-        raise HTTPException(status_code=401, detail="Missing API key. Provide X-Admin-API-Key header.")
-    
-    if x_admin_api_key != settings.admin_api_key:
-        logger.warning(f"🔒 Unauthorized refresh-config attempt: invalid key")
-        raise HTTPException(status_code=401, detail="Invalid API key")
-
-    # ========================================================================
-    # CACHE INVALIDATION
-    # ========================================================================
+    request_id = uuid.uuid4().hex
     try:
         from app.core.config_loader import ConfigLoader
 
-        # Retrieve the existing Singleton instance (no args = reuse existing)
-        # If the Singleton was never initialized (edge case), this will raise —
-        # which is correct: we can't refresh a cache that was never populated.
+        # Retrieve existing singleton; never reinitialize or replace it.
         config_loader = ConfigLoader()
+        logger.info("🔄 Admin API: Strict Firestore refresh request_id=%s", request_id)
+        # Synchronous Firestore reads run in a worker thread, not event loop.
+        result = await asyncio.to_thread(config_loader.refresh_strict)
 
-        logger.info("🔄 Admin API: Force-refreshing ConfigLoader Singleton cache from Firestore...")
-        # WHY to_thread: refresh() performs 3 synchronous Firestore reads via
-        # load_all(). Running it on the event loop would block all concurrent
-        # requests (Linear Blocking, BOT-INFRA-ASYNC-094).
-        await asyncio.to_thread(config_loader.refresh)
-
-        # Build a summary of what was reloaded for the operator
-        personality = config_loader.get_juan_pablo_personality()
-        instruction_preview = personality.get("system_instruction", "")[:120] + "..."
-
-        logger.info("✅ Admin API: ConfigLoader cache successfully refreshed")
-
-        return {
-            "status": "success",
-            "message": "ConfigLoader cache reloaded from Firestore. This instance is now serving the latest configuration.",
-            "reloaded": {
-                "model_version": personality.get("model_version"),
-                "instruction_preview": instruction_preview,
-            }
+        # Construct response explicitly; never return instruction previews or
+        # arbitrary internal fields. refresh_strict guarantees these keys.
+        response = {
+            "source_digest": result["source_digest"],
+            "revision": result["revision"],
+            "instance_id": result["instance_id"],
+            "changed": result["changed"],
+            "reloaded_at": result["reloaded_at"],
         }
+        logger.info(
+            "✅ Admin API: ConfigLoader refreshed request_id=%s revision=%s changed=%s",
+            request_id,
+            response["revision"],
+            response["changed"],
+        )
+        return response
 
     except Exception as e:
-        logger.error(f"❌ Admin API: Failed to refresh ConfigLoader: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to refresh config: {str(e)}"
+        # Sanitized error: raw Firestore errors may contain document data,
+        # infrastructure details, instructions or secrets. Keep cache untouched;
+        # refresh_strict commits only after complete read + validation success.
+        logger.error(
+            "❌ Admin API: Failed to refresh ConfigLoader request_id=%s error_type=%s",
+            request_id,
+            type(e).__name__,
         )
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "message": "No se pudo recargar configuración desde Firestore.",
+                "request_id": request_id,
+            },
+        ) from None
 
 
 @router.post("/campaign/start", response_model=CampaignResponse)
