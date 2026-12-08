@@ -1,11 +1,20 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.25 | Hito: BOT-INFRA-H6-FIX — Versionar manual canónico F5 y des-ignorar AUDITOR_INSTRUCTIONS.md | Coherence Score:  1.000 (Certificado vía GSD Framework — 1520/1520 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1520 items recolectados = 1488 tests/ + 32 scripts/)
+Versión: v10.78.26 | Hito: BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 — Bypass FAQ preserva pivote de competencia verificado; fixes F1–F5 | Coherence Score:  1.000 (Certificado vía GSD Framework — 1564/1564 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1564 items recolectados = 1532 tests/ + 32 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 
 ### Current Position
+**Phase:** BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 (v10.78.26) — Bypass FAQ preserva pivote de competencia verificado; fixes F1–F5.
+- **Evidencia:** [BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001] commit 5bc8d65; tag v10.78.26; eval 1564/1564 Score 1.000; F1 _detect + 4/350; F2 UNPRESERVABLE reason=detect_failed; F3 match_price; F4 retry 1×; F5 competitor/top_name.
+- **Componentes:** `app/routers/whatsapp.py`, `app/services/ai_brain.py`, `tests/test_faq_bypass_competencia_001.py`, `tests/test_price_lock_egress_037.py`, `tests/test_hybrid_router_flag_factory.py`
+- **Certificación:** 1564/1564 PASSED (denominador M4-003: 1564 (1532 tests/ + 32 scripts/)); Score 1.000; C4 autorizado para app/services/ai_brain.py; app/core/prompts.py + app/core/personality.json intactos.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.26):
+  - **Documento Maestro:** hito 68 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.26.
+  - **Verificación:** `npx agent-cli eval` → 1564/1564, Score 1.000.
+### Posición anterior (BOT-INFRA-H6-FIX)
 **Phase:** BOT-INFRA-H6-FIX (v10.78.25) — Versionar manual canónico F5 y des-ignorar AUDITOR_INSTRUCTIONS.md; incluye C5-209-FIX (compatibilidad bash 3.2 en bloque F5).
 - **Evidencia:** [BOT-INFRA-H6-FIX] Versionar manual canónico F5 y des-ignorar AUDITOR_INSTRUCTIONS.md; incluye C5-209-FIX (compatibilidad bash 3.2 en bloque F5)
 - **Componentes:** `.gitignore`, `.opencode/AUDITOR_INSTRUCTIONS.md`
@@ -286,16 +295,19 @@ Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 - **C5-143** (CLOSED, v10.78.0): backstop determinista del HybridLLMRouter acotado a contexto MATRIZ para no interferir con PASO 2. Implementación en `app/services/hybrid_llm_router.py` (`_is_matrix_context`), 18 pines en `tests/test_hybrid_router_backstop_matrix_context.py`, escenario `paso2_cuota` en corpus. Eval 971/971; fix desplegado en beta (revisión `00499-mqd`).
 - **C5-147** (REGISTRADO, v10.78.0): varianza de modelo en simulación ciega de PASO 2 — live run `paso2-fix-20260825-1038` reportó ROJO por "egreso no contiene cuota/simulación de crédito" (el modelo no invocó `calculate_credit_score`). Clasificado como varianza de modelo, no como fallo del fix 100; el backstop MATRIZ permanece inerte en PASO 2. Seguimiento en ventana F4.5.
 - ~~**C5-041:** CERRADO — minScale=1 físico en Cloud Run confirmado en revisión 00447; header de consola stale (cosmético).~~
+- **C5-212 (OBSERVABILIDAD / LOW):** `_pipeline_egress` no propaga `turn_id` por la ruta unificada `_process_and_send_egress_message`. En ruta normal, `_send_whatsapp_image` recibe `turn_id=None`; `[PRICE-LOCK] turn_id=N/A` / `[PRICE-LOCK]` sin correlación. `PHASE_GATE`, `needs_inject`, `_competitor_pivot_context.trace_id` no cubren esta ruta. Registrado; no corregido por hito68.
+- **C5-213 (INFRA / LOW):** warnings del hook post-commit `.git/hooks/post-commit` (graphify). Hook verificado: imprime `[graphify hook] N file(s) changed - rebuilding graph...`, y en error `[graphify hook] Rebuild failed: <exc>` + `sys.exit(1)`. Payload exacto de warnings del commit `5bc8d65` no está persistido en repo. No reconstruir graphify ni modificar hook sin orden. Referencia frescura `[STALE-GRAPHIFY]`. Estado: REGISTRADO (pendiente de output físico del hook); no declarar `Rebuild failed` si no hubo mensaje.
+- **C5-214 (F5 / HIGH; pendiente orden literal de Tobias):** comando unificado F5 no reconcilia estado parcial. `check` exige versiones; `certify` exige `validate_versions`, `CERTIFIED_SHA` con subject `[TICKET]`, fresh eval y committed source; calcula `next_patch`, por lo que con Maestro `v10.78.26` + hito67 produciría hito68 `v10.78.27`, no `v10.78.26`; `reconcile` no append hito; `apply_backfill` inserta extra `BOT-INFRA-WARP-SYNC`. Commit `5bc8d65` no tiene subject `[BOT-BUILD-FAQ...]`. Estado parcial: Maestro version + hito67 version + matriz version + M4 version + matrix range cambiados; hito68 + fila + State/Roadmap no. No corregir F5 sin orden literal; reconciliar hito68 append-only.
 
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-BUILD-C5-208 (v10.78.24) — Bump header-only por spans con fail-closed (H1-H5).
-**Current:** BOT-INFRA-H6-FIX (v10.78.25) — Versionar manual canónico F5 y des-ignorar AUDITOR_INSTRUCTIONS.md; incluye C5-209-FIX (compatibilidad bash 3.2 en bloque F5).
-**Next:** BOT-INFRA-H6-FIX (v10.78.25): Versionar manual canónico F5 y des-ignorar AUDITOR_INSTRUCTIONS.md; incluye C5-209-FIX (compatibilidad bash 3.2 en bloque F5)
+**Previous:** BOT-INFRA-H6-FIX (v10.78.25) — Versionar manual canónico F5 y des-ignorar AUDITOR_INSTRUCTIONS.md; incluye C5-209-FIX (compatibilidad bash 3.2 en bloque F5).
+**Current:** BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 (v10.78.26) — Bypass FAQ preserva pivote de competencia verificado; fixes F1–F5.
+**Next:** BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 (v10.78.26): Bypass FAQ preserva pivote de competencia verificado; fixes F1–F5
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-12-08 (BOT-INFRA-H6-FIX completado; hito 67; v10.78.25)*
+*Last updated: 2026-12-08 (BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 completado; hito 68; v10.78.26)*
