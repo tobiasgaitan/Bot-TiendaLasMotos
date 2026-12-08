@@ -184,4 +184,13 @@
 •  Decisión de tráfico a producción tras ventana F4.5 del híbrido.
 
 ---
+
+### C5-214 — extensión F5 append/reconcile (no hito, no bump)
+- **Implementado + verificado:** `append-milestone`, `reconcile-hito`; hito nuevo `last_hito+1` a versión actual sin bump; no `version_policy=next`.
+- **Append-only:** hitos `1..N`, matriz, contenido histórico byte-idéntico; no nuevos huecos/duplicados; `State.Next` al próximo pendiente; `noop_already_documented` sin eval; conflict/partial/desync fail-closed.
+- **Reconcile:** artifacts parciales + accidental version token repair solo con `proof_ref`, match exacto + token único; no arbitrary rewriting; no hito renumeración.
+- **Atomicidad:** `.f5_transaction.json`, `.f5tmp`, `.f5bak`, backups, `os.replace`, recovery, `committed`, `postcheck`, rollback; todos los call sites F5 `_transactional_write`.
+- **Tests:** `tests/test_f5_append_milestone.py`; `tests/test_f5_doc_sync.py` `94 passed`; full eval actual `1591`, **documental denominador permanece 1564**; no hito69; no bump `v10.78.27`; no `f5 certify`; no tag rewrite.
+- **Bash 3.2:** verificado; no shell changes C5-214; safe `"${arr[@]+"${arr[@]}"}"`; no Bash4; no `sed`, no `sed /g`.
+
 *Last updated: 2026-12-08 (BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 completado; denominador 1564 (1532 tests/ + 32 scripts/))*

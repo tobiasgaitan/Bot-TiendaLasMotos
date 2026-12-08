@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import difflib
+import hashlib
 import json
 import math
 import os
@@ -38,6 +39,10 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Sequence
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 VERSION_RE = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 MILESTONE_LINE_RE = re.compile(r"^(\d+)\.\s")
@@ -735,7 +740,7 @@ def apply_reconcile(
     }
     diff = _render_diff(changes, paths.root)
     if not dry_run:
-        _atomic_write(changes)
+        _transactional_write(changes, paths.root / TRANSACTION_JOURNAL_REL)
     return diff
 
 
@@ -955,7 +960,7 @@ def apply_certify(
     }
     diff = _render_diff(changes, paths.root)
     if not dry_run:
-        _atomic_write(changes)
+        _transactional_write(changes, paths.root / TRANSACTION_JOURNAL_REL)
     return CertifyResult(
         previous_version=previous_version,
         version=version,
@@ -1189,11 +1194,1037 @@ def apply_backfill(
     }
     diff = _render_diff(changes, paths.root)
     if not dry_run:
-        _atomic_write(changes)
+        _transactional_write(changes, paths.root / TRANSACTION_JOURNAL_REL)
     return BackfillResult(
         version=target_version,
         hito_start=hito_start,
         hito_end=hito_end,
+        changed_files=list(changes),
+        diff=diff,
+    )
+
+
+# ---------------------------------------------------------------------------
+# [C5-214] Append-only milestone / reconcile-hito
+# ---------------------------------------------------------------------------
+
+
+class PartialMilestoneError(F5Error):
+    """Algunos artefactos del hito existen y otros faltan."""
+
+
+class MilestoneConflict(F5Error):
+    """El hito existe con contenido distinto al esperado."""
+
+
+@dataclass
+class AppendMilestoneResult:
+    status: str
+    number: int
+    version: str
+    ticket: str
+    changed_files: list[Path] = field(default_factory=list)
+    diff: str = ""
+
+
+@dataclass(frozen=True)
+class VersionTokenRepair:
+    """[C5-214] Reparación EXACTA de un token de versión accidental."""
+
+    number: int
+    ticket: str
+    occurrence: str  # "milestone" | "matrix"
+    from_version: str
+    to_version: str
+    proof_ref: str
+
+
+_POINTER_RE = re.compile(
+    r"(?P<ticket>[A-Za-z0-9_.\-]+)\s*\((?P<version>v\d+\.\d+\.\d+)\)[:\-–—]?\s*(?P<title>.*)"
+)
+
+
+def _canonical_pointer(text: str) -> tuple[str, str, str] | None:
+    match = _POINTER_RE.search(str(text or ""))
+    if not match:
+        return None
+    title = match.group("title").split("**", 1)[0].strip().rstrip(".")
+    return (match.group("ticket"), match.group("version"), title)
+
+
+def _validate_next_text(next_text: str, ticket: str, version: str) -> None:
+    """[C5-214] State.Next debe apuntar al PRÓXIMO hito pendiente."""
+    text = str(next_text or "").strip()
+    if not text:
+        raise F5Error(
+            "--next es obligatorio: State.Next debe apuntar al próximo hito pendiente."
+        )
+    pointer = _canonical_pointer(text)
+    if pointer is None:
+        return
+    if pointer[0] == ticket and pointer[1] == version:
+        raise F5Error(
+            "State.Next no puede apuntar al hito recién añadido; "
+            "debe apuntar al próximo hito pendiente."
+        )
+    if parse_version(pointer[1]) < parse_version(version):
+        raise F5Error(
+            f"State.Next ({pointer[1]}) no puede apuntar a una versión anterior "
+            f"al hito añadido ({version})."
+        )
+
+
+def _render_roadmap_bullet(
+    *,
+    ticket: str,
+    version: str,
+    title: str,
+    evidence: str,
+    components: str,
+    denominator: str,
+    score: str,
+    c4_status: str,
+) -> str:
+    total, _, _ = parse_denominator(denominator)
+    return (
+        f"- [x] **{ticket} ({version}): {title}** "
+        f"[{evidence}; componentes: {components}. "
+        f"Certificación: {total}/{total} PASSED "
+        f"(denominador M4-003: {denominator}); Score {score}; {c4_status}]"
+    )
+
+
+def _matrix_rows(doc: DocModel) -> list[str]:
+    rows = []
+    for line in doc.lines[doc.matrix_insert:]:
+        if not line.strip().startswith("|"):
+            break
+        rows.append(line)
+    return rows
+
+
+def _matrix_row_ticket(line: str) -> str | None:
+    match = re.match(r"\|\s*\[?([^\]|(]+?)\]?\s*\((v\d+\.\d+\.\d+)\)", line)
+    return match.group(1).strip() if match else None
+
+
+def _roadmap_task_ticket(line: str) -> str | None:
+    match = re.match(
+        r"^\s*- \[[ x]\] \*\*\[?([^\](\*]+?)\]?\s*\((v\d+\.\d+\.\d+)\)", line
+    )
+    return match.group(1).strip() if match else None
+
+
+def _is_subsequence(old: Sequence[str], new: Sequence[str]) -> bool:
+    iterator = iter(new)
+    for line in old:
+        for candidate in iterator:
+            if candidate == line:
+                break
+        else:
+            return False
+    return True
+
+
+def _subsequence_excluding(
+    old: Sequence[str], new: Sequence[str], allowed: set[int]
+) -> bool:
+    iterator = iter(new)
+    for index, line in enumerate(old):
+        if index in allowed:
+            continue
+        for candidate in iterator:
+            if candidate == line:
+                break
+        else:
+            return False
+    return True
+
+
+def _header_title_version(line: str) -> str | None:
+    match = re.search(r"\((v\d+\.\d+\.\d+)\)", line)
+    return match.group(1) if match else None
+
+
+def _header_version_field(line: str) -> str | None:
+    match = HEADER_VERSION_RE.search(line)
+    if not match:
+        return None
+    version = VERSION_RE.search(match.group(0))
+    return version.group(0) if version else None
+
+
+def _header_estado(line: str) -> str:
+    match = re.search(r"Estado:.*?(?=·\s*Coherence Score:|\Z)", line)
+    return match.group(0) if match else ""
+
+
+def _expected_state_lines(
+    *,
+    ticket: str,
+    title: str,
+    version: str,
+    components: str,
+    evidence: str,
+    denominator: str,
+    score: str,
+    c4_status: str,
+) -> list[str]:
+    total, _, _ = parse_denominator(denominator)
+    return [
+        f"**Phase:** {ticket} ({version}) — {title}.",
+        f"- **Evidencia:** {evidence}",
+        f"- **Componentes:** {components}",
+        (
+            f"- **Certificación:** {total}/{total} PASSED "
+            f"(denominador M4-003: {denominator}); Score {score}; {c4_status}"
+        ),
+    ]
+
+
+def _classify_milestone_artifacts(
+    paths: RepoPaths,
+    *,
+    ticket: str,
+    title: str,
+    version: str,
+    components: str,
+    evidence: str,
+    denominator: str,
+    score: str,
+    c4_status: str,
+    next_text: str = "",
+) -> dict[str, bool]:
+    """Detecta qué artefactos del hito existen. No ejecuta eval."""
+    doc = parse_doc(_read(paths.doc))
+    state = parse_state(_read(paths.state))
+    roadmap = parse_roadmap(_read(paths.roadmap))
+
+    expected_milestone = render_milestone(
+        number=doc.last_hito + 1,
+        ticket=ticket,
+        version=version,
+        title=title,
+        components=components,
+        evidence=evidence,
+        denominator=denominator,
+        score=score,
+        c4_status=c4_status,
+    )
+    # El número puede diferir si el hito ya existe; se compara por contenido
+    # salvo el prefijo numérico.
+    expected_milestone_body = expected_milestone.split(". ", 1)[1]
+    expected_matrix = render_matrix_row(
+        ticket=ticket,
+        version=version,
+        components=components,
+        description=title,
+        denominator=denominator,
+        score=score,
+    )
+    expected_roadmap = _render_roadmap_bullet(
+        ticket=ticket,
+        version=version,
+        title=title,
+        evidence=evidence,
+        components=components,
+        denominator=denominator,
+        score=score,
+        c4_status=c4_status,
+    )
+    expected_state = _expected_state_lines(
+        ticket=ticket,
+        title=title,
+        version=version,
+        components=components,
+        evidence=evidence,
+        denominator=denominator,
+        score=score,
+        c4_status=c4_status,
+    )
+
+    milestone_lines = [m.line for m in doc.milestones if m.ticket == ticket]
+    matrix_lines = [line for line in _matrix_rows(doc) if _matrix_row_ticket(line) == ticket]
+    roadmap_lines = [line for line in roadmap.lines if _roadmap_task_ticket(line) == ticket]
+
+    current_index = state.current_position_index
+    current_end = len(state.lines)
+    for index in range(current_index + 1, len(state.lines)):
+        if state.lines[index].startswith("### "):
+            current_end = index
+            break
+    current_block = state.lines[current_index:current_end]
+    ticket_pattern = re.compile(rf"^\*\*Phase:\*\*\s+{re.escape(ticket)}\b")
+    state_ticket_locations = [
+        index for index, line in enumerate(state.lines) if ticket_pattern.match(line)
+    ]
+    if len(state_ticket_locations) > 1:
+        raise MilestoneConflict(f"El ticket {ticket} aparece duplicado en STATE.")
+    state_ticket_anywhere = bool(state_ticket_locations)
+    state_ticket_present = any(ticket_pattern.match(line) for line in current_block)
+    current_expected = f"**Current:** {ticket} ({version}) — {title}."
+    current_ok = current_expected in state.lines
+    next_ok = (not next_text) or (f"**Next:** {next_text}" in state.lines)
+    previous_ok = any(line.startswith("**Previous:**") for line in state.lines)
+    status_ok = (
+        f"**Status:** CERTIFICADO — F5 COMPLETADO ({version}):" in current_block
+    )
+    state_complete = (
+        all(line in current_block for line in expected_state)
+        and current_ok
+        and next_ok
+        and previous_ok
+        and status_ok
+    )
+    if state_ticket_present:
+        if expected_state[0] not in current_block:
+            raise MilestoneConflict(
+                f"El bloque STATE de {ticket} tiene Phase con contenido distinto."
+            )
+        for expected_line in expected_state[1:]:
+            key = expected_line.split(":", 1)[0] + ":"
+            matching_key = [line for line in current_block if line.startswith(key)]
+            if matching_key and matching_key[0] != expected_line:
+                raise MilestoneConflict(
+                    f"El bloque STATE de {ticket} tiene {key} con contenido distinto."
+                )
+        state_status = [line for line in current_block if line.startswith("**Status:**")]
+        if state_status and not status_ok:
+            raise MilestoneConflict(
+                f"El bloque STATE de {ticket} tiene Status con contenido distinto."
+            )
+    current_for_ticket = [
+        line for line in state.lines if line.startswith(f"**Current:** {ticket}")
+    ]
+    if current_for_ticket and not current_ok:
+        raise MilestoneConflict(
+            f"State.Current de {ticket} existe con contenido distinto."
+        )
+    next_for_ticket = [
+        line for line in state.lines if line.startswith(f"**Next:** {ticket}")
+    ]
+    if next_for_ticket and not next_ok:
+        raise MilestoneConflict(
+            f"State.Next de {ticket} existe con contenido distinto."
+        )
+    if next_text:
+        _validate_next_text(next_text, ticket, version)
+
+    present = {
+        "milestone": bool(milestone_lines),
+        "matrix": bool(matrix_lines),
+        "roadmap": bool(roadmap_lines),
+        "state": bool(state_ticket_present and state_complete),
+        "state_artifact": state_ticket_anywhere,
+    }
+
+    if present["milestone"]:
+        if len(milestone_lines) != 1 or not milestone_lines[0].endswith(
+            expected_milestone_body
+        ):
+            raise MilestoneConflict(
+                f"El hito {ticket} existe con contenido distinto al esperado."
+            )
+    if present["matrix"]:
+        if len(matrix_lines) != 1 or matrix_lines[0] != expected_matrix:
+            raise MilestoneConflict(
+                f"La fila de matriz de {ticket} existe con contenido distinto."
+            )
+    if present["roadmap"]:
+        if len(roadmap_lines) != 1 or roadmap_lines[0] != expected_roadmap:
+            raise MilestoneConflict(
+                f"La entrada de ROADMAP de {ticket} existe con contenido distinto."
+            )
+    if present["state"]:
+        missing = [line for line in expected_state if line not in state.lines]
+        if missing:
+            raise MilestoneConflict(
+                f"El bloque STATE de {ticket} está incompleto: {len(missing)} línea(s) faltan."
+            )
+    return present
+
+
+_REQUIRED_ARTIFACT_KEYS = ("milestone", "matrix", "roadmap", "state")
+
+
+def _all_artifacts_present(present: dict[str, bool]) -> bool:
+    return all(present.get(key, False) for key in _REQUIRED_ARTIFACT_KEYS)
+
+
+def _no_artifacts_present(present: dict[str, bool]) -> bool:
+    return not any(present.get(key, False) for key in _REQUIRED_ARTIFACT_KEYS) and not present.get(
+        "state_artifact", False
+    )
+
+
+def _read_proof_doc(root: Path, proof_ref: str) -> str:
+    """Lee la fuente de prueba de un repair: archivo o `git show REF:doc`."""
+    candidate = Path(proof_ref)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    if candidate.exists() and candidate.is_file():
+        return candidate.read_text(encoding="utf-8")
+    result = subprocess.run(
+        ["git", "show", f"{proof_ref}:{DOC_REL.as_posix()}"],
+        cwd=root,
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        raise F5Error(
+            f"No se pudo leer proof_ref {proof_ref!r}: {(result.stderr or result.stdout).strip()}"
+        )
+    return result.stdout
+
+
+def _apply_version_token_repairs(
+    lines: list[str], repairs: Sequence[VersionTokenRepair], root: Path
+) -> tuple[list[str], set[int]]:
+    """Repara SOLO tokens de versión accidentales con proof_ref exacto."""
+    result = list(lines)
+    changed: set[int] = set()
+    for repair in repairs:
+        if repair.occurrence not in {"milestone", "matrix"}:
+            raise F5Error(
+                f"occurrence inválida {repair.occurrence!r}; usa 'milestone' o 'matrix'."
+            )
+        proof = _read_proof_doc(root, repair.proof_ref)
+        if repair.occurrence == "milestone":
+            prefix = f"{repair.number}. **{repair.ticket} ({repair.from_version})"
+        else:
+            prefix = f"| {repair.ticket} ({repair.from_version})"
+        matches = [index for index, line in enumerate(result) if line.startswith(prefix)]
+        if len(matches) != 1:
+            raise F5Error(
+                f"Repair esperaba exactamente 1 línea {prefix!r}; encontradas {len(matches)}."
+            )
+        index = matches[0]
+        original = result[index]
+        token = f"({repair.from_version})"
+        if original.count(token) != 1:
+            raise F5Error(
+                f"El token {token} no es único en la línea; se rechaza el repair."
+            )
+        repaired = original.replace(token, f"({repair.to_version})", 1)
+        # proof_ref certifica el ESTADO VERDADERO (post-repair), no el
+        # accidental; sin esa prueba el repair se rechaza.
+        if repaired not in proof.splitlines():
+            raise F5Error(
+                f"proof_ref {repair.proof_ref!r} no contiene la línea reparada exacta; "
+                "se rechaza el repair."
+            )
+        result[index] = repaired
+        changed.add(index)
+    return result, changed
+
+
+def _verify_append_only(
+    *,
+    old_doc: list[str],
+    new_doc: list[str],
+    old_state: list[str],
+    new_state: list[str],
+    old_roadmap: list[str],
+    new_roadmap: list[str],
+    number: int,
+    ticket: str,
+    title: str,
+    version: str,
+    next_text: str,
+    denominator: str,
+    allowed_doc_indices: set[int] | None = None,
+    allowed_state_indices: set[int] | None = None,
+    expected_new_roadmap: str,
+) -> None:
+    """Fail-closed: solo se permite lo append-only declarado."""
+    old_doc_model = parse_doc(_join_lines(old_doc))
+    new_doc_model = parse_doc(_join_lines(new_doc))
+    old_state_model = parse_state(_join_lines(old_state))
+    new_state_model = parse_state(_join_lines(new_state))
+    old_roadmap_model = parse_roadmap(_join_lines(old_roadmap))
+    new_roadmap_model = parse_roadmap(_join_lines(new_roadmap))
+
+    validate_versions(new_doc_model, new_state_model, new_roadmap_model)
+    total, tests, scripts = parse_denominator(denominator)
+
+    if new_doc_model.last_hito != number:
+        raise F5Error(
+            f"Postcheck: último hito {new_doc_model.last_hito} != esperado {number}."
+        )
+    milestone_matches = [
+        m.line for m in new_doc_model.milestones if m.ticket == ticket
+    ]
+    if len(milestone_matches) != 1:
+        raise F5Error(
+            f"Postcheck: {ticket} debe tener exactamente 1 hito; tiene {len(milestone_matches)}."
+        )
+    matrix_matches = [
+        line for line in _matrix_rows(new_doc_model) if _matrix_row_ticket(line) == ticket
+    ]
+    if len(matrix_matches) != 1:
+        raise F5Error(
+            f"Postcheck: {ticket} debe tener exactamente 1 fila de matriz; tiene {len(matrix_matches)}."
+        )
+
+    if set(new_doc_model.missing_numbers) - set(old_doc_model.missing_numbers):
+        raise F5Error("Postcheck: el append introdujo un número de hito faltante nuevo.")
+    if set(new_doc_model.duplicated_numbers) - set(old_doc_model.duplicated_numbers):
+        raise F5Error("Postcheck: el append introdujo un hito duplicado nuevo.")
+
+    # Maestro: historia intacta salvo header/M4/matriz-range declarados.
+    default_doc_allowed = {0, new_doc_model.matrix_heading}
+    m4_index = next(
+        (i for i, line in enumerate(old_doc) if line.startswith("Cifras canónicas (M4-003")),
+        None,
+    )
+    if m4_index is not None:
+        default_doc_allowed.add(m4_index)
+    doc_allowed = default_doc_allowed | set(allowed_doc_indices or set())
+    if not _subsequence_excluding(old_doc, new_doc, doc_allowed):
+        raise F5Error("Postcheck: se reescribió contenido histórico del Documento Maestro.")
+    old_milestone_lines = [m.line for m in old_doc_model.milestones]
+    new_milestone_lines = [m.line for m in new_doc_model.milestones]
+    if len(new_milestone_lines) == len(old_milestone_lines) + 1:
+        if new_milestone_lines[1:] != old_milestone_lines:
+            raise F5Error("Postcheck: hitos históricos no son byte-idénticos.")
+    elif len(new_milestone_lines) == len(old_milestone_lines):
+        if new_milestone_lines != old_milestone_lines:
+            raise F5Error("Postcheck: hitos históricos no son byte-idénticos.")
+    else:
+        raise F5Error("Postcheck: número inesperado de hitos.")
+
+    old_matrix_lines = _matrix_rows(old_doc_model)
+    new_matrix_lines = _matrix_rows(new_doc_model)
+    if len(new_matrix_lines) == len(old_matrix_lines) + 1:
+        if new_matrix_lines[1:] != old_matrix_lines:
+            raise F5Error("Postcheck: matriz histórica no es byte-idéntica.")
+    elif len(new_matrix_lines) == len(old_matrix_lines):
+        if new_matrix_lines != old_matrix_lines:
+            raise F5Error("Postcheck: matriz histórica no es byte-idéntica.")
+    else:
+        raise F5Error("Postcheck: número inesperado de filas de matriz.")
+
+    old_header = old_doc[0]
+    new_header = new_doc[0]
+    if _header_title_version(old_header) != _header_title_version(new_header):
+        raise F5Error("Postcheck: cambió el span de versión del título del header.")
+    if _header_version_field(old_header) != _header_version_field(new_header):
+        raise F5Error("Postcheck: cambió el span 'Versión:' del header.")
+    if _header_estado(old_header) != _header_estado(new_header):
+        raise F5Error("Postcheck: cambió la evidencia 'Estado: ... PUSH'.")
+    if f"{total}/{total} items puntuables" not in new_header:
+        raise F5Error("Postcheck: Coherence no refleja el denominador.")
+    if not any(
+        line.startswith("Cifras canónicas (M4-003")
+        and f"**{total} recolectados = {tests} tests/ + {scripts} scripts/**" in line
+        for line in new_doc
+    ):
+        raise F5Error("Postcheck: M4-003 no refleja el denominador.")
+
+    # STATE: solo header, Previous/Current/Next, footer y el heading de posición.
+    state_allowed = {
+        old_state_model.version_index,
+        old_state_model.current_position_index,
+        old_state_model.footer_index,
+    }
+    for optional in (
+        old_state_model.previous_index,
+        old_state_model.current_index,
+        old_state_model.next_index,
+    ):
+        if optional is not None:
+            state_allowed.add(optional)
+    state_allowed |= set(allowed_state_indices or set())
+    if not _subsequence_excluding(old_state, new_state, state_allowed):
+        raise F5Error("Postcheck: se reescribió contenido histórico de STATE.md.")
+    if new_state_model.version != version:
+        raise F5Error(f"Postcheck: STATE.md quedó en {new_state_model.version}.")
+    if f"**Next:** {next_text}" not in new_state:
+        raise F5Error("Postcheck: State.Next no apunta al próximo hito pendiente.")
+    if f"**Current:** {ticket} ({version}) — {title}." not in new_state:
+        raise F5Error("Postcheck: State.Current no apunta al hito añadido.")
+
+    # ROADMAP: solo footer + exactamente un bullet nuevo.
+    roadmap_allowed = {old_roadmap_model.footer_index}
+    roadmap_allowed |= set()
+    if not _subsequence_excluding(old_roadmap, new_roadmap, roadmap_allowed):
+        raise F5Error("Postcheck: se reescribió contenido histórico de ROADMAP.md.")
+    old_tasks = [l for l in old_roadmap if re.match(r"^\s*- \[[ x]\]", l)]
+    new_tasks = [l for l in new_roadmap if re.match(r"^\s*- \[[ x]\]", l)]
+    if len(new_tasks) == len(old_tasks):
+        # Reconcile de artifacts parciales: la tarea ya existía.
+        if expected_new_roadmap not in old_tasks:
+            raise F5Error("Postcheck: ROADMAP no contiene el bullet esperado.")
+    elif len(new_tasks) == len(old_tasks) + 1:
+        if expected_new_roadmap not in new_tasks:
+            raise F5Error("Postcheck: el bullet nuevo de ROADMAP no coincide con el render.")
+        if any(
+            line.startswith("- [x] **BOT-INFRA-WARP-SYNC")
+            for line in new_tasks
+            if line not in old_tasks
+        ):
+            raise F5Error("Postcheck: se insertó un WARP-SYNC no solicitado.")
+    else:
+        raise F5Error("Postcheck: ROADMAP ganó más de una tarea.")
+    if new_roadmap_model.version != version:
+        raise F5Error(f"Postcheck: ROADMAP.md quedó en {new_roadmap_model.version}.")
+
+
+def apply_append_milestone(
+    paths: RepoPaths,
+    *,
+    ticket: str,
+    title: str,
+    components: str,
+    evidence: str,
+    denominator: str,
+    score: str,
+    c4_status: str,
+    next_text: str,
+    date_str: str,
+    version: str | None = None,
+    number: int | None = None,
+    metrics: EvalMetrics | None = None,
+    dry_run: bool = False,
+) -> AppendMilestoneResult:
+    """[C5-214] Añade un hito a la versión actual SIN bump y sin reescribir.
+
+    Sin eval si el hito ya está completo (``noop_already_documented``).
+    """
+    doc_text = _read(paths.doc)
+    state_text = _read(paths.state)
+    roadmap_text = _read(paths.roadmap)
+    doc = parse_doc(doc_text)
+    state = parse_state(state_text)
+    roadmap = parse_roadmap(roadmap_text)
+
+    present = _classify_milestone_artifacts(
+        paths,
+        ticket=ticket,
+        title=title,
+        version=version or doc.header_version,
+        components=components,
+        evidence=evidence,
+        denominator=denominator,
+        score=score,
+        c4_status=c4_status,
+        next_text=next_text,
+    )
+    if _all_artifacts_present(present):
+        return AppendMilestoneResult(
+            status="noop_already_documented",
+            number=doc.last_hito,
+            version=version or doc.header_version,
+            ticket=ticket,
+        )
+    if not _no_artifacts_present(present):
+        raise PartialMilestoneError(
+            "El hito existe parcialmente; usa reconcile-hito con proof_ref explícito."
+        )
+
+    validate_versions(doc, state, roadmap)
+    version = version or doc.header_version
+    if version != doc.header_version:
+        raise F5Error(
+            f"--version {version} != header {doc.header_version}; "
+            "version_policy=next está excluido de este ticket."
+        )
+    number = number if number is not None else doc.last_hito + 1
+    if number != doc.last_hito + 1:
+        raise F5Error(
+            f"--number {number} != last_hito+1 ({doc.last_hito + 1}); no se renumera."
+        )
+    if ticket in doc.tickets:
+        raise MilestoneConflict(f"{ticket} ya existe en el Maestro.")
+    if score != "1.000":
+        raise DenominatorError(f"Score {score} != 1.000; no se certifica.")
+    parse_denominator(denominator)
+    if metrics is None:
+        raise F5Error("metrics es obligatorio para append-milestone.")
+    validate_eval(metrics, denominator)
+    _validate_next_text(next_text, ticket, version)
+
+    milestone = render_milestone(
+        number=number,
+        ticket=ticket,
+        version=version,
+        title=title,
+        components=components,
+        evidence=evidence,
+        denominator=denominator,
+        score=score,
+        c4_status=c4_status,
+    )
+    matrix_row = render_matrix_row(
+        ticket=ticket,
+        version=version,
+        components=components,
+        description=title,
+        denominator=denominator,
+        score=score,
+    )
+    roadmap_bullet = _render_roadmap_bullet(
+        ticket=ticket,
+        version=version,
+        title=title,
+        evidence=evidence,
+        components=components,
+        denominator=denominator,
+        score=score,
+        c4_status=c4_status,
+    )
+
+    doc_lines = list(doc.lines)
+    doc_lines[doc.matrix_heading], count = MATRIX_RANGE_RE.subn(
+        rf"\g<1>(v10.47.5 a {version})", doc_lines[doc.matrix_heading], count=1
+    )
+    if count != 1:
+        raise F5Error("No se pudo actualizar el rango de la Matriz Histórica.")
+    doc_lines[doc.matrix_insert:doc.matrix_insert] = [matrix_row]
+    doc_lines[doc.milestone_insert:doc.milestone_insert] = [milestone]
+    doc_lines[0] = _replace_coherence(doc_lines[0], denominator, score)
+    _update_m4_canonical(doc_lines, version, denominator)
+
+    state_lines = list(state.lines)
+    _update_state_header(
+        state_lines,
+        version=version,
+        hito_text=f"{ticket} — {title}",
+        denominator=denominator,
+        score=score,
+        version_index=state.version_index,
+    )
+    old_current = ""
+    if state.current_index is not None:
+        old_current = state_lines[state.current_index].split("**Current:**", 1)[-1].strip()
+    if state.previous_index is not None:
+        state_lines[state.previous_index] = f"**Previous:** {old_current}"
+    if state.current_index is not None:
+        state_lines[state.current_index] = f"**Current:** {ticket} ({version}) — {title}."
+    if state.next_index is not None:
+        state_lines[state.next_index] = f"**Next:** {next_text}"
+    block = _state_current_block(
+        ticket=ticket,
+        title=title,
+        version=version,
+        hito=number,
+        components=components,
+        evidence=evidence,
+        denominator=denominator,
+        score=score,
+        c4_status=c4_status,
+    )
+    cp = state.current_position_index
+    previous_phase = state_lines[state.phase_index] if state.phase_index is not None else "**Phase:** BOT-BUILD-ANTERIOR"
+    state_lines[cp] = f"### Posición anterior ({_phase_ticket(previous_phase)})"
+    state_lines[cp:cp] = block
+    _update_footer(
+        state_lines, f"{date_str} ({ticket} completado; hito {number}; {version})"
+    )
+
+    roadmap_lines = list(roadmap.lines)
+    roadmap_lines.insert(roadmap.tasks_heading + 1, roadmap_bullet)
+    _update_footer(
+        roadmap_lines,
+        f"{date_str} ({ticket} completado; denominador {denominator})",
+    )
+
+    _verify_append_only(
+        old_doc=doc.lines,
+        new_doc=doc_lines,
+        old_state=state.lines,
+        new_state=state_lines,
+        old_roadmap=roadmap.lines,
+        new_roadmap=roadmap_lines,
+        number=number,
+        ticket=ticket,
+        title=title,
+        version=version,
+        next_text=next_text,
+        denominator=denominator,
+        expected_new_roadmap=roadmap_bullet,
+    )
+
+    changes = {
+        paths.doc: _join_lines(doc_lines),
+        paths.state: _join_lines(state_lines),
+        paths.roadmap: _join_lines(roadmap_lines),
+    }
+    diff = _render_diff(changes, paths.root)
+    if not dry_run:
+        def _postcheck() -> None:
+            # Postcheck sobre disco DENTRO de la transacción: si falla, la
+            # escritura se revierte desde los backups.
+            _verify_append_only(
+                old_doc=doc.lines,
+                new_doc=_read(paths.doc).splitlines(),
+                old_state=state.lines,
+                new_state=_read(paths.state).splitlines(),
+                old_roadmap=roadmap.lines,
+                new_roadmap=_read(paths.roadmap).splitlines(),
+                number=number,
+                ticket=ticket,
+                title=title,
+                version=version,
+                next_text=next_text,
+                denominator=denominator,
+                expected_new_roadmap=roadmap_bullet,
+            )
+
+        _transactional_write(
+            changes, paths.root / TRANSACTION_JOURNAL_REL, postcheck=_postcheck
+        )
+    return AppendMilestoneResult(
+        status="appended",
+        number=number,
+        version=version,
+        ticket=ticket,
+        changed_files=list(changes),
+        diff=diff,
+    )
+
+
+def apply_reconcile_hito(
+    paths: RepoPaths,
+    *,
+    ticket: str,
+    title: str,
+    components: str,
+    evidence: str,
+    denominator: str,
+    score: str,
+    c4_status: str,
+    next_text: str,
+    date_str: str,
+    number: int,
+    version: str,
+    repairs: Sequence[VersionTokenRepair] = (),
+    allow_partial_artifacts: bool = False,
+    proof_ref: str = "",
+    sync_version: bool = False,
+    metrics: EvalMetrics | None = None,
+    dry_run: bool = False,
+) -> AppendMilestoneResult:
+    """[C5-214] Reconcilia un hito parcial/same-version con repairs explícitos.
+
+    Nunca reescribe hitos anteriores: completa artifacts ausentes del hito
+    `number` y, opcionalmente, repara tokens de versión accidentales con
+    `proof_ref` exacto.
+    """
+    doc_text = _read(paths.doc)
+    state_text = _read(paths.state)
+    roadmap_text = _read(paths.roadmap)
+    doc = parse_doc(doc_text)
+    state = parse_state(state_text)
+    roadmap = parse_roadmap(roadmap_text)
+
+    if version != doc.header_version:
+        raise F5Error(
+            f"--version {version} != header {doc.header_version}; "
+            "version_policy=next está excluido de este ticket."
+        )
+    if number > doc.last_hito + 1:
+        raise F5Error(
+            f"No se pueden inventar huecos: number={number}, last_hito={doc.last_hito}."
+        )
+
+    repaired_doc_lines, repaired_indices = _apply_version_token_repairs(
+        doc.lines, repairs, paths.root
+    )
+
+    present = _classify_milestone_artifacts(
+        paths,
+        ticket=ticket,
+        title=title,
+        version=version,
+        components=components,
+        evidence=evidence,
+        denominator=denominator,
+        score=score,
+        c4_status=c4_status,
+        next_text=next_text,
+    )
+    if _all_artifacts_present(present) and not repaired_indices:
+        return AppendMilestoneResult(
+            status="noop_already_documented",
+            number=number,
+            version=version,
+            ticket=ticket,
+        )
+    if not _no_artifacts_present(present):
+        if not allow_partial_artifacts or not proof_ref:
+            raise PartialMilestoneError(
+                "Hito parcial: exige allow_partial_artifacts + proof_ref explícito."
+            )
+        if number != doc.last_hito:
+            raise F5Error(
+                "La reconciliación parcial solo se permite sobre el último hito; "
+                "nunca reescribe hitos anteriores."
+            )
+    else:
+        if number != doc.last_hito + 1:
+            raise F5Error(
+                f"--number {number} != last_hito+1 ({doc.last_hito + 1})."
+            )
+
+    if (state.version != version or roadmap.version != version) and not sync_version:
+        raise DesyncError(
+            f"STATE={state.version}, ROADMAP={roadmap.version}, Maestro={version}. "
+            "Usa --sync-version explícito."
+        )
+
+    if score != "1.000":
+        raise DenominatorError(f"Score {score} != 1.000; no se certifica.")
+    parse_denominator(denominator)
+    if metrics is None:
+        raise F5Error("metrics es obligatorio para reconcile-hito.")
+    validate_eval(metrics, denominator)
+    _validate_next_text(next_text, ticket, version)
+
+    milestone = render_milestone(
+        number=number,
+        ticket=ticket,
+        version=version,
+        title=title,
+        components=components,
+        evidence=evidence,
+        denominator=denominator,
+        score=score,
+        c4_status=c4_status,
+    )
+    matrix_row = render_matrix_row(
+        ticket=ticket,
+        version=version,
+        components=components,
+        description=title,
+        denominator=denominator,
+        score=score,
+    )
+    roadmap_bullet = _render_roadmap_bullet(
+        ticket=ticket,
+        version=version,
+        title=title,
+        evidence=evidence,
+        components=components,
+        denominator=denominator,
+        score=score,
+        c4_status=c4_status,
+    )
+
+    doc_lines = list(repaired_doc_lines)
+    # Insertar SOLO lo ausente (append-only; nunca duplicar).
+    if not present["matrix"]:
+        doc_lines[doc.matrix_heading], count = MATRIX_RANGE_RE.subn(
+            rf"\g<1>(v10.47.5 a {version})", doc_lines[doc.matrix_heading], count=1
+        )
+        if count != 1:
+            raise F5Error("No se pudo actualizar el rango de la Matriz Histórica.")
+        doc_lines[doc.matrix_insert:doc.matrix_insert] = [matrix_row]
+    if not present["milestone"]:
+        doc_lines[doc.milestone_insert:doc.milestone_insert] = [milestone]
+    doc_lines[0] = _replace_coherence(doc_lines[0], denominator, score)
+    _update_m4_canonical(doc_lines, version, denominator)
+
+    state_lines = list(state.lines)
+    _update_state_header(
+        state_lines,
+        version=version,
+        hito_text=f"{ticket} — {title}",
+        denominator=denominator,
+        score=score,
+        version_index=state.version_index,
+    )
+    if not present["state"]:
+        old_current = ""
+        if state.current_index is not None:
+            old_current = state_lines[state.current_index].split("**Current:**", 1)[-1].strip()
+        if state.previous_index is not None:
+            state_lines[state.previous_index] = f"**Previous:** {old_current}"
+        if state.current_index is not None:
+            state_lines[state.current_index] = f"**Current:** {ticket} ({version}) — {title}."
+        if state.next_index is not None:
+            state_lines[state.next_index] = f"**Next:** {next_text}"
+        block = _state_current_block(
+            ticket=ticket,
+            title=title,
+            version=version,
+            hito=number,
+            components=components,
+            evidence=evidence,
+            denominator=denominator,
+            score=score,
+            c4_status=c4_status,
+        )
+        cp = state.current_position_index
+        previous_phase = (
+            state_lines[state.phase_index]
+            if state.phase_index is not None
+            else "**Phase:** BOT-BUILD-ANTERIOR"
+        )
+        state_lines[cp] = f"### Posición anterior ({_phase_ticket(previous_phase)})"
+        state_lines[cp:cp] = block
+    _update_footer(
+        state_lines, f"{date_str} ({ticket} reconciliado; hito {number}; {version})"
+    )
+
+    roadmap_lines = list(roadmap.lines)
+    if not present["roadmap"]:
+        roadmap_lines.insert(roadmap.tasks_heading + 1, roadmap_bullet)
+    _update_footer(
+        roadmap_lines,
+        f"{date_str} ({ticket} reconciliado; denominador {denominator})",
+    )
+
+    # El snapshot esperado post-repair se usa como referencia: los repairs ya
+    # validaron proof_ref + token exacto + unicidad.
+    _verify_append_only(
+        old_doc=repaired_doc_lines,
+        new_doc=doc_lines,
+        old_state=state.lines,
+        new_state=state_lines,
+        old_roadmap=roadmap.lines,
+        new_roadmap=roadmap_lines,
+        number=number,
+        ticket=ticket,
+        title=title,
+        version=version,
+        next_text=next_text,
+        denominator=denominator,
+        expected_new_roadmap=roadmap_bullet,
+    )
+
+    changes = {
+        paths.doc: _join_lines(doc_lines),
+        paths.state: _join_lines(state_lines),
+        paths.roadmap: _join_lines(roadmap_lines),
+    }
+    diff = _render_diff(changes, paths.root)
+    if not dry_run:
+        def _postcheck() -> None:
+            _verify_append_only(
+                old_doc=repaired_doc_lines,
+                new_doc=_read(paths.doc).splitlines(),
+                old_state=state.lines,
+                new_state=_read(paths.state).splitlines(),
+                old_roadmap=roadmap.lines,
+                new_roadmap=_read(paths.roadmap).splitlines(),
+                number=number,
+                ticket=ticket,
+                title=title,
+                version=version,
+                next_text=next_text,
+                denominator=denominator,
+                expected_new_roadmap=roadmap_bullet,
+            )
+
+        _transactional_write(
+            changes, paths.root / TRANSACTION_JOURNAL_REL, postcheck=_postcheck
+        )
+    return AppendMilestoneResult(
+        status="reconciled",
+        number=number,
+        version=version,
+        ticket=ticket,
         changed_files=list(changes),
         diff=diff,
     )
@@ -1230,6 +2261,189 @@ def _atomic_write(changes: dict[Path, str]) -> None:
         for tmp in temps.values():
             if tmp.exists():
                 tmp.unlink()
+
+
+TRANSACTION_JOURNAL_REL = Path(".planning/.f5_transaction.json")
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _fsync_write(path: Path, text: str) -> None:
+    """Escribe texto y fuerza su persistencia antes de continuar."""
+    path.write_text(text, encoding="utf-8")
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _remove_if_exists(path: Path) -> None:
+    try:
+        if path.exists():
+            path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def _cleanup_orphan_transaction_files(journal_path: Path) -> None:
+    """Limpia `.f5tmp` reservados si kill -9 ocurrió antes del journal."""
+    _remove_if_exists(journal_path.with_name(journal_path.name + ".f5tmp"))
+    repo_root = journal_path.parent.parent if journal_path.parent.name == ".planning" else journal_path.parent
+    scan_dirs = {
+        journal_path.parent,
+        repo_root,
+        repo_root / "docs",
+        repo_root / ".planning",
+    }
+    for directory in scan_dirs:
+        if not directory.exists() or not directory.is_dir():
+            continue
+        for pattern in ("*.f5tmp", "*.f5bak"):
+            for pending in directory.glob(pattern):
+                _remove_if_exists(pending)
+
+
+def _write_journal_atomic(journal_path: Path, journal: dict[str, Any]) -> None:
+    tmp = journal_path.with_name(journal_path.name + ".f5tmp")
+    _fsync_write(tmp, json.dumps(journal, ensure_ascii=False, indent=2) + "\n")
+    os.replace(tmp, journal_path)
+
+
+def recover_pending_transaction(journal_path: Path) -> None:
+    """[C5-214] Recovery fail-closed de una transacción F5 interrumpida.
+
+    Rollback determinista: si el archivo ya tiene el contenido nuevo y existe
+    backup, se restaura; si conserva el contenido original, no se toca;
+    cualquier otro estado aborta SIN escribir (intervención manual).
+    """
+    if not journal_path.exists():
+        _cleanup_orphan_transaction_files(journal_path)
+        return
+    try:
+        journal = json.loads(journal_path.read_text(encoding="utf-8"))
+        entries = journal["entries"]
+        state = journal.get("state")
+    except Exception as exc:
+        raise F5Error(f"Journal F5 ilegible ({journal_path}): {exc}") from exc
+
+    if state == "committed":
+        for entry in entries:
+            for key in ("tmp", "backup"):
+                pending = Path(entry[key])
+                if pending.exists():
+                    pending.unlink()
+        journal_path.unlink()
+        _remove_if_exists(journal_path.with_name(journal_path.name + ".f5tmp"))
+        return
+
+    for entry in entries:
+        path = Path(entry["path"])
+        backup = Path(entry["backup"])
+        original_exists = bool(entry.get("original_exists", True))
+        if not path.exists():
+            if not original_exists:
+                _remove_if_exists(backup)
+                _remove_if_exists(Path(entry["tmp"]))
+                continue
+            raise F5Error(
+                f"Recovery F5: falta {path}; se requiere intervención manual."
+            )
+        current = _sha256_file(path)
+        if current == entry["new_sha256"]:
+            if original_exists and backup.exists():
+                os.replace(backup, path)
+            else:
+                _remove_if_exists(path)
+                _remove_if_exists(backup)
+            _remove_if_exists(Path(entry["tmp"]))
+            continue
+        if current == entry["original_sha256"]:
+            _remove_if_exists(Path(entry["tmp"]))
+            continue
+        raise F5Error(
+            f"Recovery F5: estado ambiguo en {path} (sha256={current}); no se escribe."
+        )
+
+    for entry in entries:
+        for key in ("tmp", "backup"):
+            pending = Path(entry[key])
+            if pending.exists():
+                pending.unlink()
+    journal_path.unlink()
+    logger.warning("⚠️ [F5-TXN] Transacción interrumpida recuperada por rollback.")
+
+
+def _transactional_write(
+    changes: dict[Path, str],
+    journal_path: Path,
+    postcheck: Any = None,
+) -> None:
+    """[C5-214] Escritura multi-archivo con journal y recovery.
+
+    A diferencia de ``_atomic_write`` (rollback solo dentro del proceso), el
+    journal permite recuperar un crash entre ``os.replace`` de archivos
+    distintos: el siguiente comando hace rollback desde los backups.
+    ``postcheck`` corre ANTES de marcar el journal como committed: si falla,
+    se restauran los backups.
+    """
+    recover_pending_transaction(journal_path)
+
+    entries: list[dict[str, Any]] = []
+    try:
+        for path, text in changes.items():
+            original_exists = path.exists()
+            original = path.read_text(encoding="utf-8") if original_exists else ""
+            tmp = path.with_name(path.name + ".f5tmp")
+            backup = path.with_name(path.name + ".f5bak")
+            _fsync_write(tmp, text)
+            if original_exists:
+                _fsync_write(backup, original)
+            entries.append(
+                {
+                    "path": str(path),
+                    "tmp": str(tmp),
+                    "backup": str(backup),
+                    "original_exists": original_exists,
+                    "original_sha256": _sha256_text(original),
+                    "new_sha256": _sha256_text(text),
+                }
+            )
+
+        journal = {"state": "prepared", "entries": entries}
+        journal_path.parent.mkdir(parents=True, exist_ok=True)
+        _write_journal_atomic(journal_path, journal)
+
+        for entry in entries:
+            os.replace(entry["tmp"], entry["path"])
+
+        def _verify_written_changes() -> None:
+            for path, expected_text in changes.items():
+                if path.read_text(encoding="utf-8") != expected_text:
+                    raise F5Error(f"Postcheck sobre disco: {path} no contiene el contenido esperado.")
+
+        _verify_written_changes()
+        if postcheck is not None:
+            postcheck()
+
+        journal["state"] = "committed"
+        _write_journal_atomic(journal_path, journal)
+        for entry in entries:
+            _remove_if_exists(Path(entry["backup"]))
+        _remove_if_exists(journal_path)
+        _remove_if_exists(journal_path.with_name(journal_path.name + ".f5tmp"))
+    except Exception:
+        # Rollback inmediato si el proceso sigue vivo. Si kill -9 ocurrió,
+        # `recover_pending_transaction` hace el mismo proceso en el siguiente
+        # comando; si `committed` ya persistió, conserva outputs y limpia.
+        recover_pending_transaction(journal_path)
+        raise
 
 
 def _render_diff(changes: dict[Path, str], root: Path) -> str:
@@ -1683,6 +2897,7 @@ def collect_backfill_denominators(root: Path, manifest_path: Path) -> dict[str, 
 
 def cmd_check(args: argparse.Namespace) -> int:
     paths = RepoPaths.from_root(Path(args.root), manifest=Path(args.manifest))
+    recover_pending_transaction(paths.root / TRANSACTION_JOURNAL_REL)
     doc = parse_doc(_read(paths.doc))
     state = parse_state(_read(paths.state))
     roadmap = parse_roadmap(_read(paths.roadmap))
@@ -1722,6 +2937,7 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     paths = RepoPaths.from_root(
         Path(args.root), manifest=Path(args.manifest), eval_log=None
     )
+    recover_pending_transaction(paths.root / TRANSACTION_JOURNAL_REL)
     metrics = None
     denominator = None
     # [BOT-BUILD-C5-196-F5-EVAL-LOG-DEPENDENCY] bug `if args.eval_log` arreglado:
@@ -1756,6 +2972,7 @@ def cmd_certify(args: argparse.Namespace) -> int:
     paths = RepoPaths.from_root(
         Path(args.root), manifest=Path(args.manifest), eval_log=None
     )
+    recover_pending_transaction(paths.root / TRANSACTION_JOURNAL_REL)
     check_worktree(paths.root, args.allow_dirty_path)
     commit = commit_info(paths.root, args.commit, c4_status=args.c4_status)
     denominator = args.denominator or collect_denominator(paths.root)
@@ -1796,6 +3013,7 @@ def cmd_backfill(args: argparse.Namespace) -> int:
     paths = RepoPaths.from_root(
         Path(args.root), manifest=Path(args.manifest), eval_log=None
     )
+    recover_pending_transaction(paths.root / TRANSACTION_JOURNAL_REL)
     if args.collect_denominators:
         collect_backfill_denominators(paths.root, paths.manifest)
         if args.collect_only:
@@ -1827,6 +3045,161 @@ def cmd_backfill(args: argparse.Namespace) -> int:
     print(f"Backfill {result.version}: hitos {result.hito_start}–{result.hito_end}")
     if args.stage and not args.dry_run:
         _stage(paths, [], [], extra=[paths.manifest])
+    return 0
+
+
+def cmd_append_milestone(args: argparse.Namespace) -> int:
+    paths = RepoPaths.from_root(
+        Path(args.root), manifest=Path(args.manifest), eval_log=None
+    )
+    # Recovery ANTES de check_worktree: un journal/.f5tmp residual no debe
+    # tratarse como cambio del usuario.
+    recover_pending_transaction(paths.root / TRANSACTION_JOURNAL_REL)
+    check_worktree(paths.root, args.allow_dirty_path)
+    denominator = args.denominator or collect_denominator(paths.root)
+    doc = parse_doc(_read(paths.doc))
+    version = args.version or doc.header_version
+    c4_status = args.c4_status or "C4 intacto."
+
+    present = _classify_milestone_artifacts(
+        paths,
+        ticket=args.ticket,
+        title=args.title,
+        version=version,
+        components=args.components,
+        evidence=args.evidence,
+        denominator=denominator,
+        score=args.score,
+        c4_status=c4_status,
+        next_text=args.next,
+    )
+    if _all_artifacts_present(present):
+        # [C5-214] Cero eval en noop_already_documented.
+        print("Sin cambios (noop_already_documented).")
+        return 0
+
+    metrics = obtain_eval_metrics(
+        paths,
+        eval_log_override=args.eval_log,
+        no_rerun=args.no_eval_rerun,
+        denominator=denominator,
+        max_age_s=args.eval_max_age,
+    )
+    result = apply_append_milestone(
+        paths,
+        ticket=args.ticket,
+        title=args.title,
+        components=args.components,
+        evidence=args.evidence,
+        denominator=denominator,
+        score=args.score,
+        c4_status=c4_status,
+        next_text=args.next,
+        date_str=args.date or _dt.date.today().isoformat(),
+        version=args.version,
+        number=args.number,
+        metrics=metrics,
+        dry_run=args.dry_run,
+    )
+    print(result.diff or "Sin cambios.")
+    print(
+        f"F5_APPEND status={result.status} hito={result.number} "
+        f"version={result.version} ticket={result.ticket}"
+    )
+    if args.stage and not args.dry_run:
+        _stage(paths, [], [])
+    return 0
+
+
+def _parse_repair_specs(specs: Sequence[str]) -> list[VersionTokenRepair]:
+    repairs = []
+    for spec in specs:
+        parts = str(spec).split(":", 5)
+        if len(parts) != 6:
+            raise F5Error(
+                "--repair espera NUMBER:TICKET:MILESTONE|MATRIX:FROM:TO:PROOF_REF "
+                f"(recibido {spec!r})."
+            )
+        number, ticket, occurrence, from_version, to_version, proof_ref = parts
+        try:
+            parsed_number = int(number)
+        except ValueError as exc:
+            raise F5Error(f"NUMBER inválido en --repair {spec!r}.") from exc
+        repairs.append(
+            VersionTokenRepair(
+                number=parsed_number,
+                ticket=ticket,
+                occurrence=occurrence.lower(),
+                from_version=from_version,
+                to_version=to_version,
+                proof_ref=proof_ref,
+            )
+        )
+    return repairs
+
+
+def cmd_reconcile_hito(args: argparse.Namespace) -> int:
+    paths = RepoPaths.from_root(
+        Path(args.root), manifest=Path(args.manifest), eval_log=None
+    )
+    recover_pending_transaction(paths.root / TRANSACTION_JOURNAL_REL)
+    check_worktree(paths.root, args.allow_dirty_path)
+    denominator = args.denominator or collect_denominator(paths.root)
+    doc = parse_doc(_read(paths.doc))
+    version = args.version or doc.header_version
+    c4_status = args.c4_status or "C4 intacto."
+    repairs = _parse_repair_specs(args.repair)
+
+    present = _classify_milestone_artifacts(
+        paths,
+        ticket=args.ticket,
+        title=args.title,
+        version=version,
+        components=args.components,
+        evidence=args.evidence,
+        denominator=denominator,
+        score=args.score,
+        c4_status=c4_status,
+        next_text=args.next,
+    )
+    if _all_artifacts_present(present) and not repairs:
+        print("Sin cambios (noop_already_documented).")
+        return 0
+
+    metrics = obtain_eval_metrics(
+        paths,
+        eval_log_override=args.eval_log,
+        no_rerun=args.no_eval_rerun,
+        denominator=denominator,
+        max_age_s=args.eval_max_age,
+    )
+    result = apply_reconcile_hito(
+        paths,
+        ticket=args.ticket,
+        title=args.title,
+        components=args.components,
+        evidence=args.evidence,
+        denominator=denominator,
+        score=args.score,
+        c4_status=c4_status,
+        next_text=args.next,
+        date_str=args.date or _dt.date.today().isoformat(),
+        number=args.number,
+        version=version,
+        repairs=repairs,
+        allow_partial_artifacts=args.allow_partial_artifacts,
+        proof_ref=args.proof_ref,
+        sync_version=args.sync_version,
+        metrics=metrics,
+        dry_run=args.dry_run,
+    )
+    print(result.diff or "Sin cambios.")
+    print(
+        f"F5_RECONCILE status={result.status} hito={result.number} "
+        f"version={result.version} ticket={result.ticket}"
+    )
+    if args.stage and not args.dry_run:
+        _stage(paths, [], [])
     return 0
 
 
@@ -1964,6 +3337,88 @@ def build_parser() -> argparse.ArgumentParser:
         help="Stagea los 3 .md + manifest; no con --dry-run.",
     )
     backfill.set_defaults(func=cmd_backfill)
+
+    append = sub.add_parser(
+        "append-milestone",
+        help="Añade un hito a la versión actual sin bump (append-only)",
+    )
+    append.add_argument("--ticket", required=True)
+    append.add_argument("--title", required=True)
+    append.add_argument("--components", default="")
+    append.add_argument("--evidence", default="")
+    append.add_argument("--denominator", default=None)
+    append.add_argument("--score", default="1.000")
+    append.add_argument("--c4-status", default=None)
+    append.add_argument(
+        "--next",
+        required=True,
+        help="State.Next: DEBE apuntar al próximo hito pendiente, no al añadido.",
+    )
+    append.add_argument("--version", default=None, help="Default: versión del header.")
+    append.add_argument("--number", type=int, default=None, help="Default: last_hito+1.")
+    append.add_argument("--date", default=None)
+    append.add_argument(
+        "--allow-dirty-path",
+        action="append",
+        default=[],
+        help="Ruta preexistente que F5 debe ignorar (repetible).",
+    )
+    append.add_argument("--dry-run", action="store_true")
+    append.add_argument("--stage", action="store_true")
+    append.set_defaults(func=cmd_append_milestone)
+
+    reconcile = sub.add_parser(
+        "reconcile-hito",
+        help="Reconcilia un hito parcial/same-version con repairs explícitos",
+    )
+    reconcile.add_argument("--ticket", required=True)
+    reconcile.add_argument("--title", required=True)
+    reconcile.add_argument("--components", default="")
+    reconcile.add_argument("--evidence", default="")
+    reconcile.add_argument("--denominator", default=None)
+    reconcile.add_argument("--score", default="1.000")
+    reconcile.add_argument("--c4-status", default=None)
+    reconcile.add_argument(
+        "--next",
+        required=True,
+        help="State.Next: DEBE apuntar al próximo hito pendiente, no al añadido.",
+    )
+    reconcile.add_argument("--number", type=int, required=True)
+    reconcile.add_argument("--version", default=None)
+    reconcile.add_argument(
+        "--repair",
+        action="append",
+        default=[],
+        help=(
+            "NUMBER:TICKET:MILESTONE|MATRIX:FROM:TO:PROOF_REF (repetible). "
+            "Solo tokens de versión accidentales con proof_ref exacto."
+        ),
+    )
+    reconcile.add_argument(
+        "--allow-partial-artifacts",
+        action="store_true",
+        help="Completa artifacts ausentes del último hito (exige --proof-ref).",
+    )
+    reconcile.add_argument(
+        "--proof-ref",
+        default="",
+        help="Tag/commit/archivo que prueba los artifacts parciales.",
+    )
+    reconcile.add_argument(
+        "--sync-version",
+        action="store_true",
+        help="Sincroniza STATE/ROADMAP a la versión del Maestro (explícito).",
+    )
+    reconcile.add_argument("--date", default=None)
+    reconcile.add_argument(
+        "--allow-dirty-path",
+        action="append",
+        default=[],
+        help="Ruta preexistente que F5 debe ignorar (repetible).",
+    )
+    reconcile.add_argument("--dry-run", action="store_true")
+    reconcile.add_argument("--stage", action="store_true")
+    reconcile.set_defaults(func=cmd_reconcile_hito)
 
     return parser
 

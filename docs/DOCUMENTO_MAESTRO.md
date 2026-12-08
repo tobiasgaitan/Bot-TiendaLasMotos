@@ -244,3 +244,20 @@ El bot escribe en `prospectos/{phone}` únicamente los campos de su contrato can
 •  ✅ Cierre H-ARNÉS-MI RESUELTO (v10.50.3 / cc5774d): purga de scripts/test_memory_integration.py (último import-time no-saneado del linaje V1 en scripts/); denominador invariante 646/646/0 skipped (collect-only scripts/ 5→5 ítems).
 •  ✅ Cierre H-ARNÉS-DEAD RESUELTO (v10.50.4 / 8072547): eliminación de función test_* muerta en tests/conftest.py L357 (vestigio BOT-ARQ-FS-066 nunca recolectado; núcleo M4-002 intacto).
 •  Mantenimiento de la higiene del arnés de pruebas (M4 completado; vigilancia continua).
+
+### C5-214 — extensión F5 append/reconcile (no hito, no bump)
+**Implementado + verificado.** `.opencode/scripts/f5_doc_sync.py` incorpora `append-milestone` y `reconcile-hito`, con `apply_append_milestone`, `apply_reconcile_hito`, `_render_*`, `render_milestone`, `render_matrix_row`, `_state_current_block`, `_replace_coherence`, `_update_m4_canonical`, `_transactional_write`, `_render_diff`, `_render_roadmap_bullet`. `append-milestone`: hito `last_hito+1`, version `doc.header_version`, sin `next_patch`, sin `version_policy=next`; hito + matriz + STATE + ROADMAP; Maestro/ROADMAP/State `v10.78.26` intacto.
+
+**Append-only:** hitos `1..N`, matriz, State/Roadmap históricos byte-idénticos; no renumeración; no nuevos huecos/duplicados; históricos `[12]`, `[19,20,22,23]` no reparados; header limitado a Coherence + M4 + matrix-range + version-spans según `apply_certify`, pero `append-milestone` no bump; `Estado: … PUSH` intacto.
+
+**State.Next:** próximo hito pendiente; rechaza hito recién añadido + versión anterior; `State.Current`, `State.Previous`, `State.Phase`, `State.Status`, `State.Evidencia`, `State.Componentes`, `State.Certificación`; noop completo no duplica.
+
+**Noop:** `noop_already_documented` retorna antes de `obtain_eval_metrics`; sin eval; sin re-render; sin `_update_footer`.
+
+**Reconcile:** artifacts parciales `milestone/matrix/roadmap/state` + accidental version token `milestone/matrix`; `VersionTokenRepair(number,ticket,occurrence,from_version,to_version,proof_ref)`; `proof_ref` `file` / `git show REF:docs/DOCUMENTO_MAESTRO.md`; match exacto + token único; no arbitrary content rewriting; no `sed`, no `sed /g`, no `replace_all`, no replace global; no rewriting tags/commits/history.
+
+**Atomicidad:** `_transactional_write`; `.f5_transaction.json`; `.f5tmp`; `.f5bak`; `original_exists`; `original_sha256`; `new_sha256`; `_write_journal_atomic`; `_fsync_write`; `os.replace`; `prepared`; `_verify_written_changes`; `postcheck`; `committed`; backups; `recover_pending_transaction`; `_cleanup_orphan_transaction_files`; `_remove_if_exists`; rollback; `F5Error`. Recovery inicio `check`, `reconcile`, `certify`, `backfill`, `append-milestone`, `reconcile-hito`. `apply_certify`, `apply_reconcile`, `apply_backfill`, `apply_append_milestone`, `apply_reconcile_hito`.
+
+**Evidence:** `tests/test_f5_append_milestone.py`; `tests/test_f5_doc_sync.py` `94 passed`; full `npx agent-cli eval` actual `1591`; `git diff --check`; Bash 3.2 `bash -n`, arrays. **Documental denominador permanece `1564`; hito 68; no hito 69; no `v10.78.27`; no `v10.78.26` re-tag; no `f5 certify`; no commit scope extra en esta sección.**
+
+**No tocado:** `app/core/prompts.py`, `app/core/personality.json`, `enforce_length`, `MAX_MESSAGE_LINES=4`, `MAX_MESSAGE_CHARS=350`, `_build_canonical`, `_build_pcc_fallback`, `_fallback_response`, `.planning/F4.5_MONITORING.md`, app/scripts productivos extra.
