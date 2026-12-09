@@ -97,7 +97,9 @@ _C4_PINNED_HASHES: dict[str, str] = {
     # [BOT-BUILD-C5-222-FORCE-COMPETITOR-PIVOT] Re-pin bajo la orden literal C4:
     # `force_competitor_pivot` verificado + override `COMPETITOR PIVOTE`, sin
     # tocar prompts.py / personality.json / juan_pablo_personality ni F4.5.
-    "app/services/ai_brain.py": "c5e27b261c7c03304fe1ae352dd754fe8d2c69964dd3f80984a5f2247e978c46",
+    # C5-223: verified-pivote function_response hygiene, max-recency reinjection,
+    # pivot-aware retry, and flag-only diagnostics. No prompts/personality changes.
+    "app/services/ai_brain.py": "36c1917e6abd7d7083080539c72376cbab61f0e75fdb3b81e0baaad73796a6f5",
     "app/core/prompts.py": "46e8d92ea80df1634231c90f064772ce4214531ce43ab3cf1441640188628b20",
     "app/core/personality.json": "fb804dd205cd0b277f38304262aa41d54acfb3fdf56ba90de8096157473c7995",
 }

@@ -109,6 +109,13 @@ class _LangfuseContextShim:
 
 logger = logging.getLogger(__name__)
 
+UNKNOWN_REFERENCE = "UNKNOWN_REFERENCE"
+UNKNOWN_REFERENCE_RESPONSE = (
+    "No conozco esa referencia en nuestro catálogo.\n"
+    "¿Cuál es el estilo de moto que busca? "
+    "Automática, Deportiva, Motocarro, Semiautomática o Scooter."
+)
+
 router = APIRouter(prefix="/webhook", tags=["WhatsApp"])
 
 # locks for E.164 phone numbers (session locks) to prevent webhook race conditions
@@ -2466,6 +2473,19 @@ async def _pipeline_egress(
             "preserve_competitor_pivot": True,
             "competitor_pivot_context": competitor_pivot_context,
         }
+
+    # C5-223b: fail-closed unknown reference must never become an image caption.
+    if str(response_text or "").strip() == UNKNOWN_REFERENCE:
+        await _send_whatsapp_message(
+            user_phone,
+            UNKNOWN_REFERENCE_RESPONSE,
+            phone_number_id=phone_number_id,
+        )
+        if memory_service_module.memory_service:
+            await memory_service_module.memory_service.save_message(
+                user_phone, "model", UNKNOWN_REFERENCE_RESPONSE
+            )
+        return
 
     # Check for AI Handoff
     if response_text.startswith("HANDOFF_TRIGGERED"):

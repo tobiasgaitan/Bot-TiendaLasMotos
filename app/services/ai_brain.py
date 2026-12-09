@@ -3,6 +3,7 @@ Cerebro IA - AI Brain Service
 Handles intelligent responses using Google Gemini AI for general inquiries.
 """
 
+import hashlib
 import logging
 import os
 import re
@@ -444,6 +445,16 @@ def _normalize_competitor_pivot_name(value: Any) -> str:
         if unicodedata.category(c) != "Mn"
     )
     return re.sub(r"\s+", " ", text)
+
+
+def _sha256_12(value: str) -> str:
+    """Short digest for instrumentation; never emit raw prompts or PII."""
+    return hashlib.sha256(str(value or "").encode("utf-8")).hexdigest()[:12]
+
+
+def _flag(value: Any) -> str:
+    """Render booleans in audit logs as lowercase true/false."""
+    return "true" if bool(value) else "false"
 
 
 def _extract_competitor_pivot(caption: str) -> Optional[Dict[str, str]]:
@@ -3065,6 +3076,19 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                     full_prompt += competitor_pivot_instruction + "\n\n"
 
                 full_prompt += "Juan Pablo:"
+
+                # C5-223a instrumentation: flags/lengths only; never log full prompts or PII.
+                logger.info(
+                    "[COMPETITOR-PIVOT-PROMPT] "
+                    f"force={_flag(force_competitor_pivot)} force_competitor_pivot={_flag(force_competitor_pivot)} "
+                    f"competitor_pivot_instruction_present={_flag(competitor_pivot_instruction)} "
+                    f"prompt_has_mandatory_warmth={_flag('MANDATORY WARMTH' in full_prompt)} "
+                    f"prompt_has_paso1={_flag('PASO1' in full_prompt or 'PASO 1' in full_prompt)} "
+                    f"prompt_has_critical_identity={_flag('CRITICAL IDENTITY' in full_prompt)} "
+                    f"prompt_has_faq={_flag('faq_brake' in full_prompt)} "
+                    f"funnel_instruction_empty={_flag(not bool(funnel_instruction))} "
+                    f"prompt_len={len(full_prompt)} prompt_sha256={_sha256_12(full_prompt)}"
+                )
                 
                 # --- MAIN INFERENCE CALL (google-genai syntax) ---
                 chat = self.client.aio.chats.create(model=self._model_id)
@@ -3326,13 +3350,16 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                         # para que el historial curado del SDK contenga los function_response y el
                         # modelo pueda construir la recomendación con los datos del catálogo.
                         # Si response_parts está vacío (empty en Turn 1), enviar solo el nudge.
-                        _retry_nudge = types.Part.from_text(
-                            text="[SYSTEM: Tu respuesta anterior llegó vacía. Genera AHORA la respuesta final "
-                            "al usuario usando ÚNICAMENTE los resultados de las herramientas ya ejecutadas. "
-                            "PROHIBIDO volver a invocar search_catalog ni calculate_credit_score en este turno; "
-                            "construye la recomendación con el "
-                            "⭐ TOP RESULT, precio ($), imagen Markdown y el prefijo literal 'Ficha Tecnica:'.]"
-                        )
+                        if force_competitor_pivot and competitor_pivot_instruction:
+                            _retry_nudge = types.Part.from_text(text=competitor_pivot_instruction)
+                        else:
+                            _retry_nudge = types.Part.from_text(
+                                text="[SYSTEM: Tu respuesta anterior llegó vacía. Genera AHORA la respuesta final "
+                                "al usuario usando ÚNICAMENTE los resultados de las herramientas ya ejecutadas. "
+                                "PROHIBIDO volver a invocar search_catalog ni calculate_credit_score en este turno; "
+                                "construye la recomendación con el "
+                                "⭐ TOP RESULT, precio ($), imagen Markdown y el prefijo literal 'Ficha Tecnica:'.]"
+                            )
                         _retry_payload = response_parts + [_retry_nudge] if response_parts else [_retry_nudge]
                         response = await self._call_gemini_with_retry_async(
                             chat.send_message,
@@ -3470,6 +3497,67 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         hallucinated_model = None
                                 if _rendered_verified_pivot and not hallucinated_model:
                                     alignment_violation = None
+
+                                # C5-223a instrumentation: stage + verified advantage only; no PII/full prompt.
+                                try:
+                                    _pivot_log_match = _render_matches[0] if _render_matches else None
+                                    _pivot_log_match = _pivot_log_match if isinstance(_pivot_log_match, dict) else None
+                                    _pivot_line_info = _extract_competitor_pivot(ai_response)
+                                    _pivot_line = str((_pivot_line_info or {}).get("pivot_line", ""))
+                                    _pivot_canonical = re.search(
+                                        r"\bque es su equivalente ideal y superior por\s+(?P<advantage>.+)$",
+                                        _pivot_line,
+                                        re.IGNORECASE,
+                                    )
+                                    _advantage_text = _competitor_pivot_advantage(ai_response)
+                                    _match_advantage_source = _match_advantage_source_text(_pivot_log_match or {})
+                                    _advantage_supported = bool(
+                                        _pivot_log_match
+                                        and _advantage_text
+                                        and _advantage_supported_by_match(_advantage_text, _pivot_log_match)
+                                    )
+                                    if _rendered_verified_pivot:
+                                        _render_stage = "rendered"
+                                    elif not _pivot_line_info:
+                                        _render_stage = "context"
+                                    elif not _pivot_canonical:
+                                        _render_stage = "canonical_regex"
+                                    elif not _advantage_text:
+                                        _render_stage = "advantage_empty"
+                                    elif _normalize_competitor_pivot_name(_advantage_text) in {
+                                        "[ventaja]",
+                                        "ventaja",
+                                        "[ventaja breve]",
+                                        "ventaja breve",
+                                        "[ventaja verificada con match.summary/features]",
+                                        "...",
+                                        "…",
+                                    }:
+                                        _render_stage = "advantage_placeholder"
+                                    elif not _match_advantage_source.strip():
+                                        _render_stage = "source_empty"
+                                    elif not _advantage_supported:
+                                        _render_stage = "advantage_unsupported"
+                                    else:
+                                        _render_stage = "render_none"
+                                    logger.info(
+                                        "[COMPETITOR-PIVOT-ADVANTAGE] "
+                                        f"render_stage={_render_stage} "
+                                        f"advantage_text={_advantage_text[:160]!r} advantage_len={len(_advantage_text)} "
+                                        f"advantage_supported={_flag(_advantage_supported)} "
+                                        f"match_advantage_source_present={_flag(_match_advantage_source.strip())} "
+                                        f"match_advantage_source_len={len(_match_advantage_source)} "
+                                        f"match_advantage_source_sha256={_sha256_12(_match_advantage_source)} "
+                                        f"pivot_line_present={_flag(_pivot_line_info)} "
+                                        f"canonical_phrase_present={_flag(_pivot_canonical)} "
+                                        f"rendered={_flag(_rendered_verified_pivot)} "
+                                        f"force_competitor_pivot={_flag(force_competitor_pivot)}"
+                                    )
+                                except Exception:
+                                    logger.info(
+                                        "[COMPETITOR-PIVOT-ADVANTAGE] "
+                                        "render_stage=exception advantage_len=0 advantage_supported=false"
+                                    )
 
                                 # Fail-closed `UNKNOWN_REFERENCE` when no verified
                                 # match/query/model/advantage/price/image can support
@@ -3911,18 +3999,23 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                                 image_val = m.get('image_url') or m.get('imagen_url')
                                                 if image_val:
                                                     catalog_response_str += f"  Image URL: {image_val}\n"
-                                                    # [BOT-BUILD-REGRESSION-TRIAGE-COMPETENCIA-CUOTA-203]
-                                                    # Duplicate image as Markdown so the LLM can copy/paste it verbatim
-                                                    # and the Visual-Lock regex (run_checker) can still match if emitted.
-                                                    catalog_response_str += f"  ![{name}]({image_val})\n"
+                                                    if not force_competitor_pivot:
+                                                        # [BOT-BUILD-REGRESSION-TRIAGE-COMPETENCIA-CUOTA-203]
+                                                        # Duplicate image as Markdown so the LLM can copy/paste it verbatim
+                                                        # and the Visual-Lock regex (run_checker) can still match if emitted.
+                                                        catalog_response_str += f"  ![{name}]({image_val})\n"
                                                 if m.get('link'):
                                                     catalog_response_str += f"  Link: {m['link']}\n"
                                                 
-                                                # Aserción obligatoria de Ficha Tecnica
-                                                catalog_response_str += f"Ficha Tecnica: {summary}\n"
+                                                if force_competitor_pivot:
+                                                    # Verified advantage source; no `Ficha Tecnica:` decoy in pivote mode.
+                                                    catalog_response_str += f"Ventaja fuente (match.summary/features): {summary}\n"
+                                                else:
+                                                    # Aserción obligatoria de Ficha Tecnica
+                                                    catalog_response_str += f"Ficha Tecnica: {summary}\n"
                                                 
                                             # Pivotar a la competencia si aplica
-                                            if is_competitor_query:
+                                            if is_competitor_query and not force_competitor_pivot:
                                                 catalog_response_str = (
                                                     "[SISTEMA: El usuario preguntó por la competencia. "
                                                     "ESTÁS OBLIGADO a pivotar a nuestras alternativas. "
@@ -3975,15 +4068,18 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                 
                             # Personalización de resultados (v8.3)
                             if catalog_returned_results:
-                                search_results = (
-                                    f"[SISTEMA: Estos son los resultados para {user_name}. "
-                                    f"El ⭐ TOP RESULT (primera opción) es el modelo que debes recomendar SIEMPRE; "
-                                    f"no ofrezcas otros matches como opción principal. "
-                                    f"Recomiéndale el TOP RESULT de forma cálida basándote en su perfil, no solo listes datos.]\n\n"
-                                    + search_results
-                                )
+                                if not force_competitor_pivot:
+                                    search_results = (
+                                        f"[SISTEMA: Estos son los resultados para {user_name}. "
+                                        f"El ⭐ TOP RESULT (primera opción) es el modelo que debes recomendar SIEMPRE; "
+                                        f"no ofrezcas otros matches como opción principal. "
+                                        f"Recomiéndale el TOP RESULT de forma cálida basándote en su perfil, no solo listes datos.]\n\n"
+                                        + search_results
+                                    )
                                 # [BOT-206] Precedencia absoluta del router: skip_greeting es la única autoridad para suprimir saludo
-                                if skip_greeting:
+                                if force_competitor_pivot:
+                                    logger.info("[COMPETITOR-PIVOT] tool results received; pivote verificado con máxima recencia.")
+                                elif skip_greeting:
                                     search_results += "\n\n[SYSTEM: BYPASS GREETING: Un elemento del catálogo ha sido recuperado en caliente. Tienes ESTRICTAMENTE PROHIBIDO saludar, dar la bienvenida, decir 'Hola' o presentarte. Empieza tu respuesta directamente con la información de la motocicleta.]"
                                 else:
                                     logger.info(f"🆕 [FIRST CONTACT SHIELD] Tool search_catalog returned results but skip_greeting={skip_greeting}. Mandatory greeting enforced.")
@@ -3998,6 +4094,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                 if (
                                     phase == "PHASE_1_PROFILING"
                                     and not credit_exception
+                                    and not force_competitor_pivot
                                     and any(kw in str(texto).lower() for kw in _credit_keywords)
                                 ):
                                     search_results += (
@@ -4025,7 +4122,8 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         prospect_data["moto_interest"] = top_item["name"]
                                         logger.info(f"💾 Updated prospect_data['moto_interest'] to '{top_item['name']}' in tool execution (competitor={is_competitor_query}).")
                             
-                            search_results += f"\n\n{funnel_instruction}"
+                            if not force_competitor_pivot:
+                                search_results += f"\n\n{funnel_instruction}"
                             response_parts.append(types.Part.from_function_response(
                                 name=f_name, 
                                 response={"result": search_results}
@@ -4699,9 +4797,77 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                 _tool_loop_cfg_kwargs["tools"] = dynamic_tools
                             else:
                                 _tool_loop_cfg_kwargs["tools"] = []
+
+                        _send_parts = response_parts
+                        if force_competitor_pivot and competitor_pivot_instruction:
+                            _send_parts = response_parts + [
+                                types.Part.from_text(text=competitor_pivot_instruction)
+                            ]
+
+                        if force_competitor_pivot:
+                            try:
+                                _search_tool_responses = []
+                                _all_parts_text = []
+                                for _part in _send_parts:
+                                    _part_text = str(getattr(_part, "text", "") or "")
+                                    if _part_text:
+                                        _all_parts_text.append(_part_text)
+                                    _function_response = getattr(_part, "function_response", None)
+                                    if _function_response is None:
+                                        continue
+                                    _response_payload = getattr(_function_response, "response", None) or {}
+                                    if isinstance(_response_payload, dict):
+                                        _result = _response_payload.get("result", "")
+                                    else:
+                                        _result = getattr(_response_payload, "result", "") or ""
+                                    _result_text = str(_result or "")
+                                    if _result_text:
+                                        _all_parts_text.append(_result_text)
+                                    if (getattr(_function_response, "name", "") or "") == "search_catalog":
+                                        _search_tool_responses.append(_result_text)
+                                _search_tool_response = "\n".join(_search_tool_responses)
+                                _all_parts_text_str = "\n".join(_all_parts_text)
+                                _pivot_source = _match_advantage_source_text(_pivot_match or {})
+                                _pivot_text_present = any(
+                                    str(getattr(_part, "text", "") or "") == competitor_pivot_instruction
+                                    for _part in _send_parts
+                                )
+                                _pivot_text_is_last = bool(_send_parts) and (
+                                    str(getattr(_send_parts[-1], "text", "") or "")
+                                    == competitor_pivot_instruction
+                                )
+                                _has_image_markdown = bool(
+                                    re.search(
+                                        r"!\[[^\]]*\]\((https?://[^\s\)]+)\)",
+                                        _search_tool_response,
+                                    )
+                                )
+                                logger.info(
+                                    "[COMPETITOR-PIVOT-TOOL] "
+                                    "force=true force_competitor_pivot=true "
+                                    f"tool_response_len={len(_search_tool_response)} "
+                                    f"tool_response_sha256={_sha256_12(_search_tool_response)} "
+                                    f"tool_response_generic_warmth={_flag('de forma cálida' in _search_tool_response)} "
+                                    f"tool_response_has_generic_warmth={_flag('de forma cálida' in _search_tool_response)} "
+                                    f"tool_response_has_image_markdown={_flag(_has_image_markdown)} "
+                                    f"tool_response_has_ficha_summary={_flag('Ficha Tecnica:' in _search_tool_response)} "
+                                    f"tool_response_competitor_reinjection={_flag(_pivot_text_present)} "
+                                    f"tool_response_has_competitor_reinjection={_flag(_pivot_text_present)} "
+                                    f"tool_response_has_verbatim_advantage_source={_flag(_pivot_source.strip() and _pivot_source in _all_parts_text_str)} "
+                                    f"funnel_instruction_empty={_flag(not bool(funnel_instruction))} "
+                                    f"pivot_text_part_present={_flag(_pivot_text_present)} "
+                                    f"pivot_text_part_is_last={_flag(_pivot_text_is_last)}"
+                                )
+                            except Exception:
+                                logger.info(
+                                    "[COMPETITOR-PIVOT-TOOL] render_stage=exception "
+                                    "tool_response_generic_warmth=unknown "
+                                    "tool_response_competitor_reinjection=unknown"
+                                )
+
                         response = await self._call_gemini_with_retry_async(
                             chat.send_message,
-                            response_parts,
+                            _send_parts,
                             config=types.GenerateContentConfig(**_tool_loop_cfg_kwargs),
                             routing_hint=self._build_routing_hint(
                                 phase,
