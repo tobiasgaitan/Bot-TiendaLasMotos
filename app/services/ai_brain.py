@@ -528,6 +528,85 @@ def _validated_competitor_pivot_context(
     }
 
 
+def _render_verified_competitor_pivot(
+    ai_response: str,
+    *,
+    query: str,
+    is_competitor_query: bool,
+    search_catalog_called: bool,
+    catalog_returned_results: bool,
+    matches: List[Dict[str, Any]],
+    top_name: str,
+    moto_interest: str,
+) -> Optional[Dict[str, Any]]:
+    """Render a verified canonical pivot, or return ``None`` fail-closed.
+
+    Pure except for read-only rendering checks. It never invents a competitor,
+    model, verified advantage, price, image, equivalence, or question. PCC's
+    `hallucinated_model` scan must defer to this stronger verifier when it
+    rejects `[Moto_Competencia]` from the canonical pivot itself.
+    """
+    pivot_context = _validated_competitor_pivot_context(
+        ai_response,
+        query=query,
+        is_competitor_query=is_competitor_query,
+        search_catalog_called=search_catalog_called,
+        catalog_returned_results=catalog_returned_results,
+        matches=matches,
+        top_name=top_name,
+        moto_interest=moto_interest,
+    )
+    if not pivot_context:
+        return None
+
+    pivot_line = pivot_context["pivot_line"]
+    canonical = re.search(
+        r"\bque es su equivalente ideal y superior por\s+(?P<advantage>.+)$",
+        pivot_line,
+        re.IGNORECASE,
+    )
+    if not canonical:
+        return None
+    advantage = canonical.group("advantage").strip()
+    advantage = re.sub(r"\s*(?:\.{3}|…)\s*$", "", advantage).strip()
+    advantage = advantage.rstrip(".").strip()
+    if not advantage or not re.search(r"[a-zA-ZáéíóúñÁÉÍÓÚÑ0-9]", advantage):
+        return None
+    if _normalize_competitor_pivot_name(advantage) in {
+        "[ventaja]",
+        "ventaja",
+        "[ventaja breve]",
+        "ventaja breve",
+        "...",
+        "…",
+    }:
+        return None
+
+    try:
+        from app.routers.whatsapp import (
+            _detect_valid_competitor_pivot,
+            _render_competitor_pivot_caption,
+        )
+
+        parts = _detect_valid_competitor_pivot(ai_response, pivot_context)
+        rendered = _render_competitor_pivot_caption(parts)
+    except Exception:
+        logger.exception("⚠️ [COMPETITOR-PIVOT] Fallo evaluando renderizado verificado.")
+        return None
+    if rendered is None:
+        return None
+
+    return {
+        "rendered": rendered,
+        "context": pivot_context,
+        "competitor": pivot_context["competitor"],
+        "model_name": pivot_context["model_name"],
+        "match_name": pivot_context["match_name"],
+        "match_image": pivot_context["match_image"],
+        "advantage": advantage,
+    }
+
+
 class CerebroIA:
     """
     AI Brain for intelligent conversation handling.
@@ -3056,11 +3135,55 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                                 f"no cites otros matches como opción principal."
                                             )
 
-                                if (catalog_returned_results and requires_visuals and (not has_price or not has_image)) or hallucinated_model or alignment_violation:
+                                # C5-220: a fully rendered canonical pivote with
+                                # verified match/query/model/advantage/price/image
+                                # cannot be rejected merely because `[Moto_Competencia]`
+                                # is not itself a catalog motorcycle. Only waive that
+                                # false positive; any *other* invented model or alignment
+                                # problem still triggers the normal retry.
+                                _rendered_verified_pivot = _render_verified_competitor_pivot(
+                                    ai_response,
+                                    query=query,
+                                    is_competitor_query=is_competitor_query,
+                                    search_catalog_called=search_catalog_called,
+                                    catalog_returned_results=catalog_returned_results,
+                                    matches=matches if search_catalog_called else [],
+                                    top_name=str(
+                                        (prospect_data or {}).get("_catalog_top_name")
+                                        or (prospect_data or {}).get("moto_interest")
+                                        or ""
+                                    ),
+                                    moto_interest=str((prospect_data or {}).get("moto_interest") or ""),
+                                )
+                                if _rendered_verified_pivot and hallucinated_model:
+                                    if _normalize_competitor_pivot_name(
+                                        hallucinated_model
+                                    ) == _normalize_competitor_pivot_name(
+                                        _rendered_verified_pivot["competitor"]
+                                    ):
+                                        hallucinated_model = None
+                                if _rendered_verified_pivot and not hallucinated_model:
+                                    alignment_violation = None
+
+                                if _rendered_verified_pivot:
+                                    _retry_needed = bool(hallucinated_model or alignment_violation)
+                                else:
+                                    _retry_needed = bool(
+                                        (
+                                            catalog_returned_results
+                                            and requires_visuals
+                                            and (not has_price or not has_image)
+                                        )
+                                        or hallucinated_model
+                                        or alignment_violation
+                                    )
+
+                                if _retry_needed:
                                     turns += 1
                                     error_msg = ""
-                                    if requires_visuals and (not has_price or not has_image):
-                                        error_msg = "Has ejecutado el catálogo pero tu respuesta final NO incluye el precio ($ o la palabra 'precio:') o la imagen. "
+                                    if not _rendered_verified_pivot:
+                                        if requires_visuals and (not has_price or not has_image):
+                                            error_msg = "Has ejecutado el catálogo pero tu respuesta final NO incluye el precio ($ o la palabra 'precio:') o la imagen. "
                                     if hallucinated_model:
                                         error_msg += f"Has mencionado la moto '{hallucinated_model}' que NO aparece en los resultados locales del catálogo. "
                                     if alignment_violation:
@@ -3079,6 +3202,11 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         )
                                     )
                                     continue
+                                elif _rendered_verified_pivot:
+                                    logger.info(
+                                        "[COMPETITOR-PIVOT] pivote verificado aceptado; "
+                                        "retry por falso positivo de hallucinated_model evitado."
+                                    )
                                 elif moto_confirmada and (not has_price or not has_image):
                                     logger.info("✅ Consistency Guardrail Bypassed (Moto ya confirmada)")
                             

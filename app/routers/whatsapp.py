@@ -3123,8 +3123,18 @@ def _detect_valid_competitor_pivot(
     # formatos canónicos con SOAT/Matrícula/trámites o PRICE_PACKAGE_ANCHOR.
     if _price_amount_value(price_match.group(0)) != _price_amount_value(match_price):
         return None
+
+    # `?alt=media` inside a Markdown image URL is not a client question.
+    # Strip image tokens before scanning for `¿...?` / `?`, while preserving a
+    # real question on the same line as an image.
+    _image_token_re = re.compile(r"!\[.*?\]\(.*?\)|\[IMAGE:.*?\]", re.IGNORECASE)
     question_line = next(
-        (line for line in reversed(lines) if "?" in line or "¿" in line), None
+        (
+            line
+            for line in reversed(lines)
+            if ("?" in _image_token_re.sub("", line) or "¿" in _image_token_re.sub("", line))
+        ),
+        None,
     )
     if not question_line:
         return None
