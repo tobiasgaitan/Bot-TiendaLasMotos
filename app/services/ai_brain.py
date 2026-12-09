@@ -578,13 +578,69 @@ def _match_advantage_source_text(match: Dict[str, Any]) -> str:
     return "\n".join(chunk for chunk in chunks if chunk.strip())
 
 
+def _clause_is_literal_source(clause_norm: str, source_norm: str) -> bool:
+    """Require a literal clause, not a shorter prefix of a longer `motor de X` clause."""
+    if not clause_norm or not source_norm or clause_norm not in source_norm:
+        return False
+
+    start = 0
+    while True:
+        index = source_norm.find(clause_norm, start)
+        if index < 0:
+            return False
+        end = index + len(clause_norm)
+        before_ok = index == 0 or not source_norm[index - 1].isalnum()
+        after_ok = end == len(source_norm) or not source_norm[end].isalnum()
+        if before_ok and after_ok:
+            rest = source_norm[end:].lstrip()
+            if re.match(r"^de(?:\s+|$)", rest) and not clause_norm.endswith(" de"):
+                start = end
+                continue
+            return True
+        start = end
+
+
 def _advantage_supported_by_match(advantage: str, match: Dict[str, Any]) -> bool:
-    """Require `[Ventaja]` to be explicitly supported; no invention/no fuzzy matching."""
+    """Require every advantage clause to be explicitly supported; no invention/fuzzy matching."""
     advantage_norm = _normalize_competitor_pivot_name(advantage)
     if not advantage_norm:
         return False
+    if advantage_norm in {
+        "[ventaja]",
+        "ventaja",
+        "[ventaja breve]",
+        "ventaja breve",
+        "[ventaja verificada con match.summary/features]",
+        "...",
+        "…",
+    }:
+        return False
     source_norm = _normalize_competitor_pivot_name(_match_advantage_source_text(match))
-    return bool(source_norm and advantage_norm in source_norm)
+    if not source_norm:
+        return False
+
+    # Fast-path preserves C5-222 literal containment verbatim.
+    if advantage_norm in source_norm:
+        return True
+
+    # C5-224: conservative compound-advantage fallback. Only connector
+    # reformulations are accepted; every clause must itself occur literally in
+    # verified match.summary / match.features. No semantic expansion.
+    clauses = [
+        clause.strip()
+        for clause in re.split(r"\s+(?:y|con)\s+", advantage.strip(), flags=re.IGNORECASE)
+    ]
+    if len(clauses) < 2 or any(not clause for clause in clauses):
+        return False
+
+    for clause in clauses:
+        candidate = re.sub(
+            r"^\s*su\s+", "", clause, count=1, flags=re.IGNORECASE
+        ).strip()
+        candidate_norm = _normalize_competitor_pivot_name(candidate)
+        if not _clause_is_literal_source(candidate_norm, source_norm):
+            return False
+    return True
 
 
 def _match_advantage_source_is_verified(match: Dict[str, Any]) -> bool:
