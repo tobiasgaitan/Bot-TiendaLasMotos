@@ -185,6 +185,9 @@
 •  Nota operativa C5-129: invalidar caché de facades (`reset_shared_llm_clients`) o redeploy beta tras flip del flag.
 •  C5-147: varianza de modelo en simulación ciega de PASO 2 (`paso2_cuota` ROJO por cuota ausente) bajo seguimiento; no bloquea F5.
 •  Decisión de tráfico a producción tras ventana F4.5 del híbrido.
+•  **C5-225 (P3, cosmético; pendiente):** ejecutar `graphify label` para actualizar nombres de comunidad; comunidades stale (`0 saved labels`, `811 communities now`, `10 renamed`); no bloquea producción.
+•  **C5-226 (P3, producto; pendiente):** decisión de Tobias sobre pregunta de crédito no solicitada en PASO 1; `¿Te gustaría financiarla?` en NKD 150 (16:17 UTC); alternativa propuesta `¿Quieres conocer más detalles?`.
+•  **C5-227 (P3, contingente; pendiente):** extender `search_items` con `features` / `description` completo sólo si logs post-C5-224 muestran rechazos porque el contenido no existe en `summary` / `features`, no por conectores; `_summarize` trunca `description` a 10 palabras.
 
 ---
 

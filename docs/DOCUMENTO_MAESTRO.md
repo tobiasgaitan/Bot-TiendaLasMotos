@@ -233,6 +233,9 @@ El bot escribe en `prospectos/{phone}` únicamente los campos de su contrato can
 16. **AVISO histórico (P3)** — Hitos faltantes=[12]; duplicados=[19,20,22,23]. Pendiente.
 17. **Colaterales preexistentes en working tree** — `.gitignore` (+5 líneas, negación `!infra/parity/*.json`), `.planning/F4.5_MONITORING.md` (+26 líneas). Sin tocar. Pendiente de decisión.
 18. C5-XXX (P3) — Graphify _lost_saved_semantic_nodes omite nodos AST-tier (rationale/code/document) con source_file vivo; el guard de shrink no protege pérdida silenciosa de rationale/code/document nuevo. ✅ RESUELTO en fork local de Graphify (v8 @ b2d70c5, 0.9.128): _lost_saved_nodes con content-check determinista (Aho-Corasick exacto, sin fuzzy), roots repo-contained, waivers JSONL (docs/graphify/waivers.jsonl, firma humana Tobias+auditor, expiración 90 días, fail-closed). 13253 tests passed; overhead <10% (0.0493s a 5000 nodos). Regresión C5-184b 5115 intacta. Upstream PR pendiente: día 30 fork pinneado, día 90 re-eval. _is_ast_tier NO modificado; _check_shrink thresholds NO bajados.
+19. **C5-225 (P3, cosmético)** — **Graphify comunidades stale**: el hook de Graphify emite ``community set changed since labeling (0 saved labels, 811 communities now; renamed 10 community(ies) by their hub). Run `graphify label` to refresh names with the LLM.`` Las etiquetas de comunidad con LLM están stale. No bloquea producción pero degrada la legibilidad del grafo. **Acción requerida:** ejecutar `graphify label` y actualizar nombres de comunidad.
+20. **C5-226 (P3, producto)** — **Pregunta de crédito no solicitada en PASO 1**: el turno de NKD 150 (16:17 UTC) respondió `¿Te gustaría financiarla?` sin que el usuario mencionara crédito. La regla de PASO 1 permite una pregunta de cierre, pero introduce el tema crédito no solicitado. Puede ser percibido como agresivo. **Acción requerida:** decisión de Tobias — mantener pregunta de crédito en PASO 1 o cambiar a pregunta neutral (`¿Quieres conocer más detalles?`).
+21. **C5-227 (P3, contingente)** — **B2-A `features` / `description` completo en `search_items`**: `search_items` trunca `description` a 10 palabras (`summary`). Esto limita las ventajas verificables a `estilo retro` y `motor de 124CC`. Ventajas como `sistema de arranque eléctrico`, `motor de 5 velocidades`, `garantía 12 meses` no están disponibles para verificación. **Acción requerida:** solo si logs post-C5-224 muestran rechazos porque el contenido no existe en `summary` / `features`, no por conectores.
 
 🎯   Próximos Pasos
 •  Flip `llm_runtime/global.hybrid_routing_enabled=true` en beta (F5) + monitoreo 48h de costo y backstops.
@@ -248,6 +251,9 @@ El bot escribe en `prospectos/{phone}` únicamente los campos de su contrato can
 •  ✅ Cierre H-ARNÉS-DEAD RESUELTO (v10.50.4 / 8072547): eliminación de función test_* muerta en tests/conftest.py L357 (vestigio BOT-ARQ-FS-066 nunca recolectado; núcleo M4-002 intacto).
 •  Mantenimiento de la higiene del arnés de pruebas (M4 completado; vigilancia continua).
 • C5-XXX upstream PR a Graphify-Labs/graphify (día 30 fork, día 90 re-eval).
+•  C5-225: ejecutar `graphify label` para actualizar nombres de comunidad (cosmético).
+•  C5-226: decisión de producto sobre pregunta de crédito en PASO 1.
+•  C5-227: extender `search_items` con `features` / `description` completo solo si la evidencia lo exige.
 
 ### C5-214 — extensión F5 append/reconcile (no hito, no bump)
 **Implementado + verificado.** `.opencode/scripts/f5_doc_sync.py` incorpora `append-milestone` y `reconcile-hito`, con `apply_append_milestone`, `apply_reconcile_hito`, `_render_*`, `render_milestone`, `render_matrix_row`, `_state_current_block`, `_replace_coherence`, `_update_m4_canonical`, `_transactional_write`, `_render_diff`, `_render_roadmap_bullet`. `append-milestone`: hito `last_hito+1`, version `doc.header_version`, sin `next_patch`, sin `version_policy=next`; hito + matriz + STATE + ROADMAP; Maestro/ROADMAP/State `v10.78.26` intacto.
