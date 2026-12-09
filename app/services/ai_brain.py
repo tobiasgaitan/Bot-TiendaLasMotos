@@ -528,6 +528,172 @@ def _validated_competitor_pivot_context(
     }
 
 
+def _competitor_pivot_advantage(ai_response: str) -> str:
+    """Return `[Ventaja]` from canonical pivot; never synthesize it."""
+    pivot = _extract_competitor_pivot(ai_response)
+    if not pivot:
+        return ""
+    canonical = re.search(
+        r"\bque es su equivalente ideal y superior por\s+(?P<advantage>.+)$",
+        pivot["pivot_line"],
+        re.IGNORECASE,
+    )
+    if not canonical:
+        return ""
+    advantage = canonical.group("advantage").strip()
+    advantage = re.sub(r"\s*(?:\.{3}|…)\s*$", "", advantage).strip()
+    return advantage.rstrip(".").strip()
+
+
+def _match_advantage_source_text(match: Dict[str, Any]) -> str:
+    """Verified `[Ventaja]` evidence, restricted to match.summary / match.features."""
+    chunks: List[str] = []
+    summary = match.get("summary")
+    if summary:
+        chunks.append(str(summary))
+    features = match.get("features")
+    if isinstance(features, str):
+        chunks.append(features)
+    elif isinstance(features, dict):
+        chunks.append(json.dumps(features, ensure_ascii=False))
+    elif isinstance(features, (list, tuple)):
+        for item in features:
+            if isinstance(item, str):
+                chunks.append(item)
+            elif isinstance(item, dict):
+                chunks.append(json.dumps(item, ensure_ascii=False))
+            elif item:
+                chunks.append(str(item))
+    return "\n".join(chunk for chunk in chunks if chunk.strip())
+
+
+def _advantage_supported_by_match(advantage: str, match: Dict[str, Any]) -> bool:
+    """Require `[Ventaja]` to be explicitly supported; no invention/no fuzzy matching."""
+    advantage_norm = _normalize_competitor_pivot_name(advantage)
+    if not advantage_norm:
+        return False
+    source_norm = _normalize_competitor_pivot_name(_match_advantage_source_text(match))
+    return bool(source_norm and advantage_norm in source_norm)
+
+
+def _match_advantage_source_is_verified(match: Dict[str, Any]) -> bool:
+    """Fail closed on empty / catalog placeholder `[Ventaja]` evidence."""
+    source = _match_advantage_source_text(match).strip()
+    if not source or not re.search(r"[a-zA-ZáéíóúñÁÉÍÓÚÑ0-9]", source):
+        return False
+    if _normalize_competitor_pivot_name(source) in {
+        "sin descripcion",
+        "sin descripcion disponible",
+        "sin informacion",
+        "no description",
+        "n/a",
+        "na",
+        "none",
+        "null",
+        "ventaja",
+        "[ventaja]",
+    }:
+        return False
+    return True
+
+
+def _query_matches_searchby(query: str, search_by: List[Any]) -> bool:
+    query_norm = _normalize_competitor_pivot_name(query)
+    if not query_norm:
+        return False
+    for tag in search_by or []:
+        tag_norm = _normalize_competitor_pivot_name(str(tag or "").strip())
+        if tag_norm and tag_norm in query_norm:
+            return True
+    return False
+
+
+def _match_search_by(match: Dict[str, Any]) -> List[Any]:
+    search_by = match.get("searchBy") or match.get("search_tags") or []
+    if isinstance(search_by, str):
+        return [search_by]
+    if isinstance(search_by, (list, tuple)):
+        return list(search_by)
+    return []
+
+
+def _match_price(match: Dict[str, Any]) -> str:
+    return str(
+        match.get("formatted_price") or match.get("price") or match.get("precio") or ""
+    ).strip()
+
+
+def _match_image(match: Dict[str, Any]) -> str:
+    return str(match.get("image_url") or match.get("imagen_url") or "").strip()
+
+
+def _match_name(match: Dict[str, Any]) -> str:
+    return str(match.get("name") or "").strip()
+
+
+def _verified_competitor_pivot_match(
+    *,
+    query: str,
+    is_competitor_query: bool,
+    matches: List[Dict[str, Any]] | None,
+    moto_interest: str = "",
+    top_name: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Return matches[0] only when verified competitor pivote can be forced."""
+    query_txt = str(query or "").strip()
+    if not query_txt or not is_competitor_query:
+        return None
+    if not isinstance(matches, (list, tuple)) or not matches:
+        return None
+    match = matches[0]
+    if not isinstance(match, dict):
+        return None
+
+    match_name = _match_name(match)
+    match_price = _match_price(match)
+    match_image = _match_image(match)
+    if not (match_name and match_price and match_image):
+        return None
+
+    moto_interest = str(moto_interest or "").strip()
+    top_name = str(top_name or "").strip()
+    if not moto_interest:
+        return None
+    if _normalize_competitor_pivot_name(moto_interest) != _normalize_competitor_pivot_name(match_name):
+        return None
+    if top_name and _normalize_competitor_pivot_name(top_name) != _normalize_competitor_pivot_name(match_name):
+        return None
+
+    search_by = _match_search_by(match)
+    if not search_by:
+        return None
+    if not _query_matches_searchby(query_txt, search_by):
+        return None
+    if not _match_advantage_source_is_verified(match):
+        return None
+    return match
+
+
+def _competitor_reference(query: str, competitor_brands: List[str] | None = None) -> str:
+    """Derive `[Moto_Competencia]` from user query; never invent a competitor."""
+    query_txt = str(query or "").strip()
+    query_lower = query_txt.lower()
+    brands = competitor_brands or []
+    for brand in brands:
+        brand_txt = str(brand or "").strip()
+        if not brand_txt:
+            continue
+        idx = query_lower.find(brand_txt.lower())
+        if idx < 0:
+            continue
+        rest = query_txt[idx + len(brand_txt):]
+        rest_match = re.match(r"\s*[-:]?\s*([A-Za-z0-9][A-Za-z0-9_-]*)", rest)
+        if rest_match:
+            return f"{brand_txt.upper()} {rest_match.group(1)}"
+        return brand_txt.upper()
+    return query_txt
+
+
 def _render_verified_competitor_pivot(
     ai_response: str,
     *,
@@ -538,6 +704,7 @@ def _render_verified_competitor_pivot(
     matches: List[Dict[str, Any]],
     top_name: str,
     moto_interest: str,
+    require_advantage_source: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Render a verified canonical pivot, or return ``None`` fail-closed.
 
@@ -577,10 +744,20 @@ def _render_verified_competitor_pivot(
         "ventaja",
         "[ventaja breve]",
         "ventaja breve",
+        "[ventaja verificada con match.summary/features]",
         "...",
         "…",
     }:
         return None
+
+    if require_advantage_source:
+        match = matches[0] if isinstance(matches, (list, tuple)) and matches else None
+        if not isinstance(match, dict):
+            return None
+        if not _match_advantage_source_text(match).strip():
+            return None
+        if not _advantage_supported_by_match(advantage, match):
+            return None
 
     try:
         from app.routers.whatsapp import (
@@ -2600,6 +2777,86 @@ REGLAS ESTRICTAS DE USO:
                 f"Pregunta pendiente del embudo: {pending_question[:80]}"
             )
 
+        # --- C5-222: verified competitor pivote, highest-priority turn instruction ---
+        # Fail-closed: no pivot injection unless match/query/model/price/image/
+        # searchBy/moto_interest + verified `[Ventaja]` in match.summary/features.
+        _pivot_prospect = prospect_data or {}
+        _pivot_query = str(texto or "").strip()
+        _is_competitor_query_for_pivot = bool(_pivot_query and self._is_competitor_query(_pivot_query))
+        _pivot_matches: List[Dict[str, Any]] = []
+        if _is_competitor_query_for_pivot:
+            _warm_matches = locals().get("matches") or []
+            if isinstance(_warm_matches, list):
+                _pivot_matches = [m for m in _warm_matches if isinstance(m, dict)]
+            elif isinstance(_warm_matches, tuple):
+                _pivot_matches = [m for m in _warm_matches if isinstance(m, dict)]
+            if not _pivot_matches and self._catalog_service:
+                try:
+                    _pivot_matches = [
+                        m for m in (self._catalog_service.search_items(_pivot_query) or [])
+                        if isinstance(m, dict)
+                    ]
+                except Exception:
+                    logger.exception("⚠️ [COMPETITOR-PIVOT] No se pudo verificar matches para pivote.")
+                    _pivot_matches = []
+
+            _pivot_moto_interest = str(_pivot_prospect.get("moto_interest") or "").strip()
+            _pivot_top_name = str(
+                _pivot_prospect.get("_catalog_top_name") or _pivot_moto_interest or ""
+            ).strip()
+            if not _pivot_moto_interest and _pivot_matches:
+                _pivot_moto_interest = _match_name(_pivot_matches[0])
+                _pivot_top_name = _pivot_top_name or _pivot_moto_interest
+                if prospect_data is not None and _pivot_moto_interest and not prospect_data.get("moto_interest"):
+                    prospect_data["moto_interest"] = _pivot_moto_interest
+
+            _pivot_match = _verified_competitor_pivot_match(
+                query=_pivot_query,
+                is_competitor_query=_is_competitor_query_for_pivot,
+                matches=_pivot_matches,
+                moto_interest=_pivot_moto_interest,
+                top_name=_pivot_top_name,
+            )
+        else:
+            _pivot_match = None
+
+        force_competitor_pivot = _pivot_match is not None
+        competitor_pivot_instruction = ""
+        if force_competitor_pivot and _pivot_match is not None:
+            funnel_instruction = ""  # pivote verificado reemplaza instrucciones genericas
+            _match_pivot_name = _match_name(_pivot_match)
+            _match_pivot_price = _match_price(_pivot_match)
+            _match_pivot_image = _match_image(_pivot_match)
+            _match_pivot_advantage = _match_advantage_source_text(_pivot_match)
+            _match_pivot_searchBy = _match_search_by(_pivot_match)
+            _competitor_ref = _competitor_reference(
+                _pivot_query, list(self._get_competitor_brands())
+            )
+            _match_pivot_searchBy_text = ", ".join(
+                str(tag) for tag in _match_pivot_searchBy if str(tag).strip()
+            )
+            competitor_pivot_instruction = f"""
+[SYSTEM: COMPETITOR PIVOTE — MÁXIMA PRIORIDAD TURNO]
+- `force_competitor_pivot=true`. `[Moto_Competencia]` = `{_competitor_ref}`; no se afirma que exista en el catálogo; no se inventa otro `moto`.
+- Equivalencia verificada por `matches[0].searchBy` (`{_match_pivot_searchBy_text}`). `matches[0].name` = `moto_interest` = `[Moto_Nuestra]` = `{_match_pivot_name}`. `matches=1` si es el único resultado.
+- Condición verificada: `search_catalog`, `matches`, `moto_interest`, `matches[0].name`, `matches[0].price`, `matches[0].image_url`. `matches[0].image_url` verificado = `{_match_pivot_image}`; router adjunta la imagen verificada. No inventar imagen.
+- `match_price` verificado con `$` = `{_match_pivot_price}`. No inventar precio.
+- `[Ventaja]`: UNA frase breve, veraz, sin `[Ventaja]`, sin placeholders; todo lo afirmado debe estar literalmente respaldado por `matches[0].summary` o `matches[0].features`. No usar otras fuentes. No inventar `potencia`, `confort`, `mejor`, `superior`, `ideal`, `equivalente`. Si no puede verificarse, `UNKNOWN_REFERENCE`, no pivote.
+- `[Ventaja]` verified sources `matches[0].summary` / `matches[0].features`:
+--- match.summary / match.features begin ---
+{_match_pivot_advantage}
+--- match.summary / match.features end ---
+- ANULA instrucciones previas de saludo, presentación, primer contacto, cierre genérico, CRM anchor, FAQ, respuesta top result y fallback.
+- No saludes; no digas `Hola`, `Buenos días`, `Buenas tardes`, `Bienvenido`, no presentes Juan Pablo. No uses `_build_pcc_fallback`. No recomiendes otro match. No menciones otro modelo inventado.
+- OBLIGATORIO output máximo 4 líneas / 350 caracteres; image attached separately; no image markdown extra; no `Ficha Tecnica` extra; no `Recomendación TOP`. output canónico:
+1 `No manejo la {_competitor_ref} directamente, pero tengo la {_match_pivot_name} que es su equivalente ideal y superior por <[Ventaja verificada con match.summary/features]>.`
+2 `Ficha Tecnica: {_match_pivot_name}`
+3 `{_match_pivot_price}`   (precio verificado con `$`; `_render_verified_competitor_pivot` re-verifica)
+4 `<pregunta final única sin ?alt=media>`
+- `_render_verified_competitor_pivot` verifica `_validated_competitor_pivot_context`, `[Ventaja]`, `matches[0]`, `moto_interest`, `moto`, `nkd`, `rendered`.
+- Esta instrucción es la instrucción final vigente; si conflicto con instrucciones anteriores, `COMPETITOR PIVOTE` gana. `search_catalog` `COMPETITOR-PIVOT`.
+"""
+
         for attempt in range(max_retries):
             try:
                 # 1. DYNAMIC TOOLS
@@ -2675,12 +2932,25 @@ REGLAS ESTRICTAS DE USO:
                     logger.exception(f"🚨 [SYNONYM INJECTION] Error crítico recuperando alias del catálogo: {_syn_err}")
 
                 base_instruction = self._get_current_instruction()
-                if skip_greeting:
+                if force_competitor_pivot:
+                    # Conditional in-memory suppression only for verified pivote;
+                    # no edits to Firestore / personality / prompts SSOT.
+                    _pivot_base_lines: List[str] = []
+                    for _pivot_line in base_instruction.splitlines():
+                        if re.search(
+                            r"\bPASO\s*1\b|\bPASO1\b",
+                            _pivot_line,
+                            re.IGNORECASE,
+                        ):
+                            continue
+                        _pivot_base_lines.append(_pivot_line)
+                    base_instruction = "\n".join(_pivot_base_lines)
+                elif skip_greeting:
                     base_instruction = self._assemble_skip_greeting_prompt(base_instruction, prospect_data, texto)
 
                 intercepcion_faq_xml = (
                     f"\n    <intercepcion_faq>{turn_intent.value}</intercepcion_faq>"
-                    if is_faq_intercept else ""
+                    if is_faq_intercept and not force_competitor_pivot else ""
                 )
 
                 full_prompt = f"""
@@ -2699,7 +2969,7 @@ REGLAS ESTRICTAS DE USO:
   </estado_del_embudo>
 
   <reglas_de_sesion>
-    <saludo_permitido>{'NO' if skip_greeting else 'SI'}</saludo_permitido>
+    <saludo_permitido>{'NO' if skip_greeting or force_competitor_pivot else 'SI'}</saludo_permitido>
     <contexto_previo>{context if context else 'N/A'}</contexto_previo>
   </reglas_de_sesion>
 {captured_data_xml}
@@ -2733,21 +3003,26 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                 if context:
                     full_prompt += f"RESUMEN CONVERSACIÓN ANTERIOR (Largo Plazo):\n{context}\n\n"
                 
-                if skip_greeting:
+                if force_competitor_pivot:
+                    full_prompt += (
+                        "\n[SYSTEM: STRICT RULE: NO saludo. Tienes PROHIBIDO decir 'Hola', 'Buenos días', "
+                        "'Buenas tardes', 'Bienvenido' o presentarte. Inicia con el pivote verificado.]\n"
+                    )
+                elif skip_greeting:
                     full_prompt += "\n[SYSTEM: STRICT RULE: DO NOT under any circumstance start your response with 'Hola', 'Buenos días', or any greeting. The conversation is ongoing. Jump straight into your answer.]\n"
                 else:
                     full_prompt += "\n[SYSTEM: MANDATORY WARMTH: Preséntate de forma cálida y profesional como Juan Pablo, asesor de Auteco Las Motos. No seas parco ni directo. CRÍTICO: Si el usuario menciona una moto en este primer mensaje, DEBES usar la herramienta 'search_catalog' ANTES de generar tu saludo final.]\n"
 
-                if forced_instruction:
+                if forced_instruction and not force_competitor_pivot:
                     full_prompt += f"\n[SYSTEM: ALERT: {forced_instruction}]\n"
 
-                if funnel_instruction:
+                if funnel_instruction and not force_competitor_pivot:
                     full_prompt += funnel_instruction + "\n\n"
 
                 # Inject Anchor Context (Isolated from raw user message)
-                if anchor_context:
+                if anchor_context and not force_competitor_pivot:
                     full_prompt += anchor_context + "\n"
-                    
+
                 full_prompt += f"Usuario: {texto}\n\n"
                 full_prompt += f"[SISTEMA: Recuerda la ONE-SHOT RULE. Tu respuesta debe terminar con UNA (1) sola pregunta. Tienes prohibido repreguntar por los datos que ya están en <datos_ya_capturados>.]\n\n"
                 
@@ -2766,18 +3041,29 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                 # suprime el mandato de saludo personalizado y se inyecta el
                 # anti-saludos. La CRITICAL IDENTITY RULE solo aplica cuando aún no
                 # hay ocupación (embudo temprano, donde el saludo es legítimo).
-                if prospect_data and prospect_data.get("nombre"):
+                if force_competitor_pivot:
+                    # `CRITICAL IDENTITY`, FAQ and CRM anchors cannot override verified pivote.
+                    pass
+                elif prospect_data and prospect_data.get("nombre"):
                     p_name = prospect_data.get("nombre")
                     has_occupation = bool(str(prospect_data.get("ocupacion") or "").strip())
                     if phase == "PHASE_3_CREDIT_PROFILING" or has_occupation:
                         full_prompt += "\n[PROHIBIDO repetir saludos ni el nombre del cliente al inicio durante la MATRIZ DE PERFILAMIENTO. Ve directo al punto con la siguiente pregunta pendiente.]\n"
                     else:
                         full_prompt += f"\n[CRITICAL IDENTITY RULE: Estás hablando con {p_name}. Tu respuesta DEBE empezar con un saludo personalizado hacia él. Ignorar esto es un fallo de seguridad.]\n"
-                
-                # --- FRENO COGNITIVO FAQ-CRÉDITO (máxima recencia) ---
-                if faq_brake_block:
+
+                if force_competitor_pivot:
+                    pass
+                elif faq_brake_block:
+                    # --- FRENO COGNITIVO FAQ-CRÉDITO (máxima recencia) ---
                     full_prompt += faq_brake_block + "\n"
-                
+
+                if force_competitor_pivot:
+                    # Highest recency: verified canonical competitor pivote wins
+                    # over `MANDATORY WARMTH`, `funnel_instruction`, `anchor_context`,
+                    # `PASO1`, `CRITICAL IDENTITY`, FAQ, `_build_pcc_fallback`.
+                    full_prompt += competitor_pivot_instruction + "\n\n"
+
                 full_prompt += "Juan Pablo:"
                 
                 # --- MAIN INFERENCE CALL (google-genai syntax) ---
@@ -3099,7 +3385,12 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                 return self._fallback_response(texto, history)
 
                             # --- GUARDRAILS ---
-                            if search_catalog_called and turns < max_turns:
+                            _rendered_verified_pivot = None
+                            if (
+                                search_catalog_called
+                                or force_competitor_pivot
+                                or _is_competitor_query_for_pivot
+                            ) and turns < max_turns:
                                 has_price = bool(re.search(r"(\$\s?\d{1,3}(\.\d{3})*)|(precio:)", ai_response, re.IGNORECASE))
                                 has_image = bool(re.search(r"!\[.*?\]\(https?://|\[IMAGE:\s?https?://", ai_response))
                                 
@@ -3141,19 +3432,34 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                 # is not itself a catalog motorcycle. Only waive that
                                 # false positive; any *other* invented model or alignment
                                 # problem still triggers the normal retry.
+                                _render_query = (
+                                    _pivot_query
+                                    if force_competitor_pivot
+                                    else str(locals().get("query", "") or "")
+                                )
+                                _render_matches = (
+                                    [_pivot_match]
+                                    if force_competitor_pivot and _pivot_match is not None
+                                    else (locals().get("matches", []) if search_catalog_called else [])
+                                )
+                                _render_moto_interest = str((prospect_data or {}).get("moto_interest") or "").strip()
                                 _rendered_verified_pivot = _render_verified_competitor_pivot(
                                     ai_response,
-                                    query=query,
-                                    is_competitor_query=is_competitor_query,
-                                    search_catalog_called=search_catalog_called,
-                                    catalog_returned_results=catalog_returned_results,
-                                    matches=matches if search_catalog_called else [],
+                                    query=_render_query,
+                                    is_competitor_query=(
+                                        _is_competitor_query_for_pivot
+                                        or bool(locals().get("is_competitor_query", False))
+                                    ),
+                                    search_catalog_called=search_catalog_called or force_competitor_pivot,
+                                    catalog_returned_results=catalog_returned_results or force_competitor_pivot,
+                                    matches=_render_matches,
                                     top_name=str(
                                         (prospect_data or {}).get("_catalog_top_name")
-                                        or (prospect_data or {}).get("moto_interest")
+                                        or _render_moto_interest
                                         or ""
                                     ),
-                                    moto_interest=str((prospect_data or {}).get("moto_interest") or ""),
+                                    moto_interest=_render_moto_interest,
+                                    require_advantage_source=force_competitor_pivot,
                                 )
                                 if _rendered_verified_pivot and hallucinated_model:
                                     if _normalize_competitor_pivot_name(
@@ -3164,6 +3470,53 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         hallucinated_model = None
                                 if _rendered_verified_pivot and not hallucinated_model:
                                     alignment_violation = None
+
+                                # Fail-closed `UNKNOWN_REFERENCE` when no verified
+                                # match/query/model/advantage/price/image can support
+                                # an emitted `[Moto_Competencia]` pivote. Do not
+                                # shortcut F4's bounded compact retry when
+                                # `_pivot_context_guard` is otherwise valid.
+                                if (
+                                    _is_competitor_query_for_pivot
+                                    and _extract_competitor_pivot(ai_response)
+                                    and not _rendered_verified_pivot
+                                ):
+                                    _guard_query = str(locals().get("_render_query", "") or _pivot_query)
+                                    _guard_matches = locals().get("_render_matches", []) or []
+                                    _guard_moto = str((prospect_data or {}).get("moto_interest") or "").strip()
+                                    _pivot_context_guard = _validated_competitor_pivot_context(
+                                        ai_response,
+                                        query=_guard_query,
+                                        is_competitor_query=True,
+                                        search_catalog_called=search_catalog_called or force_competitor_pivot,
+                                        catalog_returned_results=catalog_returned_results or force_competitor_pivot,
+                                        matches=_guard_matches,
+                                        top_name=str(
+                                            (prospect_data or {}).get("_catalog_top_name")
+                                            or _guard_moto
+                                            or ""
+                                        ),
+                                        moto_interest=_guard_moto,
+                                    )
+                                    if not _pivot_context_guard:
+                                        logger.warning(
+                                            "[COMPETITOR-PIVOT] pivote no verificado; "
+                                            "UNKNOWN_REFERENCE safe output."
+                                        )
+                                        return "UNKNOWN_REFERENCE"
+                                    if force_competitor_pivot:
+                                        _guard_match = _guard_matches[0] if _guard_matches else None
+                                        _guard_advantage = _competitor_pivot_advantage(ai_response)
+                                        if not (
+                                            isinstance(_guard_match, dict)
+                                            and _match_advantage_source_is_verified(_guard_match)
+                                            and _advantage_supported_by_match(_guard_advantage, _guard_match)
+                                        ):
+                                            logger.warning(
+                                                "[COMPETITOR-PIVOT] `[Ventaja]` no verificada; "
+                                                "UNKNOWN_REFERENCE safe output."
+                                            )
+                                            return "UNKNOWN_REFERENCE"
 
                                 if _rendered_verified_pivot:
                                     _retry_needed = bool(hallucinated_model or alignment_violation)
@@ -3261,14 +3614,27 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                             # pivote que nombra el modelo verificado).
                             if prospect_data is not None:
                                 _pivot_evidence = dict(
-                                    query=str(locals().get("query", "") or ""),
-                                    is_competitor_query=bool(
-                                        locals().get("is_competitor_query", False)
+                                    query=(
+                                        _pivot_query
+                                        if force_competitor_pivot
+                                        else str(locals().get("query", "") or "")
                                     ),
-                                    search_catalog_called=search_catalog_called,
-                                    catalog_returned_results=catalog_returned_results,
-                                    matches=locals().get("matches", []) or [],
-                                    top_name=str(prospect_data.get("_catalog_top_name") or ""),
+                                    is_competitor_query=(
+                                        _is_competitor_query_for_pivot
+                                        or bool(locals().get("is_competitor_query", False))
+                                    ),
+                                    search_catalog_called=search_catalog_called or force_competitor_pivot,
+                                    catalog_returned_results=catalog_returned_results or force_competitor_pivot,
+                                    matches=(
+                                        [_pivot_match]
+                                        if force_competitor_pivot and _pivot_match is not None
+                                        else (locals().get("matches", []) or [])
+                                    ),
+                                    top_name=str(
+                                        prospect_data.get("_catalog_top_name")
+                                        or prospect_data.get("moto_interest")
+                                        or ""
+                                    ),
                                     moto_interest=str(prospect_data.get("moto_interest") or ""),
                                 )
                                 _pivot_context = _validated_competitor_pivot_context(
