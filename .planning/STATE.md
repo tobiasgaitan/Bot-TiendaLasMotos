@@ -14,6 +14,11 @@ Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
   - **Documento Maestro:** hito 69 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
   - **STATE.md / ROADMAP.md:** sincronizados a v10.78.26.
   - **Verificación:** `npx agent-cli eval` → 1627/1627, Score 1.000.
+### C5-184b + C5-XXX cerrados (no hito, no bump)
+
+- **C5-184b:** graphify-out rebaselined a `5115` nodos (`code=1472`, `rationale=1061`, `document=2514`, `concept=68`); Gate A-content; waiver `3651` duplicados; `UNEXPLAINED=0`; `failed_sources=0`; `dangling_edges=0`; `dangling_hyperedges=0`; `duplicate_ids=0`; `absolute_source_file_count=0`; `rationale_source_backed_missing=0`; `code_source_backed_missing=0`; `document_source_backed_missing=0`; `graph.json sha256=7035a411dddfbc8248907445d09f2991cc41d95c100b7d206103a83da0cc90d9`. Hook hardening local full rebuild + `exit 1` + force one-shot + timeout/resource + preflight. Versión `v10.78.26`, hito `69`, denominador `1627`, eval `1627/1627 Score 1.000`.
+- **C5-XXX:** fork local Graphify `v8 @ b2d70c5`, `0.9.128`; `_lost_saved_nodes`; content-check determinista `Aho-Corasick`; `rationale/code/document`; roots; `SOURCE_CONTENT_REMOVED`, `SOURCE_DELETED`, `SOURCE_IGNORED`, `ID_RENAMED`, `CONTENT_MERGE`, `SOURCE_UNAVAILABLE`, `PROBE_AMBIGUOUS`, `EXTRACTION_FAILED`, `SILENT_LOSS`, `UNEXPLAINED`; waivers JSONL `docs/graphify/waivers.jsonl`, humana `Tobias+auditor`, `90d`, fail-closed. Graphify `13253 passed, 166 skipped, 5 xfailed`. `_is_ast_tier` intacto; `_check_shrink` thresholds intactos. Patch `/private/var/folders/wv/332j5kzn75d7kjnsj6l_3hhc0000gn/T/opencode/c5xxx-graphify-fix/c5xxx-graphify.patch`. Cerrado local; upstream PR pendiente día `30`, re-eval día `90`.
+
 ### Posición anterior (BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001)
 **Phase:** BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001 (v10.78.26) — Bypass FAQ preserva pivote de competencia verificado; fixes F1–F5.
 - **Evidencia:** [BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001] commit 5bc8d65; tag v10.78.26; eval 1564/1564 Score 1.000; F1 _detect + 4/350; F2 UNPRESERVABLE reason=detect_failed; F3 match_price; F4 retry 1×; F5 competitor/top_name.
