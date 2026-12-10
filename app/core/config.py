@@ -86,6 +86,16 @@ class Settings:
         
         # WhatsApp API Version Override
         self.whatsapp_api_version: str = os.getenv("WHATSAPP_API_VERSION", "v21.0")
+
+        # [BOT-BUILD-MEDIA-PREUPLOAD-001] Pre-subida de imágenes a la Media API
+        # de Meta (payload image.id) con caché L1 en proceso. Default OFF:
+        # dark launch que preserva los pines certificados de image.link; se
+        # activa por env var en Beta para medir p99 y se voltea el default
+        # solo tras certificación. Apagarlo restaura image.link.
+        self.media_preupload_enabled: bool = os.getenv("MEDIA_PREUPLOAD_ENABLED", "false").strip().lower() == "true"
+        self.media_preupload_budget_s: float = float(os.getenv("MEDIA_PREUPLOAD_BUDGET_S", "6.0"))
+        self.media_cache_max_entries: int = int(os.getenv("MEDIA_CACHE_MAX_ENTRIES", "512"))
+        self.media_cache_ttl_days: int = int(os.getenv("MEDIA_CACHE_TTL_DAYS", "25"))
         
         # Langfuse Observability Configuration
         # WHY: Optional variables — app boots normally without them.

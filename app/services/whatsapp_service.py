@@ -7,9 +7,13 @@ Handles outgoing messages, media, and status updates (read receipts).
 to prevent Graph API rejections due to malformed payloads or length violations.
 """
 
+import asyncio
+import hashlib
 import logging
 import httpx
 import re
+import time
+from collections import OrderedDict
 from typing import Optional, Dict, Any
 from app.core.config import settings
 from app.core.utils import PhoneNormalizer
@@ -19,6 +23,18 @@ logger = logging.getLogger(__name__)
 # [BOT-BUILD-205] WhatsApp API limits
 MAX_TEXT_BODY_LENGTH = 4096
 MAX_IMAGE_CAPTION_LENGTH = 1024
+
+# [BOT-BUILD-MEDIA-PREUPLOAD-001] Límites del contrato de media de Meta.
+MAX_MEDIA_UPLOAD_BYTES = 5 * 1024 * 1024
+SUPPORTED_IMAGE_MIME_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
+_MEDIA_DOWNLOAD_TIMEOUT_S = 3.0
+_MEDIA_UPLOAD_TIMEOUT_S = 5.0
+_MEDIA_EXT_BY_MIME = {"image/jpeg": "image.jpg", "image/png": "image.png", "image/webp": "image.webp"}
+
+
+def _monotonic() -> float:
+    """Reloj inyectable del TTL de la caché de media IDs (tests)."""
+    return time.monotonic()
 
 class WhatsAppService:
     """
@@ -150,11 +166,111 @@ class WhatsAppService:
             logger.error(f"❌ Error marking message {msg_id} as read: {e}")
             return False
 
+    # ------------------------------------------------------------------
+    # [BOT-BUILD-MEDIA-PREUPLOAD-001] Pre-subida a la Media API de Meta
+    # ------------------------------------------------------------------
+    def _get_media_cache(self) -> "OrderedDict[str, tuple[str, float]]":
+        """Caché L1 por instancia (lazy: soporta instancias creadas vía __new__)."""
+        cache = getattr(self, "_media_cache_entries", None)
+        if cache is None:
+            cache = OrderedDict()
+            self._media_cache_entries = cache
+        return cache
+
+    def _cached_media_id(self, cache_key: str) -> Optional[str]:
+        cache = self._get_media_cache()
+        entry = cache.get(cache_key)
+        if not entry:
+            return None
+        media_id, expires_at = entry
+        if _monotonic() >= expires_at:
+            cache.pop(cache_key, None)
+            return None
+        cache.move_to_end(cache_key)
+        return media_id
+
+    def _store_media_id(self, cache_key: str, media_id: str) -> None:
+        cache = self._get_media_cache()
+        ttl_s = max(0, int(settings.media_cache_ttl_days)) * 86400
+        cache[cache_key] = (media_id, _monotonic() + ttl_s)
+        cache.move_to_end(cache_key)
+        max_entries = max(1, int(settings.media_cache_max_entries))
+        while len(cache) > max_entries:
+            cache.popitem(last=False)
+
+    async def _ensure_media_id(self, image_url: str, target_id: str) -> Optional[str]:
+        """
+        [BOT-BUILD-MEDIA-PREUPLOAD-001] Pre-sube la imagen a la Media API y
+        devuelve su media_id. None si el flag está apagado o cualquier paso
+        falla: el llamador degrada a image.link. Contrato: NUNCA lanza.
+        """
+        if not settings.media_preupload_enabled:
+            return None
+        token = getattr(self, "token", None)
+        if not token or not target_id:
+            return None
+        try:
+            return await asyncio.wait_for(
+                self._download_and_upload_media(image_url, target_id, token),
+                timeout=max(0.1, float(settings.media_preupload_budget_s)),
+            )
+        except asyncio.TimeoutError:
+            logger.warning("[MEDIA-PREUPLOAD] result=fallback reason=budget_timeout")
+            return None
+        except Exception as e:  # Contrato de degradación: jamás rompe el envío.
+            logger.warning(f"[MEDIA-PREUPLOAD] result=fallback reason={type(e).__name__}")
+            return None
+
+    async def _download_and_upload_media(self, image_url: str, target_id: str, token: str) -> Optional[str]:
+        async with httpx.AsyncClient(follow_redirects=True) as client:
+            download = await client.get(image_url, timeout=_MEDIA_DOWNLOAD_TIMEOUT_S)
+            download.raise_for_status()
+            content = download.content or b""
+            if not content:
+                raise ValueError("empty_media")
+            if len(content) > MAX_MEDIA_UPLOAD_BYTES:
+                raise ValueError("media_too_large")
+            mime = (download.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if mime not in SUPPORTED_IMAGE_MIME_TYPES:
+                raise ValueError("unsupported_mime")
+
+            cache_key = hashlib.sha256(f"{target_id}|".encode() + content).hexdigest()
+            cached = self._cached_media_id(cache_key)
+            if cached:
+                logger.info(f"[MEDIA-PREUPLOAD] result=hit bytes={len(content)} mime={mime}")
+                return cached
+
+            started = time.perf_counter()
+            upload_url = f"https://graph.facebook.com/{settings.whatsapp_api_version}/{target_id}/media"
+            upload = await client.post(
+                upload_url,
+                headers={"Authorization": f"Bearer {token}"},
+                data={"messaging_product": "whatsapp"},
+                files={"file": (_MEDIA_EXT_BY_MIME.get(mime, "image.bin"), content, mime)},
+                timeout=_MEDIA_UPLOAD_TIMEOUT_S,
+            )
+            if upload.status_code >= 400:
+                logger.error(
+                    f"❌ [MEDIA-PREUPLOAD] Media API ({upload.status_code}): {upload.text[:200]}"
+                )
+            upload.raise_for_status()
+            media_id = (upload.json() or {}).get("id")
+            if not media_id:
+                raise ValueError("missing_media_id")
+            self._store_media_id(cache_key, media_id)
+            logger.info(
+                f"[MEDIA-PREUPLOAD] result=upload bytes={len(content)} mime={mime} "
+                f"upload_ms={int((time.perf_counter() - started) * 1000)}"
+            )
+            return media_id
+
     async def send_image_message(self, to: str, image_url: str, caption: Optional[str] = None, phone_number_id: Optional[str] = None) -> Dict[str, Any]:
         """
-        Sends an image message via URL.
-        
+        Sends an image message.
+
         [BOT-BUILD-205] Added caption validation, sanitization, and truncation.
+        [BOT-BUILD-MEDIA-PREUPLOAD-001] Con MEDIA_PREUPLOAD_ENABLED intenta
+        enviar por media_id (image.id) y degrada a image.link si falla.
         """
         # 1. Normalización Atómica (Protocolo Meta)
         to = PhoneNormalizer.normalize(to).lstrip("+")
@@ -167,12 +283,13 @@ class WhatsAppService:
         
         target_id = phone_number_id or self.phone_number_id
         url = f"https://graph.facebook.com/{settings.whatsapp_api_version}/{target_id}/messages"
+        media_id = await self._ensure_media_id(image_url, target_id)
         payload = {
             "messaging_product": "whatsapp",
             "recipient_type": "individual",
             "to": to,
             "type": "image",
-            "image": {"link": image_url},
+            "image": {"id": media_id} if media_id else {"link": image_url},
         }
         
         if caption:
