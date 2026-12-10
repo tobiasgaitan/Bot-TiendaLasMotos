@@ -304,6 +304,92 @@ def test_mutation_missing_payload_order_logs_fails():
     assert "payload_order_gate_resolved" in errors
 
 
+# ── [BOT-BUILD-F5-PROBE-RESET-WAMID-012] Alcance explícito del check PASO1 ──
+RESET_WAMID = "wamid.RESET"
+
+
+def test_status_scope_check_replaces_legacy_name_explicitly():
+    checks = f5.verify(_green_evidence())["checks"]
+    assert "no_unknown_status_wamid_for_paso1" in checks
+    assert "no_unknown_status_wamid" not in checks
+
+
+def test_reset_wamid_accepted_statuses_do_not_affect_paso1_scope():
+    def mutate(ev):
+        ev["statuses"] += [
+            {"wamid": RESET_WAMID, "status": "sent", "timestamp": T0 - 1, "recipient": PHONE},
+            {"wamid": RESET_WAMID, "status": "delivered", "timestamp": T0 - 1, "recipient": PHONE},
+            {"wamid": RESET_WAMID, "status": "delivered", "timestamp": T0, "recipient": PHONE},
+            {"wamid": RESET_WAMID, "status": "read", "timestamp": T0 + 1, "recipient": PHONE},
+        ]
+
+    result = _mutated(mutate)
+    assert result["checks"]["no_unknown_status_wamid_for_paso1"] is True
+    assert result["verdict"] == "VERDE"
+
+
+def test_out_of_scope_unknown_wamid_is_documented_as_ignored():
+    def mutate(ev):
+        ev["statuses"].append(
+            {"wamid": "wamid.OTRO", "status": "delivered", "timestamp": T0 + 1, "recipient": PHONE}
+        )
+
+    result = _mutated(mutate)
+    assert result["checks"]["no_unknown_status_wamid_for_paso1"] is True
+    assert result["verdict"] == "VERDE"
+
+
+def test_paso1_unknown_status_is_rejected():
+    def mutate(ev):
+        ev["statuses"].append(
+            {"wamid": IMAGE_WAMID, "status": "estado_desconocido", "timestamp": T0 + 2, "recipient": PHONE}
+        )
+
+    result = _mutated(mutate)
+    assert result["checks"]["no_unknown_status_wamid_for_paso1"] is False
+    assert result["verdict"] == "ROJO"
+
+
+def test_scope_check_is_not_vacuous_without_paso1_statuses():
+    def mutate(ev):
+        ev["statuses"] = [
+            s for s in ev["statuses"]
+            if s.get("wamid") not in (IMAGE_WAMID, TEXT_WAMID)
+        ]
+
+    result = _mutated(mutate)
+    assert result["checks"]["no_unknown_status_wamid_for_paso1"] is False
+
+
+def test_image_failed_still_rejected():
+    def mutate(ev):
+        ev["statuses"].append(
+            {"wamid": IMAGE_WAMID, "status": "failed", "timestamp": T0 + 2, "recipient": PHONE}
+        )
+
+    result = _mutated(mutate)
+    assert result["verdict"] == "ROJO"
+    assert "no_failed_status" in result["errors"]
+
+
+def test_followup_failed_still_rejected():
+    def mutate(ev):
+        ev["statuses"].append(
+            {"wamid": TEXT_WAMID, "status": "failed", "timestamp": T0 + 5, "recipient": PHONE}
+        )
+
+    result = _mutated(mutate)
+    assert result["verdict"] == "ROJO"
+    assert "no_failed_status" in result["errors"]
+
+
+def test_payload_order_gate_failure_still_rejected_after_scope_change():
+    def mutate(ev):
+        ev["payload_order_logs"].append("[PAYLOAD-ORDER] gate_failed wamid=X action=send_followup")
+
+    assert "no_gate_failed" in _mutated(mutate)["errors"]
+
+
 def test_render_markdown_contains_verdict():
     report = {
         "run_id": "run-test",

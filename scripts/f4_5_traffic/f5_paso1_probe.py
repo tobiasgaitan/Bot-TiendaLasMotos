@@ -472,6 +472,11 @@ def verify(evidence: Dict[str, Any]) -> Dict[str, Any]:
     egress = evidence.get("egress") or {}
     caption_questions = re.findall(r"¿[^¿?\n]*\?", caption)
     final_question = caption_questions[-1] if caption_questions else ""
+    # [BOT-BUILD-F5-PROBE-RESET-WAMID-012] Eventos atribuidos a los payloads
+    # PASO 1. El universo excluye deliberadamente `/reset` y otros envíos.
+    paso1_status_events = [
+        e for e in statuses if e.get("wamid") in (image_wamid, followup_wamid)
+    ]
 
     checks = {
         "credit_exception_logged": bool(evidence.get("credit_exception_logged")),
@@ -538,10 +543,19 @@ def verify(evidence: Dict[str, Any]) -> Dict[str, Any]:
         ),
         "followup_has_paso4": "autorizas el tratamiento" in followup_norm,
         "turn_id_captured": bool(evidence.get("turn_ids")),
-        "no_unknown_status_wamid": all(
-            e.get("wamid") in (image_wamid, followup_wamid)
-            for e in statuses
-            if e.get("status") in ACK_ACCEPTED
+        # [BOT-BUILD-F5-PROBE-RESET-WAMID-012] Alcance explícito: este check
+        # valida SOLO el contrato PASO 1 (image_wamid + followup_wamid). Los
+        # acuses de `/reset` u otros mensajes out-of-scope de la ventana NO se
+        # juzgan aquí: `/reset` se envía antes del trigger y sus webhooks
+        # `sent`/`delivered` pueden llegar después de `trigger_started`.
+        # No es un check vacuamente verde: exige que todo status atribuido a
+        # los payloads PASO 1 tenga un estado Meta reconocido; una imagen o
+        # followup con estado desconocido lo roja. `failed` de image/followup
+        # sigue rechazado por `no_failed_status`.
+        "no_unknown_status_wamid_for_paso1": bool(paso1_status_events)
+        and all(
+            e.get("status") in (*ACK_ACCEPTED, "failed")
+            for e in paso1_status_events
         ),
     }
 
