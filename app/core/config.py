@@ -3,11 +3,65 @@ Application configuration using direct os.getenv for Cloud Run compatibility.
 Includes both WhatsApp and Google Cloud Platform configuration.
 """
 
+import math
 import os
 from typing import Optional
 from dotenv import load_dotenv
 
 # Note: load_dotenv() is now called inside Settings.__init__ to preserve GCP environment precedence
+
+
+def _env_float(
+    name: str,
+    default: float,
+    *,
+    min_value: float = 0.0,
+    max_value: float = 60.0,
+) -> float:
+    """
+    [BOT-BUILD-PASO1-CLOSING-FIX-001] Lee un float de entorno con fail-closed
+    a default: rechaza vacío, no numérico, inf/nan y valores fuera de rango
+    (un `inf` en un timeout/settle anularía el fail-open del gate).
+    """
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        print(f"⚠️ [CONFIG] {name} inválido ({raw!r}); usando default {default:g}")
+        return default
+    if not math.isfinite(value) or value < min_value or value > max_value:
+        print(
+            f"⚠️ [CONFIG] {name} no finito o fuera de rango ({raw!r}); "
+            f"usando default {default:g}"
+        )
+        return default
+    return value
+
+
+def _env_int(
+    name: str,
+    default: int,
+    *,
+    min_value: int = 1,
+    max_value: int = 10_000,
+) -> int:
+    """[BOT-BUILD-PASO1-CLOSING-FIX-001] Int de entorno acotado con default seguro."""
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        print(f"⚠️ [CONFIG] {name} inválido ({raw!r}); usando default {default}")
+        return default
+    if value < min_value or value > max_value:
+        print(
+            f"⚠️ [CONFIG] {name} fuera de rango ({raw!r}); usando default {default}"
+        )
+        return default
+    return value
 
 
 class Settings:
@@ -93,18 +147,31 @@ class Settings:
         # activa por env var en Beta para medir p99 y se voltea el default
         # solo tras certificación. Apagarlo restaura image.link.
         self.media_preupload_enabled: bool = os.getenv("MEDIA_PREUPLOAD_ENABLED", "false").strip().lower() == "true"
-        self.media_preupload_budget_s: float = float(os.getenv("MEDIA_PREUPLOAD_BUDGET_S", "6.0"))
-        self.media_cache_max_entries: int = int(os.getenv("MEDIA_CACHE_MAX_ENTRIES", "512"))
-        self.media_cache_ttl_days: int = int(os.getenv("MEDIA_CACHE_TTL_DAYS", "25"))
+        self.media_preupload_budget_s: float = _env_float(
+            "MEDIA_PREUPLOAD_BUDGET_S", 6.0, min_value=0.1, max_value=60.0
+        )
+        self.media_cache_max_entries: int = _env_int(
+            "MEDIA_CACHE_MAX_ENTRIES", 512, min_value=1, max_value=10_000
+        )
+        # Meta expira los media IDs a los 30 días: el TTL de caché nunca los excede.
+        self.media_cache_ttl_days: int = _env_int(
+            "MEDIA_CACHE_TTL_DAYS", 25, min_value=0, max_value=30
+        )
 
         # [BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001] Gate por acuse del wamid de la
         # imagen PASO 1 antes del followup PASO 3/4. Kill switch: false restaura
         # el delay fijo de 103B. Timeout conservador (12s) para el primer
         # rollout: F3-1 lo ajusta a 6s tras medir el p99 real en Beta.
         self.payload_order_gate_enabled: bool = os.getenv("PAYLOAD_ORDER_GATE_ENABLED", "true").strip().lower() == "true"
-        self.payload_order_gate_timeout_s: float = float(os.getenv("PAYLOAD_ORDER_GATE_TIMEOUT_S", "12.0"))
-        self.payload_order_gate_poll_interval_s: float = float(os.getenv("PAYLOAD_ORDER_GATE_POLL_INTERVAL_S", "0.5"))
-        self.payload_order_gate_settle_s: float = float(os.getenv("PAYLOAD_ORDER_GATE_SETTLE_S", "1.0"))
+        self.payload_order_gate_timeout_s: float = _env_float(
+            "PAYLOAD_ORDER_GATE_TIMEOUT_S", 12.0, min_value=0.0, max_value=60.0
+        )
+        self.payload_order_gate_poll_interval_s: float = _env_float(
+            "PAYLOAD_ORDER_GATE_POLL_INTERVAL_S", 0.5, min_value=0.05, max_value=10.0
+        )
+        self.payload_order_gate_settle_s: float = _env_float(
+            "PAYLOAD_ORDER_GATE_SETTLE_S", 1.0, min_value=0.0, max_value=10.0
+        )
         
         # Langfuse Observability Configuration
         # WHY: Optional variables — app boots normally without them.

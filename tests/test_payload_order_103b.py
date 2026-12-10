@@ -47,7 +47,7 @@ PASO1 = (
     "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos.\n"
     "Ficha Tecnica: VICTORY NEW LIFE\n"
     "💰 Precio: $8.329.000\n"
-    "¿Con quién tengo el gusto?"
+    "¿Te interesa esta moto?"
 )
 PASO34 = (
     "Si te interesa a crédito con la inicial de $832.900, las cuotas a 24 meses "

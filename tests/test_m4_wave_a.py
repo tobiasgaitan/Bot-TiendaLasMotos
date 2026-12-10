@@ -535,7 +535,7 @@ async def test_pin_014_e2e_reset_then_category_credit_stays_phase_1_with_recomme
         "¡Hola! Qué gusto saludarte. Para uso doble propósito te recomiendo la "
         f"{MOTO_VICTORY} por $8.500.000. ![{MOTO_VICTORY}]({MOTO_URL})\n\n"
         "Ficha Tecnica: Motor doble propósito, perfecto para ciudad y campo. "
-        "¿con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     scripted_responses = [
         _make_fc_response("search_catalog", {"query": "doble propósito"}),

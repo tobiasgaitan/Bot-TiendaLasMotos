@@ -9,6 +9,7 @@ import json
 import logging
 import httpx
 import asyncio
+import math
 import re
 import hmac
 import hashlib
@@ -1993,13 +1994,20 @@ def _payload_order_delay_s() -> float:
     if raw is None:
         return PAYLOAD_ORDER_DELAY_DEFAULT_S
     try:
-        return max(0.0, float(str(raw).strip()))
+        delay = float(str(raw).strip())
     except (TypeError, ValueError):
         logger.warning(
             f"[PAYLOAD-ORDER] PAYLOAD_ORDER_DELAY_S inválido ({raw!r}); "
             f"usando default {PAYLOAD_ORDER_DELAY_DEFAULT_S:g}s"
         )
         return PAYLOAD_ORDER_DELAY_DEFAULT_S
+    if not math.isfinite(delay):
+        logger.warning(
+            f"[PAYLOAD-ORDER] PAYLOAD_ORDER_DELAY_S no finito ({raw!r}); "
+            f"usando default {PAYLOAD_ORDER_DELAY_DEFAULT_S:g}s"
+        )
+        return PAYLOAD_ORDER_DELAY_DEFAULT_S
+    return max(0.0, delay)
 
 
 async def _apply_payload_order_delay() -> float:
@@ -2060,8 +2068,14 @@ async def _apply_ack_settle() -> float:
     mismo segundo, el orden visual es ambiguo. Retorna el settle aplicado.
     """
     settle = max(0.0, float(settings.payload_order_gate_settle_s))
-    if settle > 0:
-        await asyncio.sleep(settle)
+    if settle <= 0:
+        return 0.0
+    try:
+        await asyncio.wait_for(asyncio.sleep(settle), timeout=settle + 1.0)
+    except asyncio.TimeoutError:
+        logger.warning(
+            "[PAYLOAD-ORDER] settle timeout; enviando followup fail-open"
+        )
     return settle
 
 
@@ -2085,25 +2099,34 @@ async def _send_habeas_followup(
     if prospect_data and isinstance(prospect_data, dict):
         followup = str(prospect_data.pop("_habeas_followup", "") or "")
     if not followup:
+        logger.warning("[PAYLOAD-ORDER] followup_skipped reason=empty_followup")
         return False
 
-    if settings.payload_order_gate_enabled and image_wamid:
+    # El wamid debe ser un id real: _send_whatsapp_image preserva `True` como
+    # sentinel histórico de éxito sin wamid y no debe tratarse como acuse.
+    wamid = (
+        image_wamid
+        if isinstance(image_wamid, str) and image_wamid.strip()
+        else None
+    )
+
+    if settings.payload_order_gate_enabled and wamid:
         started = time.monotonic()
-        outcome = await _await_paso1_image_ack(image_wamid)
+        outcome = await _await_paso1_image_ack(wamid)
         waited_ms = int((time.monotonic() - started) * 1000)
         logger.info(
-            f"[PAYLOAD-ORDER] gate_resolved wamid={image_wamid} "
+            f"[PAYLOAD-ORDER] gate_resolved wamid={wamid} "
             f"status={outcome} waited_ms={waited_ms}"
         )
         if outcome in ("sent", "delivered", "read"):
             await _apply_ack_settle()
         elif outcome == "failed":
             logger.warning(
-                f"[PAYLOAD-ORDER] gate_failed wamid={image_wamid} action=send_followup"
+                f"[PAYLOAD-ORDER] gate_failed wamid={wamid} action=send_followup"
             )
         elif outcome == "timeout":
             logger.error(
-                f"[PAYLOAD-ORDER] gate_timeout wamid={image_wamid} "
+                f"[PAYLOAD-ORDER] gate_timeout wamid={wamid} "
                 f"waited_ms={waited_ms} action=fail_open"
             )
         else:
@@ -2111,9 +2134,15 @@ async def _send_habeas_followup(
     else:
         await _apply_payload_order_delay()
 
-    await _send_whatsapp_message(
+    dispatched = await _send_whatsapp_message(
         user_phone, followup, phone_number_id=phone_number_id
     )
+    if dispatched:
+        logger.info(f"[PAYLOAD-ORDER] followup_dispatched wamid={wamid or 'none'}")
+    else:
+        logger.error(
+            f"[PAYLOAD-ORDER] followup_dispatch_failed wamid={wamid or 'none'}"
+        )
     if memory_service_module.memory_service:
         await memory_service_module.memory_service.save_message(
             user_phone, "model", followup
@@ -3690,6 +3719,58 @@ async def _send_whatsapp_message(
         logger.exception(f"❌ Error Genérico: El mensaje se persistirá en Firestore pero falló la entrega a Meta. Detalle: {e}")
         return False
 
+# [BOT-BUILD-PASO1-CLOSING-FIX-001] Cierre de identidad que el LLM inyecta en
+# captions de PASO 1 (la identidad pertenece al PASO 5, no al enganche).
+_PASO1_IDENTITY_CLOSING_RE = re.compile(
+    r"¿?\s*con\s+qui[eé]n\s+tengo\s+el\s+gusto\s*\??", re.IGNORECASE
+)
+_PASO1_LEAD_IN_BEFORE_QUESTION_RE = re.compile(
+    r"(?:para\s+poder\s+asesorarte\s+mejor|para\s+asesorarte\s+mejor)"
+    r"\s*[,:;.\-]?\s*(?=¿?\s*(?:te\s+interesa\s+esta\s+moto|"
+    r"con\s+qui[eé]n\s+tengo\s+el\s+gusto))",
+    re.IGNORECASE,
+)
+
+
+def _restore_paso1_closing_question(caption: str) -> str:
+    """
+    [BOT-BUILD-PASO1-CLOSING-FIX-001] Sanea el cierre de un caption PASO 1
+    generado por el LLM: sustituye EN SU SITIO la pregunta de identidad
+    (PASO 5) por la pregunta de cierre canónica.
+
+    Contrato conservador: no añade ni elimina líneas, no toca captions sin
+    pregunta de identidad y solo actúa sobre captions con forma PASO 1
+    (Ficha Tecnica + precio $). El resto permanece byte-idéntico.
+    """
+    if not caption:
+        return caption
+    if not _caption_has_price(caption) or not re.search(
+        r"ficha\s*t[eé]cnica", caption, re.IGNORECASE
+    ):
+        return caption
+    if not _PASO1_IDENTITY_CLOSING_RE.search(caption):
+        return caption
+
+    from app.services.paso1_presentation import PASO1_CLOSING_QUESTION
+
+    canonical_present = PASO1_CLOSING_QUESTION.lower() in caption.lower()
+    out_lines = []
+    for line in caption.split("\n"):
+        if _PASO1_IDENTITY_CLOSING_RE.search(line):
+            line = _PASO1_LEAD_IN_BEFORE_QUESTION_RE.sub("", line)
+            if canonical_present:
+                line = _PASO1_IDENTITY_CLOSING_RE.sub("", line)
+            else:
+                line = _PASO1_IDENTITY_CLOSING_RE.sub(
+                    PASO1_CLOSING_QUESTION, line, count=1
+                )
+                line = _PASO1_IDENTITY_CLOSING_RE.sub("", line)
+                canonical_present = True
+            line = line.rstrip(" ,;:.-")
+        out_lines.append(line)
+    return "\n".join(out_lines).strip()
+
+
 async def _send_whatsapp_image(
     to_phone: str,
     image_url: str,
@@ -3715,6 +3796,8 @@ async def _send_whatsapp_image(
     # sustituto en el SSOT del catálogo, se degrada a texto plano: la imagen
     # alucinada JAMÁS se despacha a Meta.
     safe_image_url, _img_lock_report = egress_guard.enforce_image_url(image_url)
+    if caption:
+        caption = _restore_paso1_closing_question(caption)
     if not safe_image_url:
         logger.error(
             f"🚨 [URL-LOCK] Imagen no canónica rechazada sin sustituto; "

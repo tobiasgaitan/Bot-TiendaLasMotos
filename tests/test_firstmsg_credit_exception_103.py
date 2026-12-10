@@ -46,7 +46,7 @@ PASO1_TEXT = (
     f"Ficha Tecnica: {MOTO}\n"
     f"💰 Precio: {PRICE}\n"
     f"![{MOTO}]({IMAGE})\n"
-    "¿Con quién tengo el gusto?"
+    "¿Te interesa esta moto?"
 )
 
 
@@ -241,7 +241,7 @@ async def test_7_interrupt_contains_canonical_paso1_and_paso3_4():
     assert "Ficha Tecnica" in paso1
     assert "$8.329.000" in paso1
     assert IMAGE in paso1
-    assert "¿Con quién tengo el gusto?" in paso1
+    assert "¿Te interesa esta moto?" in paso1
     assert "cuotas a 24 meses" in followup
     assert "politica-de-privacidad" in followup
 
@@ -316,7 +316,7 @@ async def test_11_replay_incident_first_message_no_fallback():
     assert "Ficha Tecnica: VICTORY NEW LIFE" in rendered
     assert "$8.329.000" in rendered
     assert IMAGE in rendered
-    assert "¿Con quién tengo el gusto?" in rendered
+    assert "¿Te interesa esta moto?" in rendered
     assert "cuotas a 24 meses" in rendered
     assert "politica-de-privacidad" in rendered
 

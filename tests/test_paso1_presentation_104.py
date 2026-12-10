@@ -43,7 +43,7 @@ PASO1_TEXT = (
     f"Ficha Tecnica: {MOTO}\n"
     f"💰 Precio: {PRICE}\n"
     f"{IMAGE}\n"
-    "¿Con quién tengo el gusto?"
+    "¿Te interesa esta moto?"
 )
 
 BLIND_TEXT = (

@@ -191,8 +191,8 @@ class TestLengthCoercion:
         assert question in out
 
     def test_question_alone_within_budget(self):
-        out = guard.enforce_length("¿Con quién tengo el gusto?")
-        assert out == "¿Con quién tengo el gusto?"
+        out = guard.enforce_length("¿Te interesa esta moto?")
+        assert out == "¿Te interesa esta moto?"
 
     def test_newline_collapse_before_counting(self):
         text = "L1\n\n\n\nL2"

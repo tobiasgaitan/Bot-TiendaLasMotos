@@ -22,6 +22,12 @@ from __future__ import annotations
 
 from typing import List
 
+# [BOT-BUILD-PASO1-CLOSING-FIX-001] Cierre canónico del PASO 1: pregunta
+# genérica sobre la moto, NUNCA de identidad (la identidad pertenece al PASO 5).
+# Única fuente del literal; el choke point de egreso sanea captions del LLM
+# contra esta constante.
+PASO1_CLOSING_QUESTION = "¿Te interesa esta moto?"
+
 
 def build_canonical_paso1_caption(
     top_name: str = "",
@@ -41,5 +47,5 @@ def build_canonical_paso1_caption(
         parts.append(f"💰 Precio: {top_price}")
     if top_image:
         parts.append(f"![{top_name}]({top_image})")
-    parts.append("¿Con quién tengo el gusto?")
+    parts.append(PASO1_CLOSING_QUESTION)
     return "\n".join(parts)

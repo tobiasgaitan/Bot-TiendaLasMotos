@@ -57,7 +57,7 @@ def test_p1_m1_lineas_happy_path_credito():
         "Ficha Tecnica: TVS RAIDER 125\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
         f"![TVS RAIDER 125]({IMG_URL})\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     caption, images = _pipeline_replica(text)
     assert images == [IMG_URL]
@@ -69,7 +69,7 @@ def test_p1_m1_lineas_happy_path_credito():
     assert "Ficha Tecnica: TVS RAIDER 125" in out
     assert "💰 Precio: $6.790.000" in out
     assert re.search(r"\$\d+", out)
-    assert "¿Con quién tengo el gusto?" in out
+    assert "¿Te interesa esta moto?" in out
     assert IMG_URL not in out  # la imagen viaja como payload, no markdown
 
 
@@ -92,7 +92,7 @@ def test_p2_m2_chars_ficha_larga():
         f"{ficha_larga}\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
         f"![TVS RAIDER 125]({IMG_URL})\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     caption, _ = _pipeline_replica(text)
     assert len(caption) > 350, "precondición: caption debe exceder 350 chars"
@@ -102,7 +102,7 @@ def test_p2_m2_chars_ficha_larga():
     assert len(out.splitlines()) <= 4, f"Excede 4 líneas: {out!r}"
     assert len(out) <= 350, f"Excede 350 chars: {len(out)}"
     assert re.search(r"\$\d+", out), f"precio decapitado: {out!r}"
-    assert "¿Con quién tengo el gusto?" in out
+    assert "¿Te interesa esta moto?" in out
 
 
 # ──────────────── P3/P4-T0-BYTE-IDENTICO ────────────────
@@ -117,7 +117,7 @@ def test_p3_t0_byte_identico_salvage_028():
         "Ficha Tecnica: Victory MRX 125\n"
         "💰 Precio: $5.000.000\n"
         f"![Victory MRX 125]({IMG_URL})\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     out = _coerce_caption_price_lock(caption, turn_id="P3")
     expected = egress_guard.enforce_length(caption)
@@ -147,7 +147,7 @@ def test_p5_t0_sin_precio_byte_identico():
     """Sin $ en el caption el wrapper no debe alterar nada."""
     caption = (
         "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     out = _coerce_caption_price_lock(caption, turn_id="P5")
     assert out == egress_guard.enforce_length(caption)
@@ -166,7 +166,7 @@ async def test_p6_integration_send_image_z3():
         "¡Claro que tenemos crédito! Te presento la ⭐ TOP RESULT:\n"
         "Ficha Tecnica: TVS RAIDER 125\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     meta_sender = AsyncMock()
     await _send_whatsapp_image(
@@ -215,7 +215,7 @@ async def test_p7_needs_inject_z2_double_coercion(monkeypatch):
         "¡Claro que tenemos crédito! Te presento la ⭐ TOP RESULT:\n"
         "Ficha Tecnica: TVS RAIDER 125\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
-        "¿Con quién tengo el gusto?"  # sin Markdown image -> trigger missing_or_stripped
+        "¿Te interesa esta moto?"  # sin Markdown image -> trigger missing_or_stripped
     )
     prospect_data = {
         "_catalog_top_name": "TVS RAIDER 125",
@@ -237,7 +237,7 @@ async def test_p7_needs_inject_z2_double_coercion(monkeypatch):
     assert re.search(r"\$\d+", sent_caption), f"caption Z2 sin precio: {sent_caption!r}"
     assert len(sent_caption.splitlines()) <= 4
     assert len(sent_caption) <= 350
-    assert "¿Con quién tengo el gusto?" in sent_caption
+    assert "¿Te interesa esta moto?" in sent_caption
 
 
 # ──────────────── P8-T3-RESIDUAL ────────────────
@@ -252,7 +252,7 @@ def test_p8_t3_residual_logs_forensic(caplog):
         "Línea de contexto adicional número dos\n"
         "Línea de contexto adicional número tres\n"
         "$6.790.000 es el precio de la moto\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     with caplog.at_level(logging.WARNING):
         out = _coerce_caption_price_lock(caption, turn_id="P8")
@@ -275,7 +275,7 @@ async def test_p9_turn_id_propagation_to_price_lock_log(caplog):
         "¡Claro que tenemos crédito! Te presento la ⭐ TOP RESULT:\n"
         "Ficha Tecnica: TVS RAIDER 125\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     meta_sender = AsyncMock()
     with caplog.at_level(logging.INFO):
@@ -306,7 +306,7 @@ def test_p10_merge_anchor_ignores_bare_dollar_decoy():
         "Ficha Tecnica: TVS RAIDER 125\n"
         "Cuotas desde $200.000 con crédito directo\n"
         "Precio final: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     out = _coerce_caption_price_lock(caption, turn_id="P10")
 
@@ -314,7 +314,7 @@ def test_p10_merge_anchor_ignores_bare_dollar_decoy():
     assert "$200.000" not in out, f"decoy pegado a la ficha: {out!r}"
     assert len(out.splitlines()) <= 4, f"excede 4 líneas: {out!r}"
     assert len(out) <= 350, f"excede 350 chars: {len(out)}"
-    assert "¿Con quién tengo el gusto?" in out
+    assert "¿Te interesa esta moto?" in out
 
 
 # ──────────────── P11-H3-PROSA-UNICA (R1.4 anti-decoy) ────────────────
@@ -330,7 +330,7 @@ def test_p11_h3_prosa_unica_linea_dollar():
         "¡Claro que tenemos crédito directo! 🏍️\n"
         "Ficha Tecnica: VICTORY NEW LIFE 125\n"
         "La NEW LIFE 125 es perfecta para la ciudad y arranca en $7.690.000 lista para financiar.\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     out = _coerce_caption_price_lock(caption, turn_id="P11")
 
@@ -338,7 +338,7 @@ def test_p11_h3_prosa_unica_linea_dollar():
     assert len(out) <= 350, f"excede 350 chars: {len(out)}"
     assert "Ficha Tecnica: VICTORY NEW LIFE 125" in out
     assert re.search(r"\$\d+", out), f"precio perdido: {out!r}"
-    assert "¿Con quién tengo el gusto?" in out
+    assert "¿Te interesa esta moto?" in out
 
 
 # ──────────────── P12-H2-FICHA-EMBEBIDA (R2 split) ────────────────
@@ -360,7 +360,7 @@ def test_p12_h2_ficha_parrafo_con_precio_embebido():
         "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
         "¡Claro que tenemos crédito directo, estrenarla es muy fácil! 🏍️\n"
         f"{ficha_larga}\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     out = _coerce_caption_price_lock(caption, turn_id="P12")
 
@@ -368,7 +368,7 @@ def test_p12_h2_ficha_parrafo_con_precio_embebido():
     assert len(out) <= 350, f"excede 350 chars: {len(out)}"
     assert "Ficha Tecnica: VICTORY NEW LIFE 125" in out
     assert re.search(r"\$7[\.,]?690[\.,]?000", out), f"precio perdido: {out!r}"
-    assert "¿Con quién tengo el gusto?" in out
+    assert "¿Te interesa esta moto?" in out
 
 
 def test_p12b_h2_ficha_degenerate_model_cond2():
@@ -379,7 +379,7 @@ def test_p12b_h2_ficha_degenerate_model_cond2():
     caption = (
         "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
         "Ficha Tecnica: — disponible por $7.690.000 (incluye SOAT, Matrícula, y tramites)\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     out = _coerce_caption_price_lock(caption, turn_id="P12b")
 
@@ -403,7 +403,7 @@ def test_p13_multi_dollar_ambiguous_stays_t3(caplog):
         "Te doy toda la info de financiación\n"
         "Cuotas desde $200.000 con crédito directo\n"
         "Seguro todo riesgo $350.000 anual\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     with caplog.at_level(logging.WARNING):
         out = _coerce_caption_price_lock(caption, turn_id="P13")
@@ -428,7 +428,7 @@ def test_p15_precios_plural_keyword_multi_dollar():
         "Te doy toda la info de financiación\n"
         "Cuotas desde $200.000 con crédito directo\n"
         "Precios especiales: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     out = _coerce_caption_price_lock(caption, turn_id="P15")
 
@@ -436,7 +436,7 @@ def test_p15_precios_plural_keyword_multi_dollar():
     assert "$200.000" not in out, f"decoy pegado: {out!r}"
     assert len(out.splitlines()) <= 4, f"excede 4 líneas: {out!r}"
     assert len(out) <= 350, f"excede 350 chars: {len(out)}"
-    assert "¿Con quién tengo el gusto?" in out
+    assert "¿Te interesa esta moto?" in out
 
 
 # ──────────────── P16-FICHA-TEXT-FIRST + nits (Finding 2 hardener) ────────────────
@@ -460,7 +460,7 @@ def test_p16_ficha_text_first_cond2_plus_nits():
         "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
         "¡Claro que tenemos crédito directo, estrenarla es muy fácil! 🏍️\n"
         f"{ficha_text_first}\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     assert len(caption) > 350, "precondición: caption debe exceder 350 chars"
 
@@ -484,13 +484,13 @@ def test_p16_ficha_text_first_cond2_plus_nits():
     "caption,expect_price_survives,expect_byte_identical,expected_reason",
     [
         # T0 byte-identico (cabe en 4 líneas, $ sobrevive sin intervención)
-        ("Ficha Tecnica: X\n💰 Precio: $1.000\n¿Con quién tengo el gusto?", True, True, None),
+        ("Ficha Tecnica: X\n💰 Precio: $1.000\n¿Te interesa esta moto?", True, True, None),
         # P1/P2-like: rescate activo (>$ línea se pierde, helper la salva)
-        ("Linea A\nLinea B\nFicha Tecnica: X\n💰 Precio: $1.000\n¿Con quién tengo el gusto?", True, False, None),
+        ("Linea A\nLinea B\nFicha Tecnica: X\n💰 Precio: $1.000\n¿Te interesa esta moto?", True, False, None),
         # P5: sin precio, T0 byte-identico
-        ("Linea A\n¿Con quién tengo el gusto?", False, True, None),
+        ("Linea A\n¿Te interesa esta moto?", False, True, None),
         # COND-1: $ único SIN Ficha, fuera de ventana → T3 (R1.4 no dispara sin f_idx)
-        ("Linea A\nLinea B\nLinea C\n$1.000 es el valor\n¿Con quién tengo el gusto?", False, True, "no_ficha_line"),
+        ("Linea A\nLinea B\nLinea C\n$1.000 es el valor\n¿Te interesa esta moto?", False, True, "no_ficha_line"),
     ],
 )
 def test_p14_regression_guard_invariants(
@@ -531,7 +531,7 @@ def test_p17_live_repro_383_254_rescue_preserves_price(caplog):
         "Te doy toda la info de financiación para que armes el plan perfecto.\n"
         f"{ficha_larga}\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     assert len(caption) >= 380, f"precondición longitud: {len(caption)}"
 
@@ -543,7 +543,7 @@ def test_p17_live_repro_383_254_rescue_preserves_price(caplog):
     assert len(out) <= 350, f"excede 350 chars: {len(out)}"
     assert re.search(r"\$6[\.,]?790[\.,]?000", out), f"precio perdido: {out!r}"
     assert "Ficha Tecnica: TVS RAIDER 125" in out
-    assert "¿Con quién tengo el gusto?" in out
+    assert "¿Te interesa esta moto?" in out
 
 
 def test_p18_t3_ficha_off_window(caplog):
@@ -559,7 +559,7 @@ def test_p18_t3_ficha_off_window(caplog):
         "Con este crédito las cuotas son muy cómodas y el proceso es 100% digital.\n"
         "Ficha Tecnica: VICTORY NEW LIFE 125 — ficha técnica completa\n"
         "💰 Precio: $7.690.000 (incluye SOAT, Matrícula, y tramites)\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     with caplog.at_level(logging.INFO):
         out = _coerce_caption_price_lock(caption, turn_id="P18")
@@ -569,7 +569,7 @@ def test_p18_t3_ficha_off_window(caplog):
     assert len(out) <= 350, f"excede 350 chars: {len(out)}"
     assert re.search(r"\$7[\.,]?690[\.,]?000", out), f"precio perdido: {out!r}"
     assert "Ficha Tecnica: VICTORY NEW LIFE 125" in out
-    assert "¿Con quién tengo el gusto?" in out
+    assert "¿Te interesa esta moto?" in out
 
 
 def test_p19_t3_char_truncation_rescue_keeps_full_amount(caplog):
@@ -592,7 +592,7 @@ def test_p19_t3_char_truncation_rescue_keeps_full_amount(caplog):
         "Además, el crédito incluye seguro de deuda y opción de refinanciación sin comisiones ocultas.\n"
         f"{ficha_larga}\n"
         "💰 Precio: $7.690.000 (incluye SOAT, Matrícula, y tramites)\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     with caplog.at_level(logging.INFO):
         out = _coerce_caption_price_lock(caption, turn_id="P19")
@@ -601,7 +601,7 @@ def test_p19_t3_char_truncation_rescue_keeps_full_amount(caplog):
     assert len(out.splitlines()) <= 4, f"excede 4 líneas: {out!r}"
     assert len(out) <= 350, f"excede 350 chars: {len(out)}"
     assert "💰 Precio: $7.690.000" in out, f"monto truncado: {out!r}"
-    assert "¿Con quién tengo el gusto?" in out
+    assert "¿Te interesa esta moto?" in out
 
 
 def test_p20_forensic_label_anchor_merged_but_truncated():
@@ -615,14 +615,14 @@ def test_p20_forensic_label_anchor_merged_but_truncated():
         "Te doy toda la info de financiación para que armes el plan perfecto.\n"
         "Ficha Tecnica: TVS RAIDER 125\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     no_merge_possible = (
         "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
         "Línea de contexto adicional\n"
         "Otra línea de contexto\n"
         "$6.790.000 es el precio de la moto\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
 
     assert _price_lock_failure_reason(merge_exists_but_truncated) == "anchor_merged_but_truncated"
@@ -639,12 +639,12 @@ def test_p21_no_regression_other_paths():
         "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos.\n"
         "Ficha Tecnica: Victory MRX 125\n"
         "💰 Precio: $5.000.000\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     assert _coerce_caption_price_lock(t0, turn_id="P21-T0") == egress_guard.enforce_length(t0)
 
     # Sin precio
-    no_price = "¡Hola! Soy Juan Pablo.\n¿Con quién tengo el gusto?"
+    no_price = "¡Hola! Soy Juan Pablo.\n¿Te interesa esta moto?"
     assert _coerce_caption_price_lock(no_price, turn_id="P21-NO$") == egress_guard.enforce_length(no_price)
 
     # T1/T2 exitoso (P1/P2-like)
@@ -654,13 +654,13 @@ def test_p21_no_regression_other_paths():
         "Ficha Tecnica: TVS RAIDER 125\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
         f"![TVS RAIDER 125]({IMG_URL})\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     caption_t1, _ = _pipeline_replica(t1)
     out_t1 = _coerce_caption_price_lock(caption_t1, turn_id="P21-T1")
     assert re.search(r"\$6[\.,]?790[\.,]?000", out_t1)
     assert "Ficha Tecnica: TVS RAIDER 125" in out_t1
-    assert "¿Con quién tengo el gusto?" in out_t1
+    assert "¿Te interesa esta moto?" in out_t1
 
     # T3-rescue no se dispara cuando no hay Ficha (preserva P8)
     no_ficha = (
@@ -668,7 +668,7 @@ def test_p21_no_regression_other_paths():
         "Línea de contexto adicional número dos\n"
         "Línea de contexto adicional número tres\n"
         "$6.790.000 es el precio de la moto\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     assert _coerce_caption_price_lock(no_ficha, turn_id="P21-NOFICHA") == egress_guard.enforce_length(no_ficha)
 
@@ -688,7 +688,7 @@ def test_p22_greeting_with_literal_price_prefix_excluded(caplog):
         "Con este crédito las cuotas son muy cómodas y el proceso es 100% digital.\n"
         "Ficha Tecnica: TVS RAIDER 125 — ficha técnica\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
-        "¿Con quién tengo el gusto?"
+        "¿Te interesa esta moto?"
     )
     with caplog.at_level(logging.INFO):
         out = _coerce_caption_price_lock(caption, turn_id="P22")
@@ -700,7 +700,7 @@ def test_p22_greeting_with_literal_price_prefix_excluded(caplog):
         f"línea de contenido descartada erróneamente: {out!r}"
     )
     assert re.search(r"\$6[\.,]?790[\.,]?000", out), f"precio perdido: {out!r}"
-    assert "¿Con quién tengo el gusto?" in out
+    assert "¿Te interesa esta moto?" in out
 
 
 # ──────────────── P23/P24 COMPETITOR-PIVOT (BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001) ────────────────

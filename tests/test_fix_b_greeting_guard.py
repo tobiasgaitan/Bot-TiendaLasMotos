@@ -86,7 +86,7 @@ class TestPromptLayerGuard:
         """Control: sin ocupacion (embudo temprano) la CRITICAL IDENTITY RULE se
         conserva VERBATIM — el saludo de primer contacto es legítimo."""
         cerebro, sent_payloads = _build_cerebro_with_scripted_chat([
-            _make_text_response("¡Hola! ¿Con quién tengo el gusto?"),
+            _make_text_response("¡Hola! ¿Te interesa esta moto?"),
         ])
         await cerebro.pensar_respuesta(
             texto="hola",
@@ -154,7 +154,7 @@ class TestCoercivePrefixSuppressor:
     async def test_end_to_end_greeting_kept_without_occupation(self):
         """Control: sin ocupacion el supresor NO actúa (saludo legítimo)."""
         cerebro, _ = _build_cerebro_with_scripted_chat([
-            _make_text_response("¡Hola! Qué gusto saludarte. ¿Con quién tengo el gusto?"),
+            _make_text_response("¡Hola! Qué gusto saludarte. ¿Te interesa esta moto?"),
         ])
         result = await cerebro.pensar_respuesta(
             texto="hola",

@@ -46,13 +46,13 @@ HAPPY_TEXT = (
     "Hola! Soy Juan Pablo, tu asesor de Auteco Las Motos. Que gusto!\n"
     "Para doble proposito te recomiendo la VICTORY MRX 125.\n"
     "![VICTORY MRX 125](https://img/mrx125.png)\n"
-    "Precio: $9.969.000. Ficha Tecnica: VICTORY MRX 125. Con quien tengo el gusto?"
+    "Precio: $9.969.000. Ficha Tecnica: VICTORY MRX 125. ¿Te interesa esta moto?"
 )
 
 NO_FICHA_TEXT = (
     "Hola, te recomiendo la VICTORY MRX 125.\n"
     "![VICTORY MRX 125](https://img/mrx125.png)\n"
-    "Precio: $9.969.000. Con quien tengo el gusto?"
+    "Precio: $9.969.000. ¿Te interesa esta moto?"
 )
 
 FALLBACK_MARKER = "Que pena! Tuve un inconveniente procesando esa busqueda"

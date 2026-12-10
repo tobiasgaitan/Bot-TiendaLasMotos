@@ -67,7 +67,7 @@ def test_p_028_p1_caption_4l_primer_contacto():
     assert "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos." in out
     assert "Ficha Tecnica: Victory MRX 125" in out
     assert "💰 Precio: $5.000.000" in out
-    assert "¿Con quién tengo el gusto?" in out
+    assert "¿Te interesa esta moto?" in out
     assert images == [FAKE_IMG]
 
 
@@ -92,7 +92,7 @@ def test_p_028_p2_caption_4l_nombre_presente():
     assert "¡Hola Mario! Soy Juan Pablo, asesor de Tienda Las Motos." in out
     assert "Ficha Tecnica: Victory MRX 125" in out
     assert "💰 Precio: $5.000.000" in out
-    assert "¿Con quién tengo el gusto?" in out
+    assert "¿Te interesa esta moto?" in out
 
 
 # ──────────────── P3-SALUDO-GENERICO ────────────────
@@ -135,7 +135,7 @@ def test_p_028_p4_joiner_fix3_parity():
     assert any("Ficha Tecnica:" in ln for ln in lines)
     assert any("💰 Precio:" in ln for ln in lines)
     assert any(f"![{TOP_NAME}]" in ln for ln in lines)
-    assert any("¿Con quién tengo el gusto?" in ln for ln in lines)
+    assert any("¿Te interesa esta moto?" in ln for ln in lines)
 
 
 # ──────────────── P5-ZSF-SINGLE-LINE ────────────────

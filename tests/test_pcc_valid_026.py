@@ -121,7 +121,7 @@ async def test_pcc_valid_026_p3_e2e_cumple(monkeypatch):
     assert "Ficha Tecnica:" in res
     assert "$" in res
     assert "Victory MRX 125" in res
-    assert "¿Con quién tengo el gusto?" not in str(res)  # model text, not salvage
+    assert "¿Te interesa esta moto?" not in str(res)  # model text, not salvage
 
 
 # ── P4 ───────────────────────────────────────────────────────────────────────
@@ -159,7 +159,7 @@ async def test_pcc_valid_026_p4_salvage_determinista(monkeypatch):
     assert "Ficha Tecnica:" in res
     assert "$" in res
     assert "Victory MRX 125" in res
-    assert "¿Con quién tengo el gusto?" in res
+    assert "¿Te interesa esta moto?" in res
     assert "¡Qué pena!" not in res
     assert "Soy Juan Pablo" in res
 
