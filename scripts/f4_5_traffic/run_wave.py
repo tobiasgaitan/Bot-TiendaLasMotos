@@ -607,7 +607,7 @@ async def run_f5_probe(
     run_dir = Path(args.results_dir) / run_id
 
     reset_turn = {"type": "text", "text": "/reset"}
-    trigger_turn = {"type": "text", "text": "Hola, quiero una moto a crédito"}
+    trigger_turn = {"type": "text", "text": scenario["turns"][1]["text"]}
     iterations: List[Dict[str, Any]] = []
     started_at = now_iso()
 
