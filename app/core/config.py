@@ -96,6 +96,15 @@ class Settings:
         self.media_preupload_budget_s: float = float(os.getenv("MEDIA_PREUPLOAD_BUDGET_S", "6.0"))
         self.media_cache_max_entries: int = int(os.getenv("MEDIA_CACHE_MAX_ENTRIES", "512"))
         self.media_cache_ttl_days: int = int(os.getenv("MEDIA_CACHE_TTL_DAYS", "25"))
+
+        # [BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001] Gate por acuse del wamid de la
+        # imagen PASO 1 antes del followup PASO 3/4. Kill switch: false restaura
+        # el delay fijo de 103B. Timeout conservador (12s) para el primer
+        # rollout: F3-1 lo ajusta a 6s tras medir el p99 real en Beta.
+        self.payload_order_gate_enabled: bool = os.getenv("PAYLOAD_ORDER_GATE_ENABLED", "true").strip().lower() == "true"
+        self.payload_order_gate_timeout_s: float = float(os.getenv("PAYLOAD_ORDER_GATE_TIMEOUT_S", "12.0"))
+        self.payload_order_gate_poll_interval_s: float = float(os.getenv("PAYLOAD_ORDER_GATE_POLL_INTERVAL_S", "0.5"))
+        self.payload_order_gate_settle_s: float = float(os.getenv("PAYLOAD_ORDER_GATE_SETTLE_S", "1.0"))
         
         # Langfuse Observability Configuration
         # WHY: Optional variables — app boots normally without them.

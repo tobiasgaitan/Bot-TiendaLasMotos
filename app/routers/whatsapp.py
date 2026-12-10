@@ -673,6 +673,27 @@ async def _handle_statuses_background(status_data: Dict[str, Any]) -> None:
                 wamid=wamid,
                 errors=errors,
             )
+            # [BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001] Ledger por wamid para el
+            # gate de orden de payloads. Se escribe AUNQUE el prospecto haya
+            # sido purgado (update_whatsapp_status puede descartar el acuse).
+            try:
+                raw_ts = status_data.get("timestamp")
+                try:
+                    meta_timestamp = int(raw_ts) if raw_ts is not None else None
+                except (TypeError, ValueError):
+                    meta_timestamp = None
+                await memory_service_module.memory_service.record_delivery_event(
+                    wamid=wamid,
+                    phone=recipient_id,
+                    status=status_value,
+                    meta_timestamp=meta_timestamp,
+                    errors=errors,
+                )
+            except Exception as e:
+                logger.exception(
+                    f"❌ [STATUSES] No se pudo registrar el evento de entrega "
+                    f"wamid={wamid} status={status_value}: {e}"
+                )
         else:
             logger.warning("⚠️ [STATUSES] MemoryService no inicializado. Acuse no persistido.")
 
@@ -1108,7 +1129,7 @@ async def _handle_message_background_impl(
             # [BOT-BUILD-ETAPA3-WAVE05-FRAGMENT-TEXT-EGRESS-001] Delegación al egreso
             # consolidado (HANDOFF + PHASE_GATE + envío unificado BOT-125). La firma
             # exacta de _process_and_send_egress_message se preserva dentro (pin CH-5).
-            await _pipeline_egress(
+            image_wamid = await _pipeline_egress(
                 response_text,
                 meta_sender=meta_sender,
                 user_phone=user_phone,
@@ -1120,8 +1141,13 @@ async def _handle_message_background_impl(
             # [BOT-BUILD-FIRSTMSG-FALLBACK-103] El cortocircuito de Habeas
             # puede traer un segundo payload (PASO 3/4). Se envía después del
             # PASO 1 canónico, con el delay de orden percibido 103B.
+            # [BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001] Si hubo imagen, su wamid
+            # alimenta el gate de acuse; sin imagen se conserva el delay 103B.
             await _send_habeas_followup(
-                user_phone, prospect_data, phone_number_id=phone_number_id
+                user_phone,
+                prospect_data,
+                phone_number_id=phone_number_id,
+                image_wamid=image_wamid,
             )
 
     except Exception as e:
@@ -1995,21 +2021,96 @@ async def _apply_payload_order_delay() -> float:
     return delay
 
 
+async def _await_paso1_image_ack(image_wamid: str) -> str:
+    """
+    [BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001] Espera el acuse de Meta de la imagen
+    PASO 1 (sent/delivered/read) con deadline acotado.
+
+    Retorna sent|delivered|read|failed|timeout|error. Contrato fail-open: el
+    llamador envía el followup en TODOS los desenlaces.
+    """
+    ms = memory_service_module.memory_service
+    if not ms:
+        return "error"
+    timeout_s = max(0.0, float(settings.payload_order_gate_timeout_s))
+    poll_s = max(0.05, float(settings.payload_order_gate_poll_interval_s))
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            event = await ms.get_delivery_event(image_wamid)
+        except Exception as e:
+            logger.exception(
+                f"[PAYLOAD-ORDER] gate_error wamid={image_wamid} "
+                f"detail={type(e).__name__}"
+            )
+            return "error"
+        status = str((event or {}).get("status") or "")
+        if status in ("sent", "delivered", "read", "failed"):
+            return status
+        if time.monotonic() >= deadline:
+            return "timeout"
+        await asyncio.sleep(poll_s)
+
+
+async def _apply_ack_settle() -> float:
+    """
+    Separación mínima tras el acuse para evitar empate de timestamps.
+
+    Meta timestampa con granularidad de segundos: si imagen y texto caen en el
+    mismo segundo, el orden visual es ambiguo. Retorna el settle aplicado.
+    """
+    settle = max(0.0, float(settings.payload_order_gate_settle_s))
+    if settle > 0:
+        await asyncio.sleep(settle)
+    return settle
+
+
 async def _send_habeas_followup(
     user_phone: str,
     prospect_data: Optional[Dict[str, Any]],
     phone_number_id: Optional[str] = None,
+    *,
+    image_wamid: Optional[str] = None,
 ) -> bool:
     """
-    Envía el segundo payload (PASO 3/4) después del PASO 1, aplicando el delay
-    de orden percibido. Consume `_habeas_followup` del prospecto.
+    Envía el segundo payload (PASO 3/4) después del PASO 1. Consume
+    `_habeas_followup` del prospecto.
+
+    [BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001] Con wamid de la imagen y gate activo,
+    espera el acuse de Meta antes del followup (orden garantizado por
+    timestamp). Sin wamid, con el gate apagado o ante error del ledger, aplica
+    el delay fijo de 103B como fallback.
     """
     followup = ""
     if prospect_data and isinstance(prospect_data, dict):
         followup = str(prospect_data.pop("_habeas_followup", "") or "")
     if not followup:
         return False
-    await _apply_payload_order_delay()
+
+    if settings.payload_order_gate_enabled and image_wamid:
+        started = time.monotonic()
+        outcome = await _await_paso1_image_ack(image_wamid)
+        waited_ms = int((time.monotonic() - started) * 1000)
+        logger.info(
+            f"[PAYLOAD-ORDER] gate_resolved wamid={image_wamid} "
+            f"status={outcome} waited_ms={waited_ms}"
+        )
+        if outcome in ("sent", "delivered", "read"):
+            await _apply_ack_settle()
+        elif outcome == "failed":
+            logger.warning(
+                f"[PAYLOAD-ORDER] gate_failed wamid={image_wamid} action=send_followup"
+            )
+        elif outcome == "timeout":
+            logger.error(
+                f"[PAYLOAD-ORDER] gate_timeout wamid={image_wamid} "
+                f"waited_ms={waited_ms} action=fail_open"
+            )
+        else:
+            await _apply_payload_order_delay()
+    else:
+        await _apply_payload_order_delay()
+
     await _send_whatsapp_message(
         user_phone, followup, phone_number_id=phone_number_id
     )
@@ -2435,6 +2536,9 @@ async def _pipeline_egress(
     catalog = ctx.get("catalog") or catalog_service
     # [A1] Turn-level correlation identifier for forensic logs.
     turn_id = ctx.get("trace_id") or str(uuid.uuid4())
+    # [BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001] wamid de la última imagen
+    # despachada en el turno; se propaga al caller para el gate del followup.
+    image_wamid = None
 
     # [AUD-SCORE-PERSIST-001] Consume score marker once per turn.
     score_marker = None
@@ -2551,7 +2655,7 @@ async def _pipeline_egress(
                                 # Caption v6.3.1: "Mira esta [Moto]"
                                 caption = f"Mira esta {moto_name}\n\n{response_text}"
                                 logger.info(f"📸 Sending Phase-Gate dynamic image: {image_url} for {moto_name}")
-                                await _send_whatsapp_image(
+                                image_wamid = await _send_whatsapp_image(
                                     user_phone,
                                     image_url,
                                     caption=caption,
@@ -2579,7 +2683,7 @@ async def _pipeline_egress(
                                         )
                                     else:
                                         await memory_service_module.memory_service.save_message(user_phone, "model", response_text)
-                                return 
+                                return image_wamid
                     except Exception as e:
                         logger.exception(f"⚠️ Error injecting dynamic Phase-Gate image: {e}")
             else:
@@ -2655,7 +2759,7 @@ async def _pipeline_egress(
                     f"image_url={catalog_top_image} top_name={catalog_top_name} reason={inject_reason}"
                 )
                 assert catalog_top_image is not None, "[EGRESS-CANON] catalog_top_image must be set to inject"
-                await _send_whatsapp_image(
+                image_wamid = await _send_whatsapp_image(
                     user_phone,
                     catalog_top_image,
                     caption=caption,
@@ -2680,7 +2784,7 @@ async def _pipeline_egress(
                         await memory_service_module.memory_service.persist_credit_score_result(user_phone, score_marker, response_text)
                     else:
                         await memory_service_module.memory_service.save_message(user_phone, "model", response_text)
-                return
+                return image_wamid
             except Exception as e:
                 logger.exception(f"❌ [VISUAL-LOCK] Canonical image injection failed for {user_phone}: {e}")
 
@@ -2698,7 +2802,7 @@ async def _pipeline_egress(
         # [BOT-BUILD-PASO1-PRESENTATION-104] Recibo del PASO 1 en el egreso
         # unificado: se sella DESPUÉS del envío exitoso (imagen Markdown + precio
         # + moto canónica). Un fallo de envío no produce recibo falso.
-        await _process_and_send_egress_message(user_phone, response_text, phone_number_id=phone_number_id, **extra)
+        image_wamid = await _process_and_send_egress_message(user_phone, response_text, phone_number_id=phone_number_id, **extra)
 
         await _maybe_mark_paso1_delivered(
             user_phone,
@@ -2707,6 +2811,7 @@ async def _pipeline_egress(
             catalog=catalog,
             trace_id=turn_id,
         )
+        return image_wamid
 
 
 # ============================================================================
@@ -2739,6 +2844,9 @@ async def _process_and_send_egress_message(
             "preserve_competitor_pivot": True,
             "competitor_pivot_context": competitor_pivot_context,
         }
+    # [BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001] wamid de la imagen efectivamente
+    # despachada (para el gate de orden del followup). None si no hubo imagen.
+    image_wamid = None
     try:
         # --- [BOT-PLAN-HARDENING-EGRESS-FUNNEL-001] URL-Lock de entrada ---
         # Toda URL extraída/generada por el LLM se valida contra la whitelist
@@ -2781,7 +2889,7 @@ async def _process_and_send_egress_message(
                 caption = caption[:split_idx].strip()
             
             logger.info(f"📸 Strategy A (Caption): url={image_url}")
-            await _send_whatsapp_image(
+            image_wamid = await _send_whatsapp_image(
                 user_phone,
                 image_url,
                 caption=caption,
@@ -2811,6 +2919,8 @@ async def _process_and_send_egress_message(
                 )
             else:
                 await memory_service_module.memory_service.save_message(user_phone, "model", response_text)
+
+        return image_wamid
 
     except Exception as e:
         logger.error(

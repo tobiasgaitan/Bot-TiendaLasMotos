@@ -46,7 +46,7 @@ import asyncio
 import hashlib
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, Optional, List, Set, Union
 from google.cloud import firestore
 from google.api_core import exceptions as gcp_exceptions
@@ -67,6 +67,12 @@ _LATCH_TRUE_FIELDS = frozenset({"habeas_data_accepted", "habeas_data_accepted_se
 
 # CRM protected fields — the bot must NEVER overwrite these if they already exist
 _CRM_PROTECTED_FIELDS = frozenset({"approved_amount", "monthly_quota", "current_agent"})
+
+# [BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001] Ledger de acuses por wamid: rank para
+# no retrodegradar sent→delivered→read y TTL de la colección (política TTL de
+# Firestore sobre `expire_at`).
+_DELIVERY_EVENT_RANK = {"sent": 1, "delivered": 2, "read": 3}
+_DELIVERY_EVENT_TTL_DAYS = 7
 
 
 class _ContingencySnapshot:
@@ -1232,6 +1238,91 @@ class MemoryService:
             )
         except Exception as e:
             logger.exception(f"❌ [STATUSES] Error actualizando metadata.whatsapp para {phone_number}: {e}")
+
+    # ------------------------------------------------------------------
+    # [BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001] Ledger de acuses por wamid
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _delivery_event_doc_id(wamid: str) -> str:
+        """Doc ID seguro: el wamid base64 puede contener '/', inválido en Firestore."""
+        return hashlib.sha256(wamid.encode("utf-8")).hexdigest()
+
+    async def record_delivery_event(
+        self,
+        wamid: str,
+        phone: str,
+        status: str,
+        meta_timestamp: Optional[int] = None,
+        errors: Optional[List[dict]] = None,
+    ) -> None:
+        """
+        Persiste un acuse de Meta en `whatsapp_delivery_events/{sha256(wamid)}`.
+
+        WHY: el gate de orden de payloads necesita el acuse de la imagen PASO 1
+        aun cuando el prospecto haya sido purgado (por eso no vive en el CRM).
+        Guard de rank: sent < delivered < read; 'failed' siempre sobrescribe.
+        Idempotente vía set(merge=True). Los errores de infraestructura se
+        registran y NO se propagan (el acuse principal ya fue persistido).
+        """
+        if not wamid or not status:
+            return
+        try:
+            doc_ref = self._db.collection("whatsapp_delivery_events").document(
+                self._delivery_event_doc_id(wamid)
+            )
+            snap = await self._firestore_io(
+                doc_ref.get(), phone=phone, label="record_delivery_event.get"
+            )
+            current = snap.to_dict() if snap.exists else {}
+            current_status = str(current.get("status") or "")
+            incoming_rank = _DELIVERY_EVENT_RANK.get(status, 0)
+            current_rank = _DELIVERY_EVENT_RANK.get(current_status, 0)
+            if status != "failed" and current_rank > incoming_rank:
+                logger.info(
+                    f"🛡️ [DELIVERY-EVENTS] Acuse '{status}' ignorado para wamid={wamid}: "
+                    f"ya registrado '{current_status}' (no retrodegradar)."
+                )
+                return
+            payload: Dict[str, Any] = {
+                "wamid": wamid,
+                "phone": phone,
+                "status": status,
+                "meta_timestamp": meta_timestamp,
+                "received_at": firestore.SERVER_TIMESTAMP,
+                "expire_at": datetime.now(timezone.utc)
+                + timedelta(days=_DELIVERY_EVENT_TTL_DAYS),
+            }
+            if errors:
+                payload["errors"] = errors
+            if current_status and current_status != status:
+                payload["previous_status"] = current_status
+            await self._firestore_io(
+                doc_ref.set(payload, merge=True),
+                phone=phone,
+                label="record_delivery_event.set_merge",
+            )
+        except Exception as e:
+            logger.exception(
+                f"❌ [DELIVERY-EVENTS] No se pudo registrar el acuse wamid={wamid} "
+                f"status={status}: {e}"
+            )
+
+    async def get_delivery_event(
+        self, wamid: str, phone: str = ""
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Lee el ledger de acuses para `wamid`. None si aún no existe. Los errores
+        de infraestructura se propagan: el gate decide el fallback.
+        """
+        if not wamid:
+            return None
+        doc_ref = self._db.collection("whatsapp_delivery_events").document(
+            self._delivery_event_doc_id(wamid)
+        )
+        snap = await self._firestore_io(
+            doc_ref.get(), phone=phone, label="get_delivery_event.get"
+        )
+        return snap.to_dict() if snap.exists else None
 
     async def claim_webhook_idempotency(self, wamid: str, phone: str) -> bool:
         """
