@@ -32,7 +32,7 @@ import pytest
 from app.core.exceptions import HabeasDataBypassInterrupt
 from app.routers.whatsapp import _split_habeas_bypass
 from app.services import paso1_gate
-from app.services.ai_brain import CerebroIA
+from app.services.ai_brain import CerebroIA, Paso1CreditExceptionFollowupError
 from app.services.hybrid_llm_router import _response_shim_to_parts, _response_to_shim
 from app.services.llm_client_service import DualProviderChat, _build_openai_messages
 from app.services.paso1_presentation import build_canonical_paso1_caption
@@ -248,6 +248,10 @@ async def test_7_interrupt_contains_canonical_paso1_and_paso3_4():
 
 @pytest.mark.asyncio
 async def test_8_tool_loop_exhaustion_returns_canonical_caption():
+    # [BOT-BUILD-FOLLOWUP-PASO3-DETERMINISTIC-009] Intención original del pin
+    # preservada: agotamiento del tool-loop sin texto final. Se fuerza el fallo
+    # controlado del short-circuit (sin datos inventados) para ejercitar el
+    # camino LLM con `_paso1_credit_exception` aún armada.
     brain = _brain()
     prospect = _prospect()
 
@@ -255,7 +259,11 @@ async def test_8_tool_loop_exhaustion_returns_canonical_caption():
         # search_catalog repetido: consume los 3 turnos sin texto final.
         return _tool_response("search_catalog", {"query": MOTO})
 
-    with patch.object(brain, "_call_gemini_with_retry_async", side_effect=mock_gemini), \
+    with patch.object(
+        brain,
+        "_build_paso1_credit_exception_followup",
+        side_effect=Paso1CreditExceptionFollowupError("price_unavailable"),
+    ), patch.object(brain, "_call_gemini_with_retry_async", side_effect=mock_gemini), \
          patch("app.services.ai_brain.LANGFUSE_AVAILABLE", False), \
          patch("app.services.ai_brain.SDK_AVAILABLE", True):
         result = await brain.pensar_respuesta(
@@ -268,6 +276,36 @@ async def test_8_tool_loop_exhaustion_returns_canonical_caption():
     assert "Juan Pablo" in result
     assert "Ficha Tecnica" in result
     assert "$8.329.000" in result
+
+
+@pytest.mark.asyncio
+async def test_8b_credit_exception_short_circuits_before_tool_loop():
+    # [BOT-BUILD-FOLLOWUP-PASO3-DETERMINISTIC-009] Inversión explícita del pin
+    # 8: con la excepción armada, el backend emite PASO 1 + PASO 3/4 sin que el
+    # LLM decida invocar calculate_credit_score.
+    brain = _brain()
+    prospect = _prospect()
+
+    async def mock_gemini(*args, **kwargs):
+        raise AssertionError("El LLM no debe invocarse en el short-circuit 009")
+
+    with patch.object(brain, "_call_gemini_with_retry_async", side_effect=mock_gemini), \
+         patch("app.services.ai_brain.LANGFUSE_AVAILABLE", False), \
+         patch("app.services.ai_brain.SDK_AVAILABLE", True):
+        with pytest.raises(HabeasDataBypassInterrupt) as excinfo:
+            await brain.pensar_respuesta(
+                "Hola, quiero cotizar la Victory New Life a crédito",
+                prospect_data=prospect,
+                history=[],
+            )
+
+    assert len(excinfo.value.args) == 2
+    paso1, followup = str(excinfo.value.args[0]), str(excinfo.value.args[1])
+    assert "Ficha Tecnica" in paso1
+    assert "¿Te interesa esta moto?" in paso1
+    assert "cuotas a 24 meses" in followup
+    assert "politica-de-privacidad" in followup
+    assert prospect.get("_paso1_credit_exception") is True
 
 
 # ── Recibo ───────────────────────────────────────────────────────────────────
@@ -358,7 +396,14 @@ async def test_13_routing_hint_carries_credit_exception():
         captured["routing_hint"] = kwargs.get("routing_hint")
         return _tool_response("calculate_credit_score")
 
-    with patch.object(brain, "_call_gemini_with_retry_async", side_effect=mock_gemini), \
+    # [BOT-BUILD-FOLLOWUP-PASO3-DETERMINISTIC-009] El pin verifica el hint
+    # cuando el LLM SÍ se invoca: se fuerza un fallo controlado del
+    # short-circuit (sin datos inventados) para ejercitar ese camino.
+    with patch.object(
+        brain,
+        "_build_paso1_credit_exception_followup",
+        side_effect=Paso1CreditExceptionFollowupError("price_unavailable"),
+    ), patch.object(brain, "_call_gemini_with_retry_async", side_effect=mock_gemini), \
          patch("app.services.ai_brain.LANGFUSE_AVAILABLE", False), \
          patch("app.services.ai_brain.SDK_AVAILABLE", True):
         with pytest.raises(HabeasDataBypassInterrupt):
@@ -388,7 +433,13 @@ async def test_14_internal_credit_exception_flag_not_leaked_to_prompt():
         captured["prompts"].append(prompt)
         return _tool_response("calculate_credit_score")
 
-    with patch.object(brain, "_call_gemini_with_retry_async", side_effect=mock_gemini), \
+    # [BOT-BUILD-FOLLOWUP-PASO3-DETERMINISTIC-009] Igual que el pin 13: el
+    # contrato de no-fuga se ejerce en el camino donde el prompt se construye.
+    with patch.object(
+        brain,
+        "_build_paso1_credit_exception_followup",
+        side_effect=Paso1CreditExceptionFollowupError("price_unavailable"),
+    ), patch.object(brain, "_call_gemini_with_retry_async", side_effect=mock_gemini), \
          patch("app.services.ai_brain.LANGFUSE_AVAILABLE", False), \
          patch("app.services.ai_brain.SDK_AVAILABLE", True):
         with pytest.raises(HabeasDataBypassInterrupt):

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -106,10 +107,48 @@ def test_c5_sanitizer_leaves_non_paso1_byte_identical(caption):
     assert _restore_paso1_closing_question(caption) == caption
 
 
-def test_c6_sanitizer_does_not_add_lines_or_question():
-    """Sin identidad no se añade la canónica: cero cambios de longitud/coerción."""
-    caption = f"{PASO1_BODY}\n¿Quieres ver más información?"
-    assert _restore_paso1_closing_question(caption) == caption
+@pytest.mark.parametrize(
+    "other",
+    [
+        "¿Quieres ver más información?",
+        "¿Te gustaría que hagamos una simulación de cuotas?",
+        "¿Te interesa conocer más detalles?",
+    ],
+)
+def test_c6_replaces_any_final_question(other):
+    """[BOT-BUILD-F5-PROBE-DEBUG-006] Cualquier cierre final no canónico se sustituye."""
+    caption = f"{PASO1_BODY}\n{other}"
+    out = _restore_paso1_closing_question(caption)
+    assert out.splitlines()[-1] == PASO1_CLOSING_QUESTION
+
+
+def test_c11_only_final_question_is_normalized():
+    caption = f"{PASO1_BODY}\n¿Tienes otra moto en mente?\n¿Te gustaría ver cuotas?"
+    out = _restore_paso1_closing_question(caption)
+    assert "¿Tienes otra moto en mente?" in out
+    assert out.splitlines()[-1] == PASO1_CLOSING_QUESTION
+
+
+def test_c12_appends_canonical_when_no_question():
+    out = _restore_paso1_closing_question(PASO1_BODY)
+    assert out.endswith(PASO1_CLOSING_QUESTION)
+
+
+@pytest.mark.asyncio
+async def test_c13_send_whatsapp_image_normalizes_simulation_question():
+    sender = MagicMock()
+    sender.send_image_message = AsyncMock(
+        return_value={"messages": [{"id": "wamid.IMAGE"}]}
+    )
+    caption = f"{PASO1_BODY}\n¡Es una excelente opción para tu crédito! ¿Te gustaría que hagamos una simulación de cuotas?"
+
+    await _send_whatsapp_image(
+        PHONE, IMG, caption=caption, phone_number_id=PNID, meta_sender=sender
+    )
+
+    sent_caption = sender.send_image_message.call_args[0][2]
+    final_question = re.findall(r"¿[^¿?\n]*\?", sent_caption)[-1]
+    assert final_question == PASO1_CLOSING_QUESTION
 
 
 @pytest.mark.asyncio

@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import json
+import math
 import time
 import asyncio
 import random
@@ -51,6 +52,45 @@ _PASO1_GATE_MANDATE = (
     "El PASO 2 (cuota + Habeas Data) se ejecutará en el siguiente turno, cuando el "
     "usuario responda al PASO 1."
 )
+
+# [BOT-BUILD-FOLLOWUP-PASO3-DETERMINISTIC-009] PASO 4 verbatim: script de
+# autorización Habeas Data. Única fuente del literal para el short-circuit y
+# para las ramas ciegas existentes; el texto no se parafrasea.
+_PASO4_HABEAS_SCRIPT = (
+    "Para hacer el estudio formal de tu crédito y darte las opciones de financiación, "
+    "¿me autorizas el tratamiento de tus datos personales de acuerdo con nuestra política de privacidad? "
+    "(Política: https://tiendalasmotos.com/politica-de-privacidad). Solo confírmame con un 'Sí' o con un emoji de pulgar arriba (👍)."
+)
+
+# [BOT-BUILD-FOLLOWUP-PASO3-DETERMINISTIC-009] Capa reforzante: mandato de
+# prompt cuando el short-circuit determinista no disparó. No sustituye la
+# garantía backend ni autoriza inventar cuota. No reutiliza
+# `_PASO1_GATE_MANDATE` (ese mandato pertenece a la rama sin recibo y prohíbe
+# cotizar, contrato opuesto a la excepción de crédito).
+_PASO1_CREDIT_EXCEPTION_MANDATE = (
+    "[MANDATO PASO1-CREDIT-EXCEPTION] El cliente pidió crédito en el primer "
+    "contacto y el PASO 1 está en curso: NO respondas solo con el PASO 1. "
+    "Invoca calculate_credit_score de inmediato con los datos disponibles; el "
+    "backend completa los defaults válidos. No inventes cuota, inicial, SOAT, "
+    "Matrícula, moto, precio ni entidad. No pidas identidad ni Habeas Data "
+    "antes de la simulación: el followup del mismo turno entrega la cuota y la "
+    "autorización de datos. El cierre del PASO 1 es la pregunta canónica sobre "
+    "la moto, nunca una pregunta de identidad."
+)
+
+
+class Paso1CreditExceptionFollowupError(RuntimeError):
+    """Fallo controlado al construir el followup PASO 3/4 determinista (009).
+
+    `reason` es el outcome observable (`price_unavailable`, `inicial_invalid`,
+    `calculation_failed`, `cuota_unavailable`, `moto_unavailable`,
+    `compose_failed`) y nunca contiene datos del cliente.
+    """
+
+    def __init__(self, reason: str):
+        self.reason = str(reason)
+        super().__init__(self.reason)
+
 
 # Use the new unified google-genai SDK
 try:
@@ -2619,7 +2659,45 @@ REGLAS ESTRICTAS DE USO:
                 "[TERM] ignored_raw_term reason=not_credit_request text=%s",
                 texto[:80],
             )
-        
+
+        # [BOT-BUILD-FOLLOWUP-PASO3-DETERMINISTIC-009] Short-circuit
+        # determinista: con la excepción de crédito de PASO 1 armada, el PASO 3
+        # (cuota) + PASO 4 (Habeas) se construyen en backend y se emiten como
+        # `HabeasDataBypassInterrupt`, sin depender de que el LLM decida invocar
+        # `calculate_credit_score`. Condiciones fail-closed: moto canónica,
+        # precio real y cuota válida; si faltan, se registra el outcome y el
+        # turno continúa por el flujo existente sin inventar cuota.
+        if (
+            prospect_data
+            and prospect_data.get("_paso1_credit_exception")
+            and phase == "PHASE_1_PROFILING"
+            and not prospect_data.get("_habeas_followup")
+            and not self._is_competitor_query(texto)
+            and not (
+                turn_intent == TurnIntent.FAQ_ONLY
+                and self._is_abstract_credit_faq(texto)
+            )
+        ):
+            try:
+                _paso1_primary, _paso1_followup = (
+                    self._build_paso1_credit_exception_followup(
+                        prospect_data, texto, history
+                    )
+                )
+            except Paso1CreditExceptionFollowupError as _force_exc:
+                logger.warning(
+                    "[PASO1-CREDIT-FORCE-RESULT] outcome=%s moto=%r",
+                    _force_exc.reason,
+                    str((prospect_data or {}).get("moto_interest") or ""),
+                )
+            else:
+                logger.info(
+                    "[PASO1-CREDIT-FORCE] source=short_circuit outcome=habeas"
+                )
+                raise HabeasDataBypassInterrupt(
+                    _paso1_primary, _paso1_followup
+                )
+
         # --- HOT SEARCH GREETING BYPASS (BOT-BACKEND-BUGFIX-CATALOG-PERIMETER-187) ---
         is_mock_search = False
         if self._catalog_service:
@@ -2923,6 +3001,29 @@ REGLAS ESTRICTAS DE USO:
 - `_render_verified_competitor_pivot` verifica `_validated_competitor_pivot_context`, `[Ventaja]`, `matches[0]`, `moto_interest`, `moto`, `nkd`, `rendered`.
 - Esta instrucción es la instrucción final vigente; si conflicto con instrucciones anteriores, `COMPETITOR PIVOTE` gana. `search_catalog` `COMPETITOR-PIVOT`.
 """
+
+        # [BOT-BUILD-FOLLOWUP-PASO3-DETERMINISTIC-009] Capa reforzante: solo
+        # llega aquí si el short-circuit no emitió Habeas. El mandato no
+        # reemplaza la garantía backend ni la validación de datos reales.
+        if (
+            prospect_data
+            and prospect_data.get("_paso1_credit_exception")
+            and phase == "PHASE_1_PROFILING"
+            and not prospect_data.get("_habeas_followup")
+            and not force_competitor_pivot
+            and not self._is_competitor_query(texto)
+            and not omit_credit_this_turn
+        ):
+            if term_intercept:
+                funnel_instruction = (
+                    term_intercept + "\n\n" + _PASO1_CREDIT_EXCEPTION_MANDATE
+                )
+            elif funnel_instruction:
+                funnel_instruction = (
+                    funnel_instruction + "\n\n" + _PASO1_CREDIT_EXCEPTION_MANDATE
+                )
+            else:
+                funnel_instruction = _PASO1_CREDIT_EXCEPTION_MANDATE
 
         for attempt in range(max_retries):
             try:
@@ -4696,11 +4797,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                     else:
                                         credit_res = "Estimación de cuota base no disponible temporalmente."
 
-                                    credit_res += (
-                                        "\n\nPara hacer el estudio formal de tu crédito y darte las opciones de financiación, "
-                                        "¿me autorizas el tratamiento de tus datos personales de acuerdo con nuestra política de privacidad? "
-                                        "(Política: https://tiendalasmotos.com/politica-de-privacidad). Solo confírmame con un 'Sí' o con un emoji de pulgar arriba (👍)."
-                                    )
+                                    credit_res += "\n\n" + _PASO4_HABEAS_SCRIPT
 
                                     credit_res_for_llm = credit_res + f"\n\n{funnel_instruction}"
                                     response_parts.append(types.Part.from_function_response(
@@ -4780,11 +4877,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                 else:
                                     credit_res = "Estimación de cuota base no disponible temporalmente."
 
-                                credit_res += (
-                                    "\n\nPara hacer el estudio formal de tu crédito y darte las opciones de financiación, "
-                                    "¿me autorizas el tratamiento de tus datos personales de acuerdo con nuestra política de privacidad? "
-                                    "(Política: https://tiendalasmotos.com/politica-de-privacidad). Solo confírmame con un 'Sí' o con un emoji de pulgar arriba (👍)."
-                                )
+                                credit_res += "\n\n" + _PASO4_HABEAS_SCRIPT
 
                                 credit_res_for_llm = credit_res + f"\n\n{funnel_instruction}"
                                 response_parts.append(types.Part.from_function_response(
@@ -5384,6 +5477,136 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
         if price:
             return str(price)
         return str(item.get("precio") or "")
+
+    def _build_paso1_credit_exception_followup(
+        self,
+        prospect_data: Optional[Dict[str, Any]],
+        texto: str = "",
+        history: Optional[List[Any]] = None,
+    ) -> Tuple[str, str]:
+        """[BOT-BUILD-FOLLOWUP-PASO3-DETERMINISTIC-009] PASO 1 + PASO 3/4
+        deterministas para la excepción de crédito de primer contacto.
+
+        Reutiliza los componentes certificados de la rama ciega
+        (`_apply_blind_credit_defaults`, `resolve_initial_amount`,
+        `_resolve_credit_term`, `_calculate_payment_helper`,
+        `_build_blind_credit_copy`, PASO 4 verbatim y
+        `_compose_paso1_plus_credit`). No invoca al LLM, no inventa precio,
+        inicial, cuota, moto ni entidad y no muta `prospect_data`.
+
+        Raises:
+            Paso1CreditExceptionFollowupError: con `reason` observable cuando
+            no hay moto canónica, precio real, inicial válida o cuota real.
+        """
+        data = prospect_data or {}
+        moto_name = str(data.get("moto_interest") or "").strip()
+        if not moto_name:
+            raise Paso1CreditExceptionFollowupError("moto_unavailable")
+
+        match: Optional[Dict[str, Any]] = None
+        if self._catalog_service:
+            try:
+                matches = self._catalog_service.search_items(moto_name) or []
+            except Exception:
+                logger.exception(
+                    "[PASO1-CREDIT-FORCE] catalog search failed for moto=%r",
+                    moto_name,
+                )
+                matches = []
+            target = paso1_gate.normalize_moto(moto_name)
+            for item in matches:
+                if isinstance(item, dict) and paso1_gate.normalize_moto(
+                    item.get("name", "")
+                ) == target:
+                    match = item
+                    break
+            if match is None and len(matches) == 1 and isinstance(matches[0], dict):
+                match = matches[0]
+        if match is None:
+            raise Paso1CreditExceptionFollowupError("moto_unavailable")
+
+        m_price = self._parse_raw_price(
+            match.get("raw_price"), match.get("price")
+        )
+        try:
+            m_price = float(m_price)
+        except (TypeError, ValueError):
+            raise Paso1CreditExceptionFollowupError("price_unavailable")
+        if not math.isfinite(m_price) or m_price <= 0:
+            raise Paso1CreditExceptionFollowupError("price_unavailable")
+
+        try:
+            moto_cc = float(match.get("cc", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            raise Paso1CreditExceptionFollowupError("catalog_metadata_invalid")
+        category = match.get("category", "motos") or "motos"
+
+        # `_apply_blind_credit_defaults` solo inyecta defaults: no copia el
+        # valor del CRM a los args. Se respeta primero el CRM y, si no existe,
+        # la política canónica de Crédito Ciego (10%).
+        _inicial_args = _apply_blind_credit_defaults({}, data)
+        inicial_raw = _inicial_args.get("inicial")
+        if inicial_raw is None or str(inicial_raw).strip() == "":
+            inicial_raw = data.get("inicial")
+        try:
+            inicial_val = resolve_initial_amount(inicial_raw, m_price)
+        except ValueError:
+            raise Paso1CreditExceptionFollowupError("inicial_invalid")
+
+        requested_term = credit_term.extract_requested_term(
+            texto, history or []
+        )
+        tool_term = _resolve_credit_term(None, fallback=requested_term)
+
+        try:
+            sim = self._calculate_payment_helper(
+                precio=m_price,
+                inicial=inicial_val,
+                plazo_meses=tool_term,
+                entidad="Brilla de Gases",
+                moto_cc=moto_cc,
+                category=category,
+                moto_name=moto_name,
+            )
+        except Exception:
+            logger.exception(
+                "[PASO1-CREDIT-FORCE] payment calculation failed for moto=%r",
+                moto_name,
+            )
+            raise Paso1CreditExceptionFollowupError("calculation_failed")
+
+        try:
+            cuota_val = float((sim or {}).get("cuota_mensual", 0) or 0)
+        except (TypeError, ValueError):
+            raise Paso1CreditExceptionFollowupError("cuota_unavailable")
+        if not math.isfinite(cuota_val) or cuota_val <= 0:
+            raise Paso1CreditExceptionFollowupError("cuota_unavailable")
+
+        credit_res = (
+            _build_blind_credit_copy(inicial_val, cuota_val, tool_term)
+            + "\n\n"
+            + _PASO4_HABEAS_SCRIPT
+        )
+
+        # Usar el MISMO match para caption, imagen y precio: `_compose` no debe
+        # re-buscar `matches[0]` y mezclar datos de otra moto.
+        compose_data = dict(data)
+        compose_data["_catalog_top_name"] = str(
+            match.get("name") or moto_name
+        )
+        compose_data["_catalog_top_image"] = str(
+            match.get("image_url") or match.get("imagen_url") or ""
+        )
+        compose_data["_catalog_top_price"] = (
+            self._canonical_top_price(match) or ""
+        )
+
+        paso1, followup = self._compose_paso1_plus_credit(
+            compose_data, credit_res
+        )
+        if not str(paso1 or "").strip() or not str(followup or "").strip():
+            raise Paso1CreditExceptionFollowupError("compose_failed")
+        return paso1, followup
 
     def _compose_paso1_plus_credit(
         self,

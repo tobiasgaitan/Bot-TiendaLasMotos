@@ -17,7 +17,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
@@ -156,6 +156,124 @@ def query_langfuse_traces(
     except Exception as exc:
         print(f"⚠️  Langfuse query failed: {exc}")
         return []
+
+
+def query_langfuse_observations_v2(
+    host: str,
+    public_key: str,
+    secret_key: str,
+    start: datetime,
+    end: datetime,
+    limit: int = 1000,
+) -> List[Dict[str, Any]]:
+    """
+    [BOT-BUILD-PASO1-LIVE-VERIFICATION-004] Langfuse v2 Observations.
+
+    Langfuse Cloud removió GET /api/public/traces (410) y exige
+    GET /api/public/v2/observations?fields=core,basic&fromStartTime=...&toStartTime=...
+    """
+    params = {
+        "fromStartTime": _fmt_langfuse_ts(start),
+        "toStartTime": _fmt_langfuse_ts(end),
+        "fields": "core,basic",
+        "limit": limit,
+    }
+    try:
+        with httpx.Client(timeout=60.0) as client:
+            resp = client.get(
+                f"{host.rstrip('/')}/api/public/v2/observations",
+                params=params,
+                auth=(public_key, secret_key),
+            )
+            resp.raise_for_status()
+            return resp.json().get("data", [])
+    except Exception as exc:
+        print(f"⚠️  Langfuse v2 observations failed: {exc}")
+        return []
+
+
+def analyze_f5_run(run_dir: Path, project: str) -> int:
+    """[BOT-BUILD-PASO1-LIVE-VERIFICATION-004] Correlación Langfuse v2 de una sonda F5."""
+    probe = load_json(run_dir / "f5_probe.json")
+    phone = str(probe.get("phone") or "")
+    session_id = f"wa_{phone}"
+    pk, sk, host = load_langfuse_creds()
+    observations: List[Dict[str, Any]] = []
+    if pk and sk:
+        observations = query_langfuse_observations_v2(
+            host,
+            pk,
+            sk,
+            parse_ts(probe["started_at"]),
+            parse_ts(probe["finished_at"]),
+        )
+    session_obs = [o for o in observations if o.get("sessionId") == session_id]
+
+    # [BOT-BUILD-F5-PROBE-DEBUG-006] Correlación pura compartida con la sonda.
+    try:
+        from f5_paso1_probe import correlate_langfuse_observations
+    except ImportError:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from f5_paso1_probe import correlate_langfuse_observations
+
+    windows = [
+        (
+            item.get("iteration"),
+            item["trigger_started_at"],
+            item.get("deadline_s") or 15,
+        )
+        for item in probe.get("iterations") or []
+    ]
+    correlation = correlate_langfuse_observations(
+        session_obs, session_id=session_id, windows=windows
+    )
+
+    annotated: List[Dict[str, Any]] = []
+    for item in probe.get("iterations") or []:
+        annotated.append(
+            {
+                "iteration": item.get("iteration"),
+                "trigger_started_at": item.get("trigger_started_at"),
+                "run_verdict": (item.get("result") or {}).get("verdict"),
+                "langfuse_trace_ids": correlation.get(int(item.get("iteration")), []),
+            }
+        )
+
+    report = {
+        "run_id": probe.get("run_id"),
+        "session_id": session_id,
+        "phone_ref": probe.get("phone_ref"),
+        "probe_verdict": probe.get("verdict"),
+        "langfuse_host": host,
+        "langfuse_observations": len(observations),
+        "session_observations": len(session_obs),
+        "iterations": annotated,
+        "generated_at": now_iso(),
+    }
+    json_path = run_dir / "f5_analysis.json"
+    md_path = run_dir / "f5_analysis.md"
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(report, f, ensure_ascii=False, indent=2)
+    lines = [
+        f"# F5 correlación Langfuse v2 — {report['run_id']}",
+        "",
+        f"- Sesión: `{session_id}`",
+        f"- Veredicto sonda: **{report['probe_verdict']}**",
+        f"- Observaciones Langfuse: {report['langfuse_observations']} "
+        f"(sesión: {report['session_observations']})",
+        "",
+        "| # | Veredicto | Langfuse trace_ids |",
+        "|---|---|---|",
+    ]
+    for item in annotated:
+        lines.append(
+            f"| {item['iteration']} | {item['run_verdict']} | "
+            f"{', '.join(item['langfuse_trace_ids']) or '—'} |"
+        )
+    with open(md_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    print(f"\n✅ Correlación F5: {json_path}\n📄 {md_path}")
+    return 0
 
 
 def fetch_prospect_docs(
@@ -555,15 +673,30 @@ def overall_verdict(comparison: Dict[str, Any], matriz_ok: bool, a: Dict[str, An
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Análisis de oleada A/B F4.5")
-    parser.add_argument("run-id", type=str, help="ID de la corrida a analizar")
+    parser.add_argument("run_id", nargs="?", type=str, help="ID de la corrida a analizar")
+    parser.add_argument(
+        "--run-id",
+        "--run_id",
+        dest="run_id_opt",
+        type=str,
+        default=None,
+        help="Alias de run_id (compatibilidad con la sonda F5)",
+    )
     parser.add_argument("--results-dir", type=str, default="scripts/f4_5_traffic/results", help="Directorio de resultados")
     parser.add_argument("--project", type=str, default="tiendalasmotos", help="GCP project")
     args = parser.parse_args()
 
+    run_id = args.run_id_opt or args.run_id
+    if not run_id:
+        raise SystemExit("Se requiere run_id (posicional o --run-id)")
     results_dir = Path(args.results_dir)
-    run_dir = results_dir / getattr(args, "run-id")
+    run_dir = results_dir / run_id
     if not run_dir.exists():
         raise SystemExit(f"No existe directorio de resultados: {run_dir}")
+
+    # [BOT-BUILD-PASO1-LIVE-VERIFICATION-004] Sonda F5: correlación Langfuse v2.
+    if (run_dir / "f5_probe.json").exists():
+        return analyze_f5_run(run_dir, args.project)
 
     manifest_path = run_dir / "run_manifest.json"
     arm_files = sorted(run_dir.glob("arm_*.json"))
@@ -579,7 +712,7 @@ def main() -> int:
         if len(loaded_arms) < 2:
             raise SystemExit(f"No se encontró manifest ni ambos arm_*.json en {run_dir}")
         manifest = {
-            "run_id": getattr(args, "run-id"),
+            "run_id": run_id,
             "wave": 0,
             "pilot": False,
             "arms": loaded_arms,

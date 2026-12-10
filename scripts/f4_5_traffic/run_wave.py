@@ -22,6 +22,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 import yaml
 
+import f5_paso1_probe as f5_probe
+
 # google.cloud.firestore se carga bajo demanda para permitir dry-runs sin credenciales.
 try:
     from google.cloud import firestore
@@ -35,6 +37,15 @@ TURN_GAP_S = 20.0  # > debounce + procesamiento del MessageBuffer
 PROBE_TIMEOUT_S = 90.0
 DEFAULT_TIMEOUT_S = 180.0
 RETRY_BACKOFFS = [1.5, 3.0, 4.5]
+
+# [BOT-BUILD-PASO1-LIVE-VERIFICATION-004] Sonda F5 secuencial del cierre PASO 1.
+F5_DEFAULT_PHONE = "573770090001"  # prefijo sintético reservado F4.5
+F5_RESET_SETTLE_S = 2.0
+F5_STATUS_MARGIN_S = 10.0  # margen para acuses post-deadline
+
+
+def fmt_gcloud_ts(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def now_iso() -> str:
@@ -202,13 +213,15 @@ async def send_turn(
     url: str,
     token: str,
     payload: Dict[str, Any],
+    retries: Optional[int] = None,
 ) -> Dict[str, Any]:
     last_error: Optional[str] = None
     status_code: Optional[int] = None
     response_body: Any = None
     latency_ms: float = 0.0
+    backoffs = RETRY_BACKOFFS if retries is None else RETRY_BACKOFFS[: max(0, retries)]
 
-    for attempt, backoff in enumerate([0.0] + RETRY_BACKOFFS):
+    for attempt, backoff in enumerate([0.0] + backoffs):
         if backoff:
             await asyncio.sleep(backoff)
         start = time.monotonic()
@@ -264,7 +277,7 @@ async def send_turn(
         "response_body": response_body,
         "latency_ms": round(latency_ms, 2),
         "error": last_error or "unknown",
-        "attempts": len([0.0] + RETRY_BACKOFFS),
+        "attempts": len([0.0] + backoffs),
     }
 
 
@@ -511,10 +524,265 @@ def select_pilot_subset(scenarios: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     return subset
 
 
+# ---------------------------------------------------------------------------
+# [BOT-BUILD-PASO1-LIVE-VERIFICATION-004] Sonda F5 del cierre PASO 1
+# ---------------------------------------------------------------------------
+def query_logs(
+    project: str,
+    service_name: str,
+    start: datetime,
+    end: datetime,
+    needle: str,
+    limit: int = 5000,
+    extra_needles: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Lee Cloud Logging en ventana acotada.
+
+    [BOT-BUILD-F5-PROBE-DEBUG-006] Acepta varias agujas OR: los logs
+    [PAYLOAD-ORDER] no contienen phone/msg_id y sólo se recuperan por wamid.
+    """
+    needles = [needle] + [n for n in (extra_needles or []) if n and n != needle]
+    clauses = " OR ".join(f'textPayload:"{n}"' for n in needles)
+    filter_query = (
+        f'resource.type="cloud_run_revision" '
+        f'AND resource.labels.service_name="{service_name}" '
+        f'AND timestamp>="{fmt_gcloud_ts(start)}" '
+        f'AND timestamp<="{fmt_gcloud_ts(end)}" '
+        f'AND ({clauses})'
+    )
+    cmd = [
+        "gcloud",
+        "logging",
+        "read",
+        filter_query,
+        f"--limit={limit}",
+        "--format=json",
+        f"--project={project}",
+    ]
+    try:
+        output = subprocess.check_output(
+            cmd, text=True, stderr=subprocess.DEVNULL, timeout=60
+        )
+        if not output.strip():
+            return []
+        return json.loads(output)
+    except Exception as exc:
+        print(f"⚠️  Cloud Logging query falló: {exc}")
+        return []
+
+
+def read_chat_history(phone: str, project: str, limit: int = 30) -> List[Dict[str, Any]]:
+    """Historial reciente del prospecto (evidencia verbatim del followup)."""
+    if firestore is None:
+        return []
+    db = firestore.Client(project=project)
+    docs = list(
+        db.collection("prospectos")
+        .document(f"+{phone}")
+        .collection("historial")
+        .order_by("timestamp", direction=firestore.Query.DESCENDING)
+        .limit(limit)
+        .stream()
+    )
+    return [dict(d.to_dict() or {}) for d in reversed(docs)]
+
+
+async def run_f5_probe(
+    scenario: Dict[str, Any],
+    repeats: int,
+    phone: str,
+    run_id: str,
+    config: Dict[str, Any],
+    args: argparse.Namespace,
+) -> int:
+    """Ejecuta N iteraciones consecutivas /reset → trigger y emite evidencia F5."""
+    project = os.getenv("GOOGLE_CLOUD_PROJECT", "tiendalasmotos")
+    service_name = config["meta"].get("beta_service_name", "bot-tiendalasmotos-beta")
+    phone_number_id = config["meta"]["beta_phone_number_id"]
+    base_url = config["meta"]["beta_base_url"]
+    url = base_url.rstrip("/") + TASK_PROCESSOR_PATH
+    token = "dry-run-token" if args.dry_run else load_env_or_die("WEBHOOK_VERIFY_TOKEN")
+    deadline = float(args.f5_deadline)
+    run_dir = Path(args.results_dir) / run_id
+
+    reset_turn = {"type": "text", "text": "/reset"}
+    trigger_turn = {"type": "text", "text": "Hola, quiero una moto a crédito"}
+    iterations: List[Dict[str, Any]] = []
+    started_at = now_iso()
+
+    async with httpx.AsyncClient() as client:
+        for idx in range(1, repeats + 1):
+            reset_msg_id = f"f5_{run_id}_i{idx:02d}_reset"
+            trigger_msg_id = f"f5_{run_id}_i{idx:02d}_trigger"
+            reset_payload = build_payload(
+                phone_number_id, phone, reset_msg_id, reset_turn, {}
+            )
+            trigger_payload = build_payload(
+                phone_number_id, phone, trigger_msg_id, trigger_turn, {}
+            )
+            if args.dry_run:
+                print(
+                    f"[DRY-RUN] iteración {idx}/{repeats} phone={phone} "
+                    f"reset={reset_msg_id} trigger={trigger_msg_id}"
+                )
+                print(f"[DRY-RUN] reset payload: {reset_payload}")
+                print(f"[DRY-RUN] trigger payload: {trigger_payload}")
+                continue
+
+            reset_result = await send_turn(
+                client, url, token, reset_payload, retries=0
+            )
+            await asyncio.sleep(F5_RESET_SETTLE_S)
+            trigger_started = datetime.now(timezone.utc)
+            trigger_result = await send_turn(
+                client, url, token, trigger_payload, retries=0
+            )
+            if trigger_result.get("error"):
+                result = {
+                    "checks": {},
+                    "errors": ["trigger_transport_error"],
+                    "verdict": "ROJO",
+                }
+                evidence: Dict[str, Any] = {
+                    "iteration": idx,
+                    "trigger_started_at": trigger_started.isoformat(),
+                    "trigger_http": trigger_result,
+                    "reset_http": reset_result,
+                    "result": result,
+                }
+            else:
+                await asyncio.sleep(deadline + F5_STATUS_MARGIN_S)
+                window_end = datetime.now(timezone.utc)
+                entries = query_logs(
+                    project, service_name, trigger_started, window_end, phone
+                )
+                # [BOT-BUILD-F5-PROBE-DEBUG-006] Segunda pasada por wamid: los
+                # logs [PAYLOAD-ORDER] no contienen phone ni msg_id.
+                known_wamids = f5_probe.extract_wamids(entries)
+                if known_wamids:
+                    entries += query_logs(
+                        project,
+                        service_name,
+                        trigger_started,
+                        window_end,
+                        known_wamids[0],
+                        extra_needles=known_wamids[1:],
+                    )
+                entries = f5_probe.dedupe_log_entries(entries)
+                history = read_chat_history(phone, project)
+                evidence = f5_probe.build_evidence(
+                    entries,
+                    history,
+                    trigger_started_at=trigger_started.isoformat(),
+                    phone=phone,
+                    run_id=run_id,
+                    iteration=idx,
+                    deadline_s=deadline,
+                    trigger_msg_id=trigger_msg_id,
+                )
+                evidence["trigger_http"] = {
+                    key: trigger_result.get(key)
+                    for key in ("status_code", "latency_ms", "attempts", "error")
+                }
+                evidence["reset_http"] = {
+                    key: reset_result.get(key)
+                    for key in ("status_code", "latency_ms", "attempts", "error")
+                }
+                evidence["result"] = f5_probe.verify(evidence)
+
+            run_dir.mkdir(parents=True, exist_ok=True)
+            iteration_path = run_dir / f"iteration_{idx:02d}.json"
+            with open(iteration_path, "w", encoding="utf-8") as fh:
+                json.dump(evidence, fh, ensure_ascii=False, indent=2)
+            iterations.append(evidence)
+            print(
+                f"🧪 Iteración {idx}/{repeats}: "
+                f"{evidence['result']['verdict']} "
+                f"errores={evidence['result']['errors']}"
+            )
+            if args.fail_fast and evidence["result"]["verdict"] != "VERDE":
+                break
+
+    if args.dry_run:
+        print("✅ DRY-RUN: payloads válidos; no se envió nada ni se escribió evidencia.")
+        return 0
+
+    report = {
+        "run_id": run_id,
+        "scenario": scenario["id"],
+        "phone": phone,
+        "phone_ref": f"+57***{phone[-4:]}",
+        "started_at": started_at,
+        "finished_at": now_iso(),
+        "deadline_s": deadline,
+        "iterations": iterations,
+        "verdict": (
+            "VERDE"
+            if len(iterations) == repeats
+            and all(i["result"]["verdict"] == "VERDE" for i in iterations)
+            else "ROJO"
+        ),
+    }
+    run_dir.mkdir(parents=True, exist_ok=True)
+    json_path = run_dir / "f5_probe.json"
+    md_path = run_dir / "f5_probe.md"
+    with open(json_path, "w", encoding="utf-8") as fh:
+        json.dump(report, fh, ensure_ascii=False, indent=2)
+    with open(md_path, "w", encoding="utf-8") as fh:
+        fh.write(f5_probe.render_markdown(report))
+    print(f"\n💾 {json_path}\n📄 {md_path}\n🚦 Veredicto F5: {report['verdict']}")
+    return 0 if report["verdict"] == "VERDE" else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Runner de oleada A/B F4.5")
-    parser.add_argument("--wave", type=int, required=True, help="Número de oleada (1-4)")
-    parser.add_argument("--run-id", type=str, required=True, help="ID de la corrida (ej: 2026-08-20T10-00)")
+    parser.add_argument(
+        "--wave",
+        type=int,
+        default=None,
+        help="Número de oleada (1-4); omitido en modo F5 con --scenario",
+    )
+    parser.add_argument(
+        "--run-id",
+        type=str,
+        default=None,
+        help="ID de la corrida (default: timestamp)",
+    )
+    parser.add_argument(
+        "--scenario",
+        type=str,
+        default=None,
+        help="[BOT-BUILD-PASO1-LIVE-VERIFICATION-004] Escenario F5 del corpus",
+    )
+    parser.add_argument(
+        "--repeat",
+        type=int,
+        default=None,
+        help="[F5] Iteraciones consecutivas (default: scenario.repeat)",
+    )
+    parser.add_argument(
+        "--phone",
+        type=str,
+        default=None,
+        help=f"[F5] Teléfono sintético reservado (default: {F5_DEFAULT_PHONE})",
+    )
+    parser.add_argument(
+        "--f5-deadline",
+        type=float,
+        default=15.0,
+        help="[F5] Deadline del followup PASO 3/4 en segundos",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="[F5] Valida payloads sin enviar ni escribir evidencia",
+    )
+    parser.add_argument(
+        "--fail-fast",
+        action="store_true",
+        help="[F5] Detiene la corrida en la primera iteración ROJA",
+    )
     parser.add_argument("--pilot", action="store_true", help="Ejecutar subset piloto de validación")
     parser.add_argument("--concurrency", type=int, default=6, help="Concurrencia de conversaciones")
     parser.add_argument("--flag-wait", type=int, default=45, help="Segundos de espera tras flip de flag")
@@ -528,12 +796,27 @@ def main() -> int:
         help="Ejecutar solo un brazo (A o B); útil para reanudar una oleada interrumpida",
     )
     args = parser.parse_args()
-
-    if not (1 <= args.wave <= 4):
-        raise SystemExit("--wave debe estar entre 1 y 4")
+    run_id = args.run_id or datetime.now().strftime("%Y%m%d-%H%M%S")
 
     corpus_path = SCRIPT_DIR / "corpus.yaml"
     config = load_corpus(corpus_path)
+
+    if args.scenario:
+        scenario = next(
+            (sc for sc in config["scenarios"] if sc.get("id") == args.scenario), None
+        )
+        if scenario is None:
+            raise SystemExit(f"Escenario no encontrado en corpus: {args.scenario}")
+        repeats = args.repeat or int(scenario.get("repeat", 1))
+        phone = args.phone or F5_DEFAULT_PHONE
+        return asyncio.run(
+            run_f5_probe(scenario, repeats, phone, run_id, config, args)
+        )
+
+    if args.wave is None:
+        raise SystemExit("--wave es requerido salvo en modo --scenario (F5)")
+    if not (1 <= args.wave <= 4):
+        raise SystemExit("--wave debe estar entre 1 y 4")
 
     scenarios = config["scenarios"]
     for idx, sc in enumerate(scenarios, start=1):
@@ -555,7 +838,7 @@ def main() -> int:
     else:
         arms = planned_arms
 
-    run_dir = Path(args.results_dir) / args.run_id
+    run_dir = Path(args.results_dir) / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = run_dir / "run_manifest.json"
 
@@ -565,7 +848,7 @@ def main() -> int:
         print(f"📂 Manifest existente cargado: {manifest_path}")
     else:
         manifest = {
-            "run_id": args.run_id,
+            "run_id": run_id,
             "wave": args.wave,
             "pilot": args.pilot,
             "phone_prefix": config["meta"]["phone_prefix"],
@@ -589,7 +872,7 @@ def main() -> int:
             index,
             qwen_value,
             args.wave,
-            args.run_id,
+            run_id,
             config,
             args,
         )

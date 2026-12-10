@@ -3719,28 +3719,38 @@ async def _send_whatsapp_message(
         logger.exception(f"❌ Error Genérico: El mensaje se persistirá en Firestore pero falló la entrega a Meta. Detalle: {e}")
         return False
 
-# [BOT-BUILD-PASO1-CLOSING-FIX-001] Cierre de identidad que el LLM inyecta en
-# captions de PASO 1 (la identidad pertenece al PASO 5, no al enganche).
+# [BOT-BUILD-F5-PROBE-DEBUG-006] Cierre de PASO 1: la identidad pertenece al
+# PASO 5 y cualquier otra pregunta final del LLM también se normaliza.
 _PASO1_IDENTITY_CLOSING_RE = re.compile(
     r"¿?\s*con\s+qui[eé]n\s+tengo\s+el\s+gusto\s*\??", re.IGNORECASE
 )
+_PASO1_QUESTION_RE = re.compile(r"¿[^¿?\n]*\?")
 _PASO1_LEAD_IN_BEFORE_QUESTION_RE = re.compile(
     r"(?:para\s+poder\s+asesorarte\s+mejor|para\s+asesorarte\s+mejor)"
-    r"\s*[,:;.\-]?\s*(?=¿?\s*(?:te\s+interesa\s+esta\s+moto|"
-    r"con\s+qui[eé]n\s+tengo\s+el\s+gusto))",
+    r"\s*[,:;.\-]?\s*$",
     re.IGNORECASE,
 )
 
 
+def _normalize_caption_question(text: str) -> str:
+    """Normaliza una pregunta para comparar (sin acentos, minúsculas, espacios)."""
+    import unicodedata
+
+    normalized = unicodedata.normalize("NFKD", str(text or ""))
+    plain = "".join(c for c in normalized if unicodedata.category(c) != "Mn")
+    return re.sub(r"\s+", " ", plain).strip().lower()
+
+
 def _restore_paso1_closing_question(caption: str) -> str:
     """
-    [BOT-BUILD-PASO1-CLOSING-FIX-001] Sanea el cierre de un caption PASO 1
-    generado por el LLM: sustituye EN SU SITIO la pregunta de identidad
-    (PASO 5) por la pregunta de cierre canónica.
+    [BOT-BUILD-F5-PROBE-DEBUG-006] Normaliza el cierre de un caption PASO 1:
+    la ÚLTIMA pregunta del caption siempre es PASO1_CLOSING_QUESTION.
 
-    Contrato conservador: no añade ni elimina líneas, no toca captions sin
-    pregunta de identidad y solo actúa sobre captions con forma PASO 1
-    (Ficha Tecnica + precio $). El resto permanece byte-idéntico.
+    - Sustituye la pregunta de identidad (PASO 5) esté donde esté.
+    - Sustituye cualquier otra pregunta final (simulación de cuotas, "¿te
+      gustaría...?", etc.) EN SU SITIO, sin añadir ni eliminar líneas.
+    - Solo actúa sobre captions con forma PASO 1 (Ficha Tecnica + precio $).
+    - El resto permanece byte-idéntico.
     """
     if not caption:
         return caption
@@ -3748,27 +3758,52 @@ def _restore_paso1_closing_question(caption: str) -> str:
         r"ficha\s*t[eé]cnica", caption, re.IGNORECASE
     ):
         return caption
-    if not _PASO1_IDENTITY_CLOSING_RE.search(caption):
-        return caption
 
     from app.services.paso1_presentation import PASO1_CLOSING_QUESTION
 
-    canonical_present = PASO1_CLOSING_QUESTION.lower() in caption.lower()
-    out_lines = []
-    for line in caption.split("\n"):
-        if _PASO1_IDENTITY_CLOSING_RE.search(line):
-            line = _PASO1_LEAD_IN_BEFORE_QUESTION_RE.sub("", line)
-            if canonical_present:
-                line = _PASO1_IDENTITY_CLOSING_RE.sub("", line)
-            else:
-                line = _PASO1_IDENTITY_CLOSING_RE.sub(
-                    PASO1_CLOSING_QUESTION, line, count=1
-                )
-                line = _PASO1_IDENTITY_CLOSING_RE.sub("", line)
-                canonical_present = True
-            line = line.rstrip(" ,;:.-")
-        out_lines.append(line)
-    return "\n".join(out_lines).strip()
+    canonical = PASO1_CLOSING_QUESTION
+    canonical_norm = _normalize_caption_question(canonical)
+    out = caption
+
+    # 1) Identidad en cualquier posición: se sustituye por la canónica (o se
+    #    elimina si la canónica ya está presente).
+    if _PASO1_IDENTITY_CLOSING_RE.search(out):
+        if canonical_norm in _normalize_caption_question(out):
+            out = _PASO1_IDENTITY_CLOSING_RE.sub("", out)
+        else:
+            out = _PASO1_IDENTITY_CLOSING_RE.sub(canonical, out, count=1)
+            out = _PASO1_IDENTITY_CLOSING_RE.sub("", out)
+        out = _PASO1_LEAD_IN_BEFORE_QUESTION_RE.sub("", out)
+
+    # 2) Cierre final: cualquier última pregunta distinta de la canónica se
+    #    reemplaza en su sitio; el lead-in colgante se retira siempre.
+    questions = list(_PASO1_QUESTION_RE.finditer(out))
+    if questions:
+        last = questions[-1]
+        prefix = _PASO1_LEAD_IN_BEFORE_QUESTION_RE.sub("", out[: last.start()])
+        final = out[last.start(): last.end()]
+        if _normalize_caption_question(final) != canonical_norm:
+            final = canonical
+        out = f"{prefix}{final}{out[last.end():]}"
+    else:
+        # Sin pregunta: se añade la canónica si el contrato 4/350 lo permite.
+        candidate = f"{out.rstrip()}\n{canonical}"
+        out = (
+            candidate
+            if len(candidate) <= 350
+            else egress_guard.enforce_length(candidate)
+        )
+
+    # 3) Deduplicación: si la canónica quedó repetida, se conserva la ÚLTIMA.
+    matches = list(re.finditer(re.escape(canonical), out, re.IGNORECASE))
+    if len(matches) > 1:
+        for match in reversed(matches[:-1]):
+            out = out[: match.start()] + out[match.end():]
+        out = "\n".join(
+            line.rstrip() for line in out.split("\n") if line.strip()
+        )
+
+    return out.strip()
 
 
 async def _send_whatsapp_image(
@@ -3796,14 +3831,13 @@ async def _send_whatsapp_image(
     # sustituto en el SSOT del catálogo, se degrada a texto plano: la imagen
     # alucinada JAMÁS se despacha a Meta.
     safe_image_url, _img_lock_report = egress_guard.enforce_image_url(image_url)
-    if caption:
-        caption = _restore_paso1_closing_question(caption)
     if not safe_image_url:
         logger.error(
             f"🚨 [URL-LOCK] Imagen no canónica rechazada sin sustituto; "
             f"degradando a texto plano para destino normalizado."
         )
         if caption:
+            caption = _restore_paso1_closing_question(caption)
             return await _send_whatsapp_message(
                 to_phone, caption, phone_number_id=phone_number_id, meta_sender=meta_sender
             )
@@ -3816,6 +3850,10 @@ async def _send_whatsapp_image(
             preserve_competitor_pivot=preserve_competitor_pivot,
             competitor_pivot_context=competitor_pivot_context,
         )
+        # [BOT-BUILD-F5-PROBE-DEBUG-006] Post-coerción: el cierre canónico se
+        # verifica sobre el caption efectivo, sin alterar el resultado de
+        # _coerce_caption_price_lock (inmutabilidad fuera del fallo).
+        caption = _restore_paso1_closing_question(caption)
     try:
         data = await meta_sender.send_image_message(
             to_phone, image_url, caption, phone_number_id=phone_number_id

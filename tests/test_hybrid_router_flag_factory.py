@@ -99,7 +99,12 @@ _C4_PINNED_HASHES: dict[str, str] = {
     # tocar prompts.py / personality.json / juan_pablo_personality ni F4.5.
     # C5-224: conservative clause-level `[Ventaja]` containment after literal
     # matching, with fail-closed clause checks. No semantic/fuzzy expansion.
-    "app/services/ai_brain.py": "5b3cbbca524b1b8d445989de34ec91ccdee24fda1d5312a7c26f693c68a672d7",
+    # [BOT-BUILD-FOLLOWUP-PASO3-DETERMINISTIC-009] Re-pin bajo la orden
+    # literal del ticket: short-circuit determinista de PASO 1 + PASO 3/4 para
+    # `_paso1_credit_exception`, helper reutilizable de la rama ciega y capa
+    # reforzante de prompt. Sin cambios en `prompts.py`, `personality.json`,
+    # `_pipeline_egress` ni Firestore `configuracion/juan_pablo_personality`.
+    "app/services/ai_brain.py": "ca31dd9b50dd126bed2276b938e1dcd8cf519b23bf187598aadc627f6a2b703c",
     "app/core/prompts.py": "46e8d92ea80df1634231c90f064772ce4214531ce43ab3cf1441640188628b20",
     "app/core/personality.json": "fb804dd205cd0b277f38304262aa41d54acfb3fdf56ba90de8096157473c7995",
 }

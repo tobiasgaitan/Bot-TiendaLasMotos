@@ -81,6 +81,29 @@ Cada ~6h ejecutar oleadas 1-4 con `--run-id` único. Al finalizar:
 .venv/bin/python scripts/f4_5_traffic/cleanup_synthetic.py --execute
 ```
 
+### 5. Sonda F5 de cierre PASO 1 (BOT-BUILD-PASO1-LIVE-VERIFICATION-004)
+
+Ejecuta 10 iteraciones consecutivas `/reset` → `"Hola, quiero una moto a crédito"`
+sobre el MISMO teléfono y verifica: caption canónico (`¿Te interesa esta moto?`,
+sin `¿Con quién tengo el gusto?`), excepción de crédito, `payloads=2`, orden
+`ts_sent(imagen) < ts_sent(texto)`, followup PASO 3/4 dentro del deadline y gate
+PR2 sin `gate_timeout/error/failed/skip`.
+
+```bash
+export WEBHOOK_VERIFY_TOKEN="..."
+.venv/bin/python scripts/f4_5_traffic/run_wave.py \
+  --scenario paso1_closing_fix --repeat 10 --phone <teléfono-test-opt-in>
+.venv/bin/python scripts/f4_5_traffic/analyze_wave.py --run_id <run_id>
+```
+
+- `--dry-run` valida los payloads sin enviar ni escribir evidencia.
+- Evidencia: `results/<run_id>/iteration_NN.json`, `f5_probe.json|md`,
+  `f5_analysis.json|md` (correlación Langfuse v2 por `sessionId=wa_<phone>`).
+- Requiere un número de prueba con opt-in: los teléfonos sintéticos generan
+  acuses `failed` de Meta y no permiten certificar `delivered`.
+- No purga automáticamente: `cleanup_synthetic.py` al cierre, conservando antes
+  la evidencia F5.
+
 ## Criterio de salida F4.5
 
 - **VERDE:** las 4 oleadas cumplen todos los umbrales 086 (sin relajar) y el drill de rollback <30s está documentado.

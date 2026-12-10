@@ -486,3 +486,30 @@ scenarios:
     turns:
       - type: audio
         caption: ""
+
+  # ============================================================
+  # [BOT-BUILD-PASO1-LIVE-VERIFICATION-004] Sonda F5 cierre PASO 1
+  # 10 iteraciones consecutivas sobre el MISMO teléfono:
+  #   /reset → "Hola, quiero una moto a crédito"
+  # Verifica caption canónico, orden imagen<texto y followup PASO 3/4.
+  # ============================================================
+  - id: paso1_closing_fix
+    type: paso1_closing
+    repeat: 10
+    same_phone: true
+    turns:
+      - type: text
+        text: "/reset"
+        role: reset
+      - type: text
+        text: "Hola, quiero una moto a crédito"
+        role: trigger
+    verification:
+      expect_credit_exception: true
+      expect_payloads: 2
+      expect_image_before_text: true
+      followup_deadline_s: 15
+      closing_question: "¿Te interesa esta moto?"
+      forbidden_closings:
+        - "¿Con quién tengo el gusto?"
+        - "¿Con quien tengo el gusto?"

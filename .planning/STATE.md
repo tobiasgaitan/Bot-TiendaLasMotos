@@ -1,6 +1,6 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.27 | Hito: BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001 — Gate por acuse del wamid de imagen antes del followup 103B, con fail-open. v10.78.26 intacto. | Coherence Score:  1.000 (Certificado vía GSD Framework — 1733/1733 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1733 items recolectados = 1701 tests/ + 32 scripts/)
+Versión: v10.78.28 | Hito: BOT-BUILD-PASO1-CLOSING-FIX-001 — Restaurar cierre canónico de PASO 1 + hardening PR2. v10.78.27 intacto. | Coherence Score:  1.000 (Certificado vía GSD Framework — 1758/1758 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1758 items recolectados = 1726 tests/ + 32 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
@@ -9,6 +9,15 @@ Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001
 
 ### Current Position
+**Phase:** BOT-BUILD-PASO1-CLOSING-FIX-001 (v10.78.28) — Restaurar cierre canónico de PASO 1 + hardening PR2. v10.78.27 intacto..
+- **Evidencia:** [BOT-BUILD-PASO1-CLOSING-FIX-001] Restaurar cierre canónico de PASO 1 + hardening PR2. v10.78.27 intacto.
+- **Componentes:** `app/core/config.py`, `app/routers/whatsapp.py`, `app/services/paso1_presentation.py`, `tests/test_deadlock_persistent_022.py`, `tests/test_egress_guard_service.py`, `tests/test_empty_candidate_021.py`, `tests/test_firstmsg_credit_exception_103.py`, `tests/test_fix_b_greeting_guard.py`, `tests/test_m4_wave_a.py`, `tests/test_paso1_closing_fix_001.py`, `tests/test_paso1_presentation_104.py`, `tests/test_payload_order_103b.py`, `tests/test_pcc_valid_026.py`, `tests/test_price_lock_egress_037.py`, `tests/test_salvage_caption_028.py`
+- **Certificación:** 1758/1758 PASSED (denominador M4-003: 1758 (1726 tests/ + 32 scripts/)); Score 1.000; C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.28):
+  - **Documento Maestro:** hito 71 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.28.
+  - **Verificación:** `npx agent-cli eval` → 1758/1758, Score 1.000.
+### Posición anterior (BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001)
 **Phase:** BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001 (v10.78.27) — Gate por acuse del wamid de imagen antes del followup 103B, con fail-open. v10.78.26 intacto..
 - **Evidencia:** - _pipeline_egress y _process_and_send_egress_message propagan el wamid de la imagen despachada. - _send_habeas_followup espera el acuse sent/delivered/read del ledger antes del PASO 3/4 (poll con deadline de 12s, settle de 1s). - Timeout o error del ledger degradan al delay fijo de 103B; el acuse failed envía el followup. - MemoryService: record_delivery_event (rank guard sent<delivered<read, TTL 7 días) y get_delivery_event. - 12 pines en tests/test_payload_order_ack_gate_001.py + regresión 103B intacta; eval 1733/1733 Score 1.000. - C4 intacto (sin cambios en ai_brain.py, prompts.py ni personality.json).
 - **Componentes:** `app/core/config.py`, `app/routers/whatsapp.py`, `app/services/memory_service.py`, `tests/test_payload_order_ack_gate_001.py`
@@ -332,12 +341,12 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-BUILD-C5-083-REFRESH-INSTANCE (v10.78.26) — Cierre C5-083 (refresh_strict instance scope).
-**Current:** BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001 (v10.78.27) — Gate por acuse del wamid de imagen antes del followup 103B, con fail-open. v10.78.26 intacto..
-**Next:** Medir p99 en Beta con MEDIA_PREUPLOAD_ENABLED activo y ajustar PAYLOAD_ORDER_GATE_TIMEOUT_S a 6s (F3-1).
+**Previous:** BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001 (v10.78.27) — Gate por acuse del wamid de imagen antes del followup 103B, con fail-open. v10.78.26 intacto..
+**Current:** BOT-BUILD-PASO1-CLOSING-FIX-001 (v10.78.28) — Restaurar cierre canónico de PASO 1 + hardening PR2. v10.78.27 intacto..
+**Next:** Pendiente de definición.
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-12-09 (BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001 completado; hito 70; v10.78.27)*
+*Last updated: 2026-12-09 (BOT-BUILD-PASO1-CLOSING-FIX-001 completado; hito 71; v10.78.28)*
