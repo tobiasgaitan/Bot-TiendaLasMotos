@@ -513,3 +513,16 @@ scenarios:
       forbidden_closings:
         - "¿Con quién tengo el gusto?"
         - "¿Con quien tengo el gusto?"
+
+- id: paso1_credit_exception_deterministic
+  turns:
+    - text: "/reset"
+    - text: "Hola, quiero cotizar la Victory New Life a crédito"
+  repeat: 10
+  same_phone: true
+  verification:
+    caption_canonical_closing: true
+    caption_no_identity_closing: true
+    followup_has_paso3: true
+    followup_has_paso4: true
+    paso1_credit_exception: true
