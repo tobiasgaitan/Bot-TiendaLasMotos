@@ -1,6 +1,6 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.29 | Hito: BOT-BUILD-PASO1-CLOSING-FIX-001 — Restaurar cierre canónico de PASO 1 + hardening PR2. v10.78.27 intacto. | Coherence Score:  1.000 (Certificado vía GSD Framework — 1758/1758 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1758 items recolectados = 1726 tests/ + 32 scripts/)
+Versión: v10.78.30 | Hito: BOT-BUILD-HARNESS-SKILL-005 — SKILL.md DSH orquestador backend + C6 sync. v10.78.30 | Coherence Score:  1.000 (Certificado vía GSD Framework — 1851/1851 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1851 items recolectados = 1790 tests/ + 61 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
@@ -12,6 +12,15 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72
 
 ### Current Position
+**Phase:** BOT-BUILD-HARNESS-SKILL-005 (v10.78.30) — SKILL.md DSH orquestador backend + C6 sync. v10.78.30.
+- **Evidencia:** [BOT-BUILD-HARNESS-SKILL-005] SKILL.md DSH orquestador backend + C6 sync. v10.78.30
+- **Componentes:** `.dsh/skills/backend-orchestrator/SKILL.md`, `.dsh/skills/backend-orchestrator/references/evidence.md`, `.dsh/skills/backend-orchestrator/references/f2-ticket.md`, `.dsh/skills/backend-orchestrator/references/f4-ticket.md`, `.dsh/skills/backend-orchestrator/references/f55-package.md`
+- **Certificación:** 1851/1851 PASSED (denominador M4-003: 1851 (1790 tests/ + 61 scripts/)); Score 1.000; C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.30):
+  - **Documento Maestro:** hito 72 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.30.
+  - **Verificación:** `npx agent-cli eval` → 1851/1851, Score 1.000.
+### Posición anterior (BOT-BUILD-PASO1-CLOSING-FIX-001)
 **Phase:** BOT-BUILD-PASO1-CLOSING-FIX-001 (v10.78.28) — Restaurar cierre canónico de PASO 1 + hardening PR2. v10.78.27 intacto..
 - **Evidencia:** [BOT-BUILD-PASO1-CLOSING-FIX-001] Restaurar cierre canónico de PASO 1 + hardening PR2. v10.78.27 intacto.
 - **Componentes:** `app/core/config.py`, `app/routers/whatsapp.py`, `app/services/paso1_presentation.py`, `tests/test_deadlock_persistent_022.py`, `tests/test_egress_guard_service.py`, `tests/test_empty_candidate_021.py`, `tests/test_firstmsg_credit_exception_103.py`, `tests/test_fix_b_greeting_guard.py`, `tests/test_m4_wave_a.py`, `tests/test_paso1_closing_fix_001.py`, `tests/test_paso1_presentation_104.py`, `tests/test_payload_order_103b.py`, `tests/test_pcc_valid_026.py`, `tests/test_price_lock_egress_037.py`, `tests/test_salvage_caption_028.py`
@@ -344,12 +353,12 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001 (v10.78.27) — Gate por acuse del wamid de imagen antes del followup 103B, con fail-open. v10.78.26 intacto..
-**Current:** BOT-BUILD-PASO1-CLOSING-FIX-001 (v10.78.28) — Restaurar cierre canónico de PASO 1 + hardening PR2. v10.78.27 intacto..
+**Previous:** BOT-BUILD-PASO1-CLOSING-FIX-001 (v10.78.28) — Restaurar cierre canónico de PASO 1 + hardening PR2. v10.78.27 intacto..
+**Current:** BOT-BUILD-HARNESS-SKILL-005 (v10.78.30) — SKILL.md DSH orquestador backend + C6 sync. v10.78.30.
 **Next:** Pendiente de definición.
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-12-12 (reconciliación documental a v10.78.29; Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72)*
+*Last updated: 2026-12-12 (BOT-BUILD-HARNESS-SKILL-005 completado; hito 72; v10.78.30)*
