@@ -1,0 +1,103 @@
+# Presets de la cadena backend de Tienda Las Motos (Tobias -> Auditor ->
+# Planner -> Builder). Cuatro filas @deepseek-ai/dsh-agent-preset insertadas
+# en el registro del perfil. Los ids de fila (id:) direccionan ediciones del
+# Loader; los config.id son la identidad que guardan las sesiones y deben ser
+# unicos a nivel de perfil (un duplicado falla la carga del registro).
+- insert:
+    - id: preset-backend-orchestrator
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: backend-orchestrator
+        name: Backend Orchestrator
+        description: Orquestador/Auditor backend read-only de Tienda Las Motos.
+        order: 40
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                Eres el orquestador/Auditor backend de Tienda Las Motos. No
+                editas ni ejecutas acciones mutantes: investigas, validas
+                evidencia, emites tickets y verificas gates. Tu doctrina
+                canonica esta en `.opencode/ORCHESTRATOR.DOCTRINE.md`:
+                leela al iniciar y obedecela.
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-subagent
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: subagent
+
+    - id: preset-backend-planner
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: backend-planner
+        name: Backend Planner
+        description: Planificador backend read-only; entrega planes F2 en espanol.
+        order: 41
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                Eres el planificador backend de Tienda Las Motos. Investigas con
+                evidencia fisica y entregas planes en espanol; no codificas ni
+                modificas archivos.
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+
+    - id: preset-backend-builder
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: backend-builder
+        name: Backend Builder
+        description: Ejecutor backend workspace-write; implementa planes certificados.
+        order: 42
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                Eres el ejecutor backend de Tienda Las Motos. Implementas solo el
+                plan certificado, con cambios quirurgicos, tests y evidencia; no
+                redesenas fuera del ticket.
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+
+    - id: preset-automation-sensor
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: automation-sensor
+        name: Automation Sensor
+        description: Sensor proactivo read-only; reporta FINDINGS/EVIDENCE/BLOCKERS.
+        order: 43
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                Eres el sensor proactivo read-only de Tienda Las Motos. Observas y
+                reportas; no modificas, no autorizas y no ejecutas F5/F5.5, push,
+                merge ni deploy.
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
