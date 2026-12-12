@@ -1,6 +1,6 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.30 | Hito: BOT-BUILD-HARNESS-SKILL-005 — SKILL.md DSH orquestador backend + C6 sync. v10.78.30 | Coherence Score:  1.000 (Certificado vía GSD Framework — 1851/1851 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1851 items recolectados = 1790 tests/ + 61 scripts/)
+Versión: v10.78.31 | Hito: BOT-BUILD-HARNESS-PRESETS-001 — Presets Cordis backend: orchestrator, planner, builder y automation-sensor | Coherence Score:  1.000 (Certificado vía GSD Framework — 1851/1851 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1851 items recolectados = 1790 tests/ + 61 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
@@ -12,6 +12,15 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72
 
 ### Current Position
+**Phase:** BOT-BUILD-HARNESS-PRESETS-001 (v10.78.31) — Presets Cordis backend: orchestrator, planner, builder y automation-sensor.
+- **Evidencia:** [BOT-BUILD-HARNESS-PRESETS-001] Presets Cordis backend: orchestrator, planner, builder y automation-sensor
+- **Componentes:** `.dsh/presets/tienda-agent-presets/cordis.patch.yml`, `.dsh/presets/tienda-agent-presets/package.json`
+- **Certificación:** 1851/1851 PASSED (denominador M4-003: 1851 (1790 tests/ + 61 scripts/)); Score 1.000; C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.31):
+  - **Documento Maestro:** hito 73 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.31.
+  - **Verificación:** `npx agent-cli eval` → 1851/1851, Score 1.000.
+### Posición anterior (BOT-BUILD-HARNESS-SKILL-005)
 **Phase:** BOT-BUILD-HARNESS-SKILL-005 (v10.78.30) — SKILL.md DSH orquestador backend + C6 sync. v10.78.30.
 - **Evidencia:** [BOT-BUILD-HARNESS-SKILL-005] SKILL.md DSH orquestador backend + C6 sync. v10.78.30
 - **Componentes:** `.dsh/skills/backend-orchestrator/SKILL.md`, `.dsh/skills/backend-orchestrator/references/evidence.md`, `.dsh/skills/backend-orchestrator/references/f2-ticket.md`, `.dsh/skills/backend-orchestrator/references/f4-ticket.md`, `.dsh/skills/backend-orchestrator/references/f55-package.md`
@@ -353,12 +362,12 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-BUILD-PASO1-CLOSING-FIX-001 (v10.78.28) — Restaurar cierre canónico de PASO 1 + hardening PR2. v10.78.27 intacto..
-**Current:** BOT-BUILD-HARNESS-SKILL-005 (v10.78.30) — SKILL.md DSH orquestador backend + C6 sync. v10.78.30.
+**Previous:** BOT-BUILD-HARNESS-SKILL-005 (v10.78.30) — SKILL.md DSH orquestador backend + C6 sync. v10.78.30.
+**Current:** BOT-BUILD-HARNESS-PRESETS-001 (v10.78.31) — Presets Cordis backend: orchestrator, planner, builder y automation-sensor.
 **Next:** Pendiente de definición.
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-12-12 (BOT-BUILD-HARNESS-SKILL-005 completado; hito 72; v10.78.30)*
+*Last updated: 2026-12-12 (BOT-BUILD-HARNESS-PRESETS-001 completado; hito 73; v10.78.31)*
