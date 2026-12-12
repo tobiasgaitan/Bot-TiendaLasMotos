@@ -1,12 +1,15 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.28 | Hito: BOT-BUILD-PASO1-CLOSING-FIX-001 — Restaurar cierre canónico de PASO 1 + hardening PR2. v10.78.27 intacto. | Coherence Score:  1.000 (Certificado vía GSD Framework — 1758/1758 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1758 items recolectados = 1726 tests/ + 32 scripts/)
+Versión: v10.78.29 | Hito: BOT-BUILD-PASO1-CLOSING-FIX-001 — Restaurar cierre canónico de PASO 1 + hardening PR2. v10.78.27 intacto. | Coherence Score:  1.000 (Certificado vía GSD Framework — 1758/1758 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1758 items recolectados = 1726 tests/ + 32 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
 
 ### Reconciliación documental (v10.78.26)
 Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-001
+
+### Reconciliación documental (v10.78.29)
+Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72
 
 ### Current Position
 **Phase:** BOT-BUILD-PASO1-CLOSING-FIX-001 (v10.78.28) — Restaurar cierre canónico de PASO 1 + hardening PR2. v10.78.27 intacto..
@@ -349,4 +352,4 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-12-09 (BOT-BUILD-PASO1-CLOSING-FIX-001 completado; hito 71; v10.78.28)*
+*Last updated: 2026-12-12 (reconciliación documental a v10.78.29; Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72)*
