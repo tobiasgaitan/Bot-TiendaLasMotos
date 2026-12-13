@@ -86,8 +86,8 @@
               maxDepth: 1
               agentOptions:
                 provider: opencode
-                model: subq-savant-1.4-free
-                maxTokens: 65536
+                model: deepseek-v4.1-flash-free
+                maxTokens: 32000
           - id: delegate-builder
             name: '@deepseek-ai/dsh-tool-subagent'
             config:

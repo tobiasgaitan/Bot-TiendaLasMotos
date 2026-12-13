@@ -1,10 +1,12 @@
 # @tiendalasmotos/dsh-agent-presets
 
 Bundle Cordis con los presets de la cadena backend de Tienda Las Motos para
-DeepSeek Harness (DSH). Versión **0.2.0**.
+DeepSeek Harness (DSH). Versión **0.2.1**.
 
 - Ticket de diseño: `BOT-PLAN-HARNESS-SUBAGENT-MODELS-002` (certificado F3).
 - Ticket de build: `BOT-BUILD-HARNESS-PRESETS-V020-001`.
+- Ticket de cambio de modelo: `BOT-PLAN-HARNESS-PRESETS-V021-001` (certificado F3).
+- Ticket de build v0.2.1: `BOT-BUILD-HARNESS-PRESETS-V021-001`.
 
 El bundle declara un único patch (`cordis.patch.yml`) con seis filas
 `@deepseek-ai/dsh-agent-preset` y, dentro del preset del orquestador, cuatro
@@ -27,7 +29,7 @@ el modelo por rol se fija en `agentOptions` de cada instancia de
 | Rol | Preset (`config.id`) | Provider | Model | `maxTokens` |
 |---|---|---|---|---|
 | Orquestador | `backend-orchestrator` | — (modelo de sesión) | — | — |
-| Planner | `backend-planner` | `opencode` | `subq-savant-1.4-free` | 65536 |
+| Planner | `backend-planner` | `opencode` | `deepseek-v4.1-flash-free` | 32000 |
 | Builder | `backend-builder` | `opencode` | `muse-ember-1.1-free` | 65536 |
 | Reviewer | `backend-reviewer` | `opencode` | `nemotron-3.5-super-vl-free` | 32768 |
 | Tester | `backend-tester` | `opencode` | `seaglass-alpha-free` | 32768 |
@@ -84,7 +86,7 @@ agentOptions: { provider, model, maxTokens }
 1. **Tester no es read-only duro.** `tool-bash` no tiene allowlist de comandos
    (solo `enableRunInBackground` y `promoteOnTimeout`) y el sandbox del hijo se
    hereda del padre (`workspace-write`). La contención es persona + approval +
-   auditoría. Endurecerlo requiere un plugin guard de shell (fuera de v0.2.0).
+   auditoría. Endurecerlo requiere un plugin guard de shell (fuera de v0.2.1).
 2. **Reviewer no puede generar diffs.** Al no tener bash, `git diff` no está
    disponible: el orquestador debe pasarle el diff o la evidencia en el prompt.
 3. **Sensor inerte en el schedule actual.** `schedule-eb778b1d-...` apunta a una
@@ -153,6 +155,6 @@ Instalación y rollback:
 - Instalar con `plugin_manager` → `install_bundle` (requiere
   `danger-full-access` o approval por llamada) usando
   `spec: "file:<ruta absoluta a este directorio>"` y
-  `expected: { name: "@tiendalasmotos/dsh-agent-presets", version: "0.2.0" }`.
+  `expected: { name: "@tiendalasmotos/dsh-agent-presets", version: "0.2.1" }`.
 - Rollback: `remove_bundle` + reiniciar. Las sesiones que grabaron un
   `config.id` `backend-*` no podrán reanudarse si el bundle desaparece.
