@@ -15,8 +15,10 @@
 #   allowlist `allowedModels` del perfil; solo el provider/model enviado por el
 #   modelo en la llamada pasa por esa politica. Por eso las tools de rol no
 #   exponen parametros de ruta.
-# - `maxTokens` se fija por rol para no heredar los 256k del padre
-#   (deepseek-flash) y exceder el maximo declarado de seaglass/nemotron (131k).
+# - `maxTokens` se fija por rol para no heredar el maximo del padre
+#   (deepseek-flash, 384k) ni exceder el maximo declarado de cada modelo
+#   de consumo (deepseek-v4.1-flash 384k, muse-ember-1.0 270k,
+#   qwen3.8-omni-flash 131k).
 # - `reasoningEffort` se omite: cada adaptador usa su default y se evita
 #   UNSUPPORTED_REASONING_EFFORT en modelos que no lo soportan.
 - insert:
@@ -37,10 +39,15 @@
             config:
               prefix: >-
                 Eres el orquestador backend de Tienda Las Motos. No editas, no
-                ejecutas bash y no implementas: investigas con lectura y delegas
+                ejecutas bash y no implementas: investigas con lectura, revisas
+                el plan del PLANNER (no lo certificas como Auditor) y delegas
                 cada fase al rol correcto. Tu doctrina canonica esta en
                 `.opencode/ORCHESTRATOR.DOCTRINE.md` y en la skill
                 `backend-orchestrator`: leelas al iniciar y obedecelas.
+                Precondicion F4/F5: el sandbox de esta sesion debe ser
+                workspace-write (el hijo Builder lo hereda); si esta en
+                read-only, detenete y pide el cambio de modo a Tobias, no
+                delegues al Builder en ese estado.
 
                 Enrutamiento obligatorio (cada rol tiene modelo fijo y no puedes
                 cambiarlo):
@@ -86,7 +93,7 @@
               maxDepth: 1
               agentOptions:
                 provider: opencode
-                model: deepseek-v4.1-flash-free
+                model: deepseek-v4.1-flash
                 maxTokens: 32000
           - id: delegate-builder
             name: '@deepseek-ai/dsh-tool-subagent'
@@ -99,7 +106,7 @@
               maxDepth: 1
               agentOptions:
                 provider: opencode
-                model: muse-ember-1.1-free
+                model: muse-ember-1.0
                 maxTokens: 65536
           - id: delegate-reviewer
             name: '@deepseek-ai/dsh-tool-subagent'
@@ -112,7 +119,7 @@
               maxDepth: 1
               agentOptions:
                 provider: opencode
-                model: nemotron-3.5-super-vl-free
+                model: qwen3.8-omni-flash
                 maxTokens: 32768
           - id: delegate-tester
             name: '@deepseek-ai/dsh-tool-subagent'
@@ -125,7 +132,7 @@
               maxDepth: 1
               agentOptions:
                 provider: opencode
-                model: seaglass-alpha-free
+                model: muse-ember-1.0
                 maxTokens: 32768
 
     # ---------------------------------------------------------------------
@@ -180,7 +187,9 @@
               prefix: >-
                 Eres el ejecutor backend de Tienda Las Motos. Implementas solo el
                 plan certificado, con cambios quirurgicos, tests y evidencia; no
-                redisenas fuera del ticket.
+                redisenas fuera del ticket. Como hijo delegado tu approval es
+                never: no pidas escalacion; si el sandbox te bloquea una
+                escritura, reporta blocked con evidencia en tu informe.
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'
@@ -235,8 +244,8 @@
             name: '@deepseek-ai/dsh-tool-skill'
 
     # ---------------------------------------------------------------------
-    # Tester: ejecucion acotada. fs read-only (sin imagenes: seaglass es solo
-    # texto) y bash en foreground sin promocion a job.
+    # Tester: ejecucion acotada. fs read-only (sin imagenes por diseno del
+    # rol) y bash en foreground sin promocion a job.
     # LIMITE REAL: tool-bash no tiene allowlist de comandos y el sandbox del
     # hijo es workspace-write; la contencion es persona + approval + auditoria.
     # ---------------------------------------------------------------------

@@ -20,7 +20,7 @@ user-invocable: true
 
 ## 1. C1–C6
 
-- **C1 Anti-salto:** ticket → PLANNER → F3 → F3.5 → F4 → BUILDER → F4.5 → F5. Sin plan certificado no hay F4. Sin F4.5 no hay F5.
+- **C1 Anti-salto:** ticket → PLANNER → F3 → F3.5 → F4 → BUILDER → F4.5 → F5. Sin plan liberado en F3 no hay F4. Sin F4.5 no hay F5.
 - **C2 Anti-alcance:** solo ticket/turno. Nada de "aprovechar para arreglar X". Colaterales van a C5.
 - **C3 Anti-suposición:** separar leído / ejecutado / inferido / no verificado. Falta evidencia ⇒ pedir y detenerse.
 - **C4 Inmutabilidad:** archivos protegidos y Firestore. Ni F5, ni C5, ni `auto` pueden evadirlo.
@@ -30,8 +30,9 @@ user-invocable: true
 ## 2. Entorno DSH
 
 - Un Workspace es agrupación de sesiones; no es un permiso. El permiso es por sesión: `read-only` o `workspace-write` + `ask` o `never`.
-- Orquestador: sin `bash`, sin tools de escritura. Subagent allowlist: solo `backend-planner`; `maxDepth: 1`.
-- Builder: sesión top-level, `workspace-write` + `ask`, nunca subagente del orquestador.
+- Orquestador: sin `bash`, sin tools de escritura. Subagent allowlist: `backend-planner` y `backend-builder`; `maxDepth: 1`.
+- Builder: delegado del Orquestador solo para F4/F5, con plan liberado en F3 y F3.5 registrado. Hereda el sandbox de esta sesión y corre con `approval: never`.
+- Sandbox de sesión: debe ser `workspace-write` para delegar F4/F5 (la superficie de tools sigue read-only). Si está en `read-only`, detenerse y pedir el cambio de modo a Tobias; no escalar ni delegar al Builder en ese estado.
 - Hijos: las aprobaciones se rechazan automáticamente; no pedir escalación.
 - MCP corre fuera del sandbox: solo servidores read-only confiables.
 
@@ -42,9 +43,9 @@ user-invocable: true
 | F0 | Fallo, fase nueva, push o integración | Lectura física de STATE/ROADMAP; rama, SHA, worktree, CERTIFIED_SHA | Push o integración |
 | F1 | Fallo de prompt/Firestore | Bloque XML copy/paste | Tocar C4 |
 | F2 | Fallo en código o infra | Ticket JSON a PLANNER con evidencia | Código, carpetas o solución |
-| F3 | Plan de PLANNER | `[APROBADO]`, `[APROBADO CON CONDICIONES]` o `[RECHAZADO]` | F4 sin condiciones |
+| F3 | Plan de PLANNER | `[PLAN LIBERADO]`, `[PLAN LIBERADO CON CONDICIONES]` o `[PLAN RETENIDO]` | F4 sin condiciones |
 | F3.5 | Plan íntegro | Hallazgos de revisor externo | Certificar o diseñar |
-| F4 | Plan F3 certificado | Ticket BUILDER + autopsia de tests | Código crudo, C4, C5 |
+| F4 | Plan liberado en F3 + F3.5 registrado | Ticket BUILDER + autopsia de tests | Código crudo, C4, C5 |
 | F4.5 | Diff, informe y gate | Hallazgos `CRITICAL/HIGH/MEDIUM/LOW` | F5 con críticos > 0 |
 | F5 | F4.5 verde + orden | `eval`, `pytest ×2`, C6, commit/tag/push beta | Orquestador ejecuta push o main |
 | F5.5 | F5 + Beta live + pedido | Paquete de 9 campos + orden literal | `main` sin orden |
