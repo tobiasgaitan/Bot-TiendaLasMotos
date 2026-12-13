@@ -1,6 +1,6 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.32 | Hito: BOT-BUILD-HARNESS-PRESETS-V020-001 — Bundle v0.2.0: 6 presets + 4 tools delegación por rol | Coherence Score:  1.000 (Certificado vía GSD Framework — 1851/1851 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1851 items recolectados = 1790 tests/ + 61 scripts/)
+Versión: v10.78.33 | Hito: BOT-BUILD-HARNESS-PRESETS-V021-001 — Fallback planner a deepseek-v4.1-flash-free (cuota agotada SubQ) | Coherence Score:  1.000 (Certificado vía GSD Framework — 1851/1851 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1851 items recolectados = 1790 tests/ + 61 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
@@ -12,6 +12,15 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72
 
 ### Current Position
+**Phase:** BOT-BUILD-HARNESS-PRESETS-V021-001 (v10.78.33) — Fallback planner a deepseek-v4.1-flash-free (cuota agotada SubQ).
+- **Evidencia:** [BOT-BUILD-HARNESS-PRESETS-V021-001] Fallback planner a deepseek-v4.1-flash-free (cuota agotada SubQ)
+- **Componentes:** `.dsh/presets/tienda-agent-presets/README.md`, `.dsh/presets/tienda-agent-presets/cordis.patch.yml`, `.dsh/presets/tienda-agent-presets/package.json`
+- **Certificación:** 1851/1851 PASSED (denominador M4-003: 1851 (1790 tests/ + 61 scripts/)); Score 1.000; intacto
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.33):
+  - **Documento Maestro:** hito 75 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.33.
+  - **Verificación:** `npx agent-cli eval` → 1851/1851, Score 1.000.
+### Posición anterior (BOT-BUILD-HARNESS-PRESETS-V020-001)
 **Phase:** BOT-BUILD-HARNESS-PRESETS-V020-001 (v10.78.32) — Bundle v0.2.0: 6 presets + 4 tools delegación por rol.
 - **Evidencia:** [BOT-BUILD-HARNESS-PRESETS-V020-001] Bundle v0.2.0: 6 presets + 4 tools delegación por rol
 - **Componentes:** `.dsh/presets/tienda-agent-presets/README.md`, `.dsh/presets/tienda-agent-presets/cordis.patch.yml`, `.dsh/presets/tienda-agent-presets/package.json`
@@ -371,12 +380,12 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-BUILD-HARNESS-PRESETS-001 (v10.78.31) — Presets Cordis backend: orchestrator, planner, builder y automation-sensor.
-**Current:** BOT-BUILD-HARNESS-PRESETS-V020-001 (v10.78.32) — Bundle v0.2.0: 6 presets + 4 tools delegación por rol.
-**Next:** BOT-BUILD-HARNESS-INSTALL-V020-001
+**Previous:** BOT-BUILD-HARNESS-PRESETS-V020-001 (v10.78.32) — Bundle v0.2.0: 6 presets + 4 tools delegación por rol.
+**Current:** BOT-BUILD-HARNESS-PRESETS-V021-001 (v10.78.33) — Fallback planner a deepseek-v4.1-flash-free (cuota agotada SubQ).
+**Next:** BOT-BUILD-HARNESS-INSTALL-V021-001
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-12-13 (BOT-BUILD-HARNESS-PRESETS-V020-001 completado; hito 74; v10.78.32)*
+*Last updated: 2026-12-13 (BOT-BUILD-HARNESS-PRESETS-V021-001 completado; hito 75; v10.78.33)*
