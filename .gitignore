@@ -76,6 +76,7 @@ S-TOON-Protocol/
 .opencode/*
 !.opencode/AUDITOR_INSTRUCTIONS.md
 !.opencode/opencode.json.example
+!.opencode/ORCHESTRATOR.DOCTRINE.md
 
 # Resultados de pruebas de tráfico (no versionar; bloquean check_worktree de F5)
 scripts/f4_5_traffic/results/20261210-123414/
