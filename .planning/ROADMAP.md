@@ -1,6 +1,7 @@
 # Roadmap - Bot-TiendaLasMotos
  
 ## Tasks Completadas (v10.47.5+)
+- [x] **BOT-BUILD-HARNESS-PRESETS-V020-001 (v10.78.32): Bundle v0.2.0: 6 presets + 4 tools delegación por rol** [[BOT-BUILD-HARNESS-PRESETS-V020-001] Bundle v0.2.0: 6 presets + 4 tools delegación por rol; componentes: `.dsh/presets/tienda-agent-presets/README.md`, `.dsh/presets/tienda-agent-presets/cordis.patch.yml`, `.dsh/presets/tienda-agent-presets/package.json`. Certificación: 1851/1851 PASSED (denominador M4-003: 1851 (1790 tests/ + 61 scripts/)); Score 1.000; intacto]
 - [x] **BOT-BUILD-HARNESS-PRESETS-001 (v10.78.31): Presets Cordis backend: orchestrator, planner, builder y automation-sensor** [[BOT-BUILD-HARNESS-PRESETS-001] Presets Cordis backend: orchestrator, planner, builder y automation-sensor; componentes: `.dsh/presets/tienda-agent-presets/cordis.patch.yml`, `.dsh/presets/tienda-agent-presets/package.json`. Certificación: 1851/1851 PASSED (denominador M4-003: 1851 (1790 tests/ + 61 scripts/)); Score 1.000; C4 intacto.]
 - [x] **BOT-BUILD-HARNESS-SKILL-005 (v10.78.30): SKILL.md DSH orquestador backend + C6 sync. v10.78.30** [[BOT-BUILD-HARNESS-SKILL-005] SKILL.md DSH orquestador backend + C6 sync. v10.78.30; componentes: `.dsh/skills/backend-orchestrator/SKILL.md`, `.dsh/skills/backend-orchestrator/references/evidence.md`, `.dsh/skills/backend-orchestrator/references/f2-ticket.md`, `.dsh/skills/backend-orchestrator/references/f4-ticket.md`, `.dsh/skills/backend-orchestrator/references/f55-package.md`. Certificación: 1851/1851 PASSED (denominador M4-003: 1851 (1790 tests/ + 61 scripts/)); Score 1.000; C4 intacto.]
 - [x] **BOT-INFRA-WARP-SYNC (v10.78.29): Reconciliación documental — Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72** [Sincronización de versión post-backfill; C4 intacto.]
@@ -205,4 +206,4 @@
 - **Tests:** `tests/test_f5_append_milestone.py`; `tests/test_f5_doc_sync.py` `94 passed`; full eval actual `1591`, **documental denominador permanece 1564**; no hito69; no bump `v10.78.27`; no `f5 certify`; no tag rewrite.
 - **Bash 3.2:** verificado; no shell changes C5-214; safe `"${arr[@]+"${arr[@]}"}"`; no Bash4; no `sed`, no `sed /g`.
 
-*Last updated: 2026-12-12 (BOT-BUILD-HARNESS-PRESETS-001 completado; denominador 1851 (1790 tests/ + 61 scripts/))*
+*Last updated: 2026-12-13 (BOT-BUILD-HARNESS-PRESETS-V020-001 completado; denominador 1851 (1790 tests/ + 61 scripts/))*
