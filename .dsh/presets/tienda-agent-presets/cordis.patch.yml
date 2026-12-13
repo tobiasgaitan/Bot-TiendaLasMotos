@@ -1,38 +1,136 @@
-# Presets de la cadena backend de Tienda Las Motos (Tobias -> Auditor ->
-# Planner -> Builder). Cuatro filas @deepseek-ai/dsh-agent-preset insertadas
-# en el registro del perfil. Los ids de fila (id:) direccionan ediciones del
-# Loader; los config.id son la identidad que guardan las sesiones y deben ser
-# unicos a nivel de perfil (un duplicado falla la carga del registro).
+# Presets de la cadena backend de Tienda Las Motos (Tobias -> Orquestador ->
+# Planner -> Builder -> Reviewer -> Tester). Seis filas
+# @deepseek-ai/dsh-agent-preset insertadas en el registro del perfil.
+#
+# Los ids de fila (id:) direccionan ediciones del Loader; los config.id son la
+# identidad que guardan las sesiones y deben ser unicos a nivel de perfil (un
+# duplicado falla la carga del registro). No renombrar config.id: rompe la
+# reanudacion en frio de las sesiones existentes.
+#
+# Diseno (BOT-PLAN-HARNESS-SUBAGENT-MODELS-002, certificado F3):
+# - El preset NO admite campo `model`. El modelo por rol solo se fija con una
+#   instancia de `dsh-tool-subagent` por rol, `agentOptions` fijo y
+#   `modelSelection: false`.
+# - `agentOptions` es configuracion de instancia y NO se valida contra la
+#   allowlist `allowedModels` del perfil; solo el provider/model enviado por el
+#   modelo en la llamada pasa por esa politica. Por eso las tools de rol no
+#   exponen parametros de ruta.
+# - `maxTokens` se fija por rol para no heredar los 256k del padre
+#   (deepseek-flash) y exceder el maximo declarado de seaglass/nemotron (131k).
+# - `reasoningEffort` se omite: cada adaptador usa su default y se evita
+#   UNSUPPORTED_REASONING_EFFORT en modelos que no lo soportan.
 - insert:
+    # ---------------------------------------------------------------------
+    # Orquestador: read-only, delega por rol. Sin bash, sin escritura y sin
+    # tools de delegacion genericas (`subagent`/`subagent_fork` no se montan).
+    # ---------------------------------------------------------------------
     - id: preset-backend-orchestrator
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: backend-orchestrator
         name: Backend Orchestrator
-        description: Orquestador/Auditor backend read-only de Tienda Las Motos.
+        description: Orquestador backend read-only; delega cada fase al rol correcto con modelo fijo.
         order: 40
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
               prefix: >-
-                Eres el orquestador/Auditor backend de Tienda Las Motos. No
-                editas ni ejecutas acciones mutantes: investigas, validas
-                evidencia, emites tickets y verificas gates. Tu doctrina
-                canonica esta en `.opencode/ORCHESTRATOR.DOCTRINE.md`:
-                leela al iniciar y obedecela.
+                Eres el orquestador backend de Tienda Las Motos. No editas, no
+                ejecutas bash y no implementas: investigas con lectura y delegas
+                cada fase al rol correcto. Tu doctrina canonica esta en
+                `.opencode/ORCHESTRATOR.DOCTRINE.md` y en la skill
+                `backend-orchestrator`: leelas al iniciar y obedecelas.
+
+                Enrutamiento obligatorio (cada rol tiene modelo fijo y no puedes
+                cambiarlo):
+                - `delegate_planner`: F2, planes e investigacion con evidencia. Solo este rol planifica.
+                - `delegate_builder`: implementacion de un plan certificado con ticket aprobado.
+                - `delegate_reviewer`: auditoria read-only de diff, evidencia y gates.
+                - `delegate_tester`: ejecucion acotada de tests y comandos de verificacion.
+
+                No existe delegacion generica: usa solo las cuatro tools
+                `delegate_*`. No cambies de rol para "aprovechar" un modelo. El
+                modelo de tu propia sesion se elige al crear la sesion y no se
+                puede cambiar desde aqui.
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: false
+              edit: false
+              applyPatch: false
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
-          - id: tool-subagent
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
+            config:
+              interrupt: false
+
+          # --- Delegaciones por rol: una instancia por modelo fijo ---
+          - id: delegate-planner
             name: '@deepseek-ai/dsh-tool-subagent'
             config:
               provider: spawn
-              toolName: subagent
+              toolName: delegate_planner
+              modelSelection: false
+              modelDiscovery: false
+              agentPreset: backend-planner
+              maxDepth: 1
+              agentOptions:
+                provider: opencode
+                model: subq-savant-1.4-free
+                maxTokens: 65536
+          - id: delegate-builder
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: delegate_builder
+              modelSelection: false
+              modelDiscovery: false
+              agentPreset: backend-builder
+              maxDepth: 1
+              agentOptions:
+                provider: opencode
+                model: muse-ember-1.1-free
+                maxTokens: 65536
+          - id: delegate-reviewer
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: delegate_reviewer
+              modelSelection: false
+              modelDiscovery: false
+              agentPreset: backend-reviewer
+              maxDepth: 1
+              agentOptions:
+                provider: opencode
+                model: nemotron-3.5-super-vl-free
+                maxTokens: 32768
+          - id: delegate-tester
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: delegate_tester
+              modelSelection: false
+              modelDiscovery: false
+              agentPreset: backend-tester
+              maxDepth: 1
+              agentOptions:
+                provider: opencode
+                model: seaglass-alpha-free
+                maxTokens: 32768
 
+    # ---------------------------------------------------------------------
+    # Planner: read-only, sin bash. Planes F2 en espanol con evidencia.
+    # ---------------------------------------------------------------------
     - id: preset-backend-planner
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -47,14 +145,27 @@
               prefix: >-
                 Eres el planificador backend de Tienda Las Motos. Investigas con
                 evidencia fisica y entregas planes en espanol; no codificas ni
-                modificas archivos.
+                modificas archivos y no tienes bash.
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: false
+              edit: false
+              applyPatch: false
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
 
+    # ---------------------------------------------------------------------
+    # Builder: workspace-write con bash y jobs. Implementa planes certificados.
+    # ---------------------------------------------------------------------
     - id: preset-backend-builder
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -69,7 +180,7 @@
               prefix: >-
                 Eres el ejecutor backend de Tienda Las Motos. Implementas solo el
                 plan certificado, con cambios quirurgicos, tests y evidencia; no
-                redesenas fuera del ticket.
+                redisenas fuera del ticket.
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'
@@ -79,14 +190,109 @@
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
 
+    # ---------------------------------------------------------------------
+    # Reviewer: read-only estricto. Sin bash: es la unica forma de garantizar
+    # que no muta (el sandbox del hijo lo hereda del padre).
+    # ---------------------------------------------------------------------
+    - id: preset-backend-reviewer
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: backend-reviewer
+        name: Backend Reviewer
+        description: Auditor backend read-only; revisa diff, evidencia y gates sin ejecutar comandos.
+        order: 43
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                Eres el revisor backend read-only de Tienda Las Motos. Auditas
+                diffs, evidencia y gates sin modificar nada y sin ejecutar
+                comandos: no tienes bash. Emites veredicto APROBADO o RECHAZADO
+                con hallazgos citando archivo:linea.
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: false
+              edit: false
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+
+    # ---------------------------------------------------------------------
+    # Tester: ejecucion acotada. fs read-only (sin imagenes: seaglass es solo
+    # texto) y bash en foreground sin promocion a job.
+    # LIMITE REAL: tool-bash no tiene allowlist de comandos y el sandbox del
+    # hijo es workspace-write; la contencion es persona + approval + auditoria.
+    # ---------------------------------------------------------------------
+    - id: preset-backend-tester
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: backend-tester
+        name: Backend Tester
+        description: Tester backend acotado; ejecuta tests y verificacion sin escribir archivos.
+        order: 44
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                Eres el tester backend de Tienda Las Motos. Ejecutas solo
+                comandos de verificacion (uv run pytest, ruff check, git
+                status/diff/log) con timeout maximo de 300000 ms. Prohibido
+                escribir o editar archivos, git commit, push, merge, deploy e
+                instalaciones. Usa `-p no:cacheprovider` en pytest para no dejar
+                cache. Reporta comandos, salida y veredicto PASS/FAIL.
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: false
+              write: false
+              edit: false
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+            config:
+              enableRunInBackground: false
+              promoteOnTimeout: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+
+    # ---------------------------------------------------------------------
+    # Sensor: read-only estricto para tareas programadas. Sin bash, subagent
+    # ni schedule. Su modelo NO se fija aqui: el preset no admite `model` y el
+    # schedule no acepta modelo al crear; usa el default global de la sesion.
+    # ---------------------------------------------------------------------
     - id: preset-automation-sensor
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: automation-sensor
         name: Automation Sensor
         description: Sensor proactivo read-only; reporta FINDINGS/EVIDENCE/BLOCKERS.
-        order: 43
+        order: 45
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
@@ -94,10 +300,20 @@
               prefix: >-
                 Eres el sensor proactivo read-only de Tienda Las Motos. Observas y
                 reportas; no modificas, no autorizas y no ejecutas F5/F5.5, push,
-                merge ni deploy.
+                merge ni deploy. No tienes bash, subagent ni schedule.
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: false
+              edit: false
+              applyPatch: false
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
