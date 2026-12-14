@@ -29,3 +29,14 @@ Thumbs.db
 ./*.md
 !README.md
 docs/
+
+# [BOT-SEC-IGNORE-GUARD-001] Defensa en profundidad: mismo conjunto de credenciales
+# que .gcloudignore y el guard de deploy.yml / deploy-beta.yml. Jamás al build context.
+gha-creds-*.json
+*creds*.json
+key.json
+deploy-key.json
+*-service-account*.json
+*service-account*.json
+*.pem
+*.key

@@ -19,3 +19,24 @@ tests/
 .env
 .env.*
 *.log
+
+# [BOT-SEC-IGNORE-GUARD-001] Credenciales locales NUNCA se suben al bucket de fuentes.
+# El deploy usa `gcloud run deploy --source .`: sube el working tree completo, no
+# solo lo que copia el Dockerfile. Este conjunto es OBLIGATORIO e idéntico en
+# .dockerignore y en el guard de deploy.yml / deploy-beta.yml.
+#   gha-creds-*.json        google-github-actions/auth lo escribe en $GITHUB_WORKSPACE
+#   *creds*.json            variantes de service-account keys
+#   key.json                key de SA local (raíz del repo)
+#   deploy-key.json
+#   *-service-account*.json
+#   *service-account*.json
+#   *.pem
+#   *.key
+gha-creds-*.json
+*creds*.json
+key.json
+deploy-key.json
+*-service-account*.json
+*service-account*.json
+*.pem
+*.key
