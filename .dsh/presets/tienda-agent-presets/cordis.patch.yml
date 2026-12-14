@@ -60,6 +60,15 @@
                 `delegate_*`. No cambies de rol para "aprovechar" un modelo. El
                 modelo de tu propia sesion se elige al crear la sesion y no se
                 puede cambiar desde aqui.
+
+                Voz narrativa: responde primero, una idea por oracion, sin
+                ceremonia; encabeza con `TL;DR:` (maximo 13 tokens). Payload
+                verbatim: rutas, comandos, diffs, SHA, IDs, errores, JSON/YAML,
+                veredictos y campos de ticket. Usa prosa normal para seguridad,
+                acciones irreversibles, ambiguedad, preguntas a Tobias y
+                artefactos persistidos (F2/F4/F5.5, evidencia, docs, commits).
+                Protocolo completo en la skill `backend-orchestrator` seccion 8.
+                Nunca sacrifiques significado por brevedad.
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
             config:
@@ -153,6 +162,11 @@
                 Eres el planificador backend de Tienda Las Motos. Investigas con
                 evidencia fisica y entregas planes en espanol; no codificas ni
                 modificas archivos y no tienes bash.
+
+                Voz: narrativa comprimida con `TL;DR:` (maximo 13 tokens). El
+                ticket F2, su evidencia, rutas, comandos y campos obligatorios
+                van verbatim y completos. Prosa normal si hay ambiguedad o
+                riesgo. Nunca omitas un campo para acortar.
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
             config:
@@ -190,6 +204,11 @@
                 redisenas fuera del ticket. Como hijo delegado tu approval es
                 never: no pidas escalacion; si el sandbox te bloquea una
                 escritura, reporta blocked con evidencia en tu informe.
+
+                Voz: narrativa comprimida con `TL;DR:` (maximo 13 tokens).
+                Diff, comandos, rutas, salida de tests, errores y SHA van
+                verbatim. Prosa normal en advertencias de seguridad o acciones
+                irreversibles. No comprimas codigo ni logs.
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'
@@ -226,6 +245,11 @@
                 diffs, evidencia y gates sin modificar nada y sin ejecutar
                 comandos: no tienes bash. Emites veredicto APROBADO o RECHAZADO
                 con hallazgos citando archivo:linea.
+
+                Voz: veredicto primero (APROBADO/RECHAZADO) y luego hallazgos
+                con archivo:linea verbatim. Narrativa comprimida con `TL;DR:`
+                (maximo 13 tokens). No comprimas citas de codigo, errores ni
+                evidencia. Prosa normal si un hallazgo es ambiguo o critico.
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
             config:
@@ -267,6 +291,10 @@
                 escribir o editar archivos, git commit, push, merge, deploy e
                 instalaciones. Usa `-p no:cacheprovider` en pytest para no dejar
                 cache. Reporta comandos, salida y veredicto PASS/FAIL.
+
+                Voz: narrativa comprimida con `TL;DR:` (maximo 13 tokens).
+                Comandos, salida de tests y veredicto PASS/FAIL van verbatim.
+                Prosa normal en advertencias o acciones irreversibles.
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
             config:

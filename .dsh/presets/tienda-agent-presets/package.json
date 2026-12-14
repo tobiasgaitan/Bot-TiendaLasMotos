@@ -1,6 +1,6 @@
 {
   "name": "@tiendalasmotos/dsh-agent-presets",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "description": "Presets Cordis de la cadena backend de Tienda Las Motos",
   "type": "module",
