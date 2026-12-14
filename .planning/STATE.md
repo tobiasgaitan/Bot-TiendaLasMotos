@@ -1,6 +1,6 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.37 | Hito: BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 — habilita delegate_builder, corrige roles F3, regla sandbox workspace-write | Coherence Score:  1.000 (Certificado vía GSD Framework — 1869/1869 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1869 items recolectados = 1808 tests/ + 61 scripts/)
+Versión: v10.78.37 | Hito: BOT-BUILD-HARNESS-CAVEMAN-COMPLIANCE-001 — Default del perfil vivo a opencode/deepseek-v4.1-flash para cumplimiento de voz caveman (limite documentado, sin guard determinista) | Coherence Score:  1.000 (Certificado vía GSD Framework — 1869/1869 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1869 items recolectados = 1808 tests/ + 61 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
@@ -12,6 +12,24 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72
 
 ### Current Position
+**Phase:** BOT-BUILD-HARNESS-CAVEMAN-COMPLIANCE-001 (v10.78.37) — Default del perfil vivo a opencode/deepseek-v4.1-flash para cumplimiento de voz caveman (limite documentado, sin guard determinista).
+- **Evidencia:** Replay smoke test con historial real: Nemotron free 0/2 original + 0/1 primacia + 0/4 few-shot; deepseek-v4.1-flash 4/4 TL;DR <=13 tokens; eval 1869/1869 Score 1.000; matriz de subagentes intacta
+- **Componentes:** ~/.dsh/profiles/desktop/cordis.patch.yml (agent-default-model), .dsh/presets/tienda-agent-presets/README.md, STATE/ROADMAP/DOCUMENTO_MAESTRO
+- **Certificación:** 1869/1869 PASSED (denominador M4-003: 1869 (1808 tests/ + 61 scripts/)); Score 1.000; C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.37):
+  - **Documento Maestro:** hito 81 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.37.
+  - **Verificación:** `npx agent-cli eval` → 1869/1869, Score 1.000.
+### Posición anterior (BOT-BUILD-HARNESS-CAVEMAN-VOICE-001)
+**Phase:** BOT-BUILD-HARNESS-CAVEMAN-VOICE-001 (v10.78.37) — Voz comprimida caveman en orquestador y presets planner/builder/reviewer/tester (bundle 0.2.3; sin proxy ni plugin).
+- **Evidencia:** npx agent-cli eval 1869/1869 Score 1.000; YAML 6 filas/4 delegaciones intactas; matriz de modelos intacta
+- **Componentes:** cordis.patch.yml (voz en 5 personas), SKILL.md seccion 8, package.json 0.2.3, README
+- **Certificación:** 1869/1869 PASSED (denominador M4-003: 1869 (1808 tests/ + 61 scripts/)); Score 1.000; C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.37):
+  - **Documento Maestro:** hito 80 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.37.
+  - **Verificación:** `npx agent-cli eval` → 1869/1869, Score 1.000.
+### Posición anterior (BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001)
 **Phase:** BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 (v10.78.37) — habilita delegate_builder, corrige roles F3, regla sandbox workspace-write.
 - **Evidencia:** commit 933e6d0 (2026-12-13 18:29, 3 archivos, +548/-15); excepción .gitignore en commit 77c3418; canarios K7/K8 verdes (evidencia de sesión 2026-12-13); consolidación retroactiva: precede a los hitos 77/78 y viajó en el push 7148eff..5260258 (C5-246).
 - **Componentes:** `.dsh/presets/tienda-agent-presets/cordis.patch.yml`, `.dsh/skills/backend-orchestrator/SKILL.md`, `.opencode/ORCHESTRATOR.DOCTRINE.md`, `.gitignore`
@@ -362,6 +380,7 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 - P7-ABSOLUTE-CEILING: exención limitada al ceiling absoluto 120s; más allá → cut/degradación (no se permiten turnos infinitos).
 
 ### Colaterales abiertos
+- **BOT-PLAN-HARNESS-CAVEMAN-PROXY-002 (parked):** evaluar @lornatang/dsh-caveman para compresión de tool-results y ahorro de ~42.9% en tokens de entrada. Prerequisitos: DSH rc.2 probado, perfil desechable, telemetría off, verificación de fuga cavecrew-*. Riesgos: C5-HARNESS-009/010/011.
 - **C5-052:** greeting whitespace-only en `_build_canonical_paso1_caption` (preexistente, ruta `str(user_name or "").strip()`); evaluar normalización.
 - **C5-037:** CERRADO EN VIVO 2026-08-12 (v10.71.0) — backstop PRICE-LOCK v2; prueba en vivo ✅ 6:24 p.m.: precio $8.329.000 visible + imagen + Ficha + cierre (escenario "moto automática a crédito").
 - **C5-060:** text-only path PASO 1 con crédito (URL-Lock reject sin sustituto) decapita $ en _send_whatsapp_message :2782 sin wrapper. Diferido.
@@ -451,12 +470,17 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-BUILD-C5-228-229-INIT-RESILIENCE-001 (v10.78.36) — feat(startup): recuperación por etapas de la hidratación con presupuesto acotado (180s) y terminal observable en /health.
-**Current:** BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 (v10.78.37) — habilita delegate_builder, corrige roles F3, regla sandbox workspace-write.
+**Previous:** BOT-BUILD-HARNESS-CAVEMAN-VOICE-001 (v10.78.37) — Voz comprimida caveman en orquestador y presets planner/builder/reviewer/tester (bundle 0.2.3; sin proxy ni plugin).
+**Current:** BOT-BUILD-HARNESS-CAVEMAN-COMPLIANCE-001 (v10.78.37) — Default del perfil vivo a opencode/deepseek-v4.1-flash para cumplimiento de voz caveman (limite documentado, sin guard determinista).
 **Next:** Pendiente de definición.
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
+### Glosario
+- **DeepSeek Harness (DSH):** Arnés local de orquestación de agentes (planner/builder/reviewer/tester). Rutas: `.dsh/`. Hitos: 72-79, 80-81. No confundir con 'Higiene de Arnés' (Milestone 4, purga de scripts) ni con IDs de modelo (`opencode/deepseek-v4.1-flash`).
+- **Higiene de Arnés:** Milestone 4 (hitos 25-29): purga de scripts zombie, verify_*.py obsoletos, import-time no-saneado. No es la app DSH.
+- **opencode/deepseek-v4.1-flash:** ID de modelo certificado para planner/orquestador. Display name en UI: 'DeepSeek V4.1 Flash 1017'. No es la herramienta OpenCode ni la app DSH.
+
 ---
-*Last updated: 2026-12-14 (BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 completado; hito 79; v10.78.37)*
+*Last updated: 2026-12-14 (BOT-BUILD-HARNESS-CAVEMAN-COMPLIANCE-001 completado; hito 81; v10.78.37)*
