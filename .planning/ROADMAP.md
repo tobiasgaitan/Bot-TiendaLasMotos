@@ -195,7 +195,7 @@
 
 ### C6 — Registro de cierre (2026-12-14)
 - **Chequeo de alertas (15:52Z→23:05Z):** sin disparos. Uptime 100 % (88/88 puntos por check, prod y beta), 0 series 5xx, 0 series de `terminal_startup_failures`, 0 alertas abiertas; 4 políticas `enabled`.
-- **Incidente:** SA `github-actions-deploy`; `gha-creds-*.json` en zip del 2026-07-19 — NO VERIFICADO. Claves `aaea7ffe…` revocada / `bb7f6d3c…` rotación — NO VERIFICADO; inventario actual: 5 claves vivas (3 user-managed sin expiración, 2 system-managed con expiración).
+- **Incidente:** SA `github-actions-deploy`; `gha-creds-*.json` en zip del 2026-07-19 — NO VERIFICADO. Claves VERIFICADAS por audit log: `aaea7ffe…` revocada el 2026-12-14T04:14:29Z; rotación `bb7f6d3c…` creada 2026-12-14T04:01:49Z sin expiración; 2 system-managed restantes (exp. 2027-04-02). `bot-admin@`: 5 claves vivas, 3 user-managed sin expiración (incluida la de `key.json`) y 2 system-managed con expiración.
 - **Clave local:** `key.json` (`private_key_id=35023c6a…`) coincide con una clave USER_MANAGED viva sin expiración. ESCALADO; no se borró ni rotó.
 - **Mitigación:** 8 patrones en `.gcloudignore`/`.dockerignore`; Guard fail-closed antes de auth en `deploy.yml`/`deploy-beta.yml`; commit `766f0de`; causa raíz `google-github-actions/auth@v3` + `--source .`.
 - **Observabilidad:** canal `9147667542869212726` VERIFIED; uptime checks prod/beta; 4 políticas con IDs `16210756706164914309`, `4032405807642958955`, `5715020850726404734`, `6362138398524533101`; métrica `terminal_startup_failures`; C5-N5 cerrado en detección, residual de auto-recuperación abierto.

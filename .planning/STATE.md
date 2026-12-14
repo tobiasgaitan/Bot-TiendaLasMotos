@@ -387,10 +387,10 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 **INCIDENTE (según el ticket; lo no re-verificado se marca NO VERIFICADO):**
 - SA `github-actions-deploy`; `gha-creds-*.json` presente en el zip fuente del **2026-07-19** (subida manual) — **NO VERIFICADO** en esta sesión.
 - Objeto en `gs://run-sources-tiendalasmotos-us-central1/services/bot-tiendalasmotos/` — **NO VERIFICADO** (el bucket existe con 480 objetos; el objeto concreto de julio no se localizó).
-- Clave `aaea7ffe…` revocada y rotación a `bb7f6d3c…` — **NO VERIFICADO**: ninguna de esas IDs aparece en el inventario actual de `bot-admin@tiendalasmotos.iam.gserviceaccount.com`.
-- "Las dos claves restantes son system-managed" — **CORREGIDO**: el inventario actual es 5 claves vivas (3 user-managed sin expiración + 2 system-managed con expiración).
+- Claves del SA de deploy **VERIFICADAS** por audit log e inventario: `aaea7ffe…` (`github-actions-deploy`) creada 2026-02-24 y **revocada** el 2026-12-14T04:14:29Z; rotación a `bb7f6d3c…` creada 2026-12-14T04:01:49Z, USER_MANAGED, sin expiración; las 2 claves restantes del SA son SYSTEM_MANAGED (exp. 2027-04-02). El SA del incidente es `github-actions-deploy`, no `bot-admin`.
+- Chequeo separado de `bot-admin@`: 5 claves vivas, 3 USER_MANAGED sin expiración (incluida `35023c6a…`, la de `key.json`) y 2 SYSTEM_MANAGED con expiración.
 - Imagen de prod limpia (15 capas sin el archivo) — **NO VERIFICADO**.
-- Zip borrado/ausente y sin versionado/delete logs — **NO VERIFICADO**; la consulta de audit logs de IAM no devolvió eventos.
+- Zip borrado/ausente — **NO VERIFICADO** (no se localizó el objeto). Los audit logs de IAM **sí** están disponibles (Admin Activity, 400 d): muestran la revocación y la rotación. El ticket decía "sin delete logs activos" — **CORREGIDO**.
 
 **Verificación de la clave local (solo `private_key_id`):** `key.json` (hoy `~/.gcloud-keys/tiendalasmotos-bot-admin-key.json`) declara `private_key_id=35023c6a5d39a84e3080e91fbf6f9ae4739094fb` y `client_email=bot-admin@tiendalasmotos.iam.gserviceaccount.com`. Esa ID **coincide con una clave USER_MANAGED viva**, creada `2026-05-06T01:59:00Z`, sin expiración (`9999-12-31`). **ESCALADO:** `key.json` es una clave viva; no se borró ni rotó en este ticket (stop condition). Inventario verificado: `de7dfcda…` (2026-02-02, sin exp.), `084f7f51…` (2026-05-06T01:58:23Z, sin exp.), `35023c6a…` (2026-05-06T01:59:00Z, sin exp.), `c118fb56…` (system, exp. 2027-04-02), `f70d48a8…` (system, exp. 2028-11-17).
 
