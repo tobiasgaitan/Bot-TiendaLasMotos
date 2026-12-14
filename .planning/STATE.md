@@ -1,6 +1,6 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.36 | Hito: BOT-BUILD-C5-228-229-INIT-RESILIENCE-001 — feat(startup): recuperación por etapas de la hidratación con presupuesto acotado (180s) y terminal observable en /health | Coherence Score:  1.000 (Certificado vía GSD Framework — 1869/1869 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1869 items recolectados = 1808 tests/ + 61 scripts/)
+Versión: v10.78.37 | Hito: BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 — habilita delegate_builder, corrige roles F3, regla sandbox workspace-write | Coherence Score:  1.000 (Certificado vía GSD Framework — 1869/1869 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1869 items recolectados = 1808 tests/ + 61 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
@@ -12,6 +12,15 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72
 
 ### Current Position
+**Phase:** BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 (v10.78.37) — habilita delegate_builder, corrige roles F3, regla sandbox workspace-write.
+- **Evidencia:** commit 933e6d0 (2026-12-13 18:29, 3 archivos, +548/-15); excepción .gitignore en commit 77c3418; canarios K7/K8 verdes (evidencia de sesión 2026-12-13); consolidación retroactiva: precede a los hitos 77/78 y viajó en el push 7148eff..5260258 (C5-246).
+- **Componentes:** `.dsh/presets/tienda-agent-presets/cordis.patch.yml`, `.dsh/skills/backend-orchestrator/SKILL.md`, `.opencode/ORCHESTRATOR.DOCTRINE.md`, `.gitignore`
+- **Certificación:** 1869/1869 PASSED (denominador M4-003: 1869 (1808 tests/ + 61 scripts/)); Score 1.000; ΔM4-003=0; C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.37):
+  - **Documento Maestro:** hito 79 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.37.
+  - **Verificación:** `npx agent-cli eval` → 1869/1869, Score 1.000.
+### Posición anterior (BOT-BUILD-C5-228-229-INIT-RESILIENCE-001)
 **Phase:** BOT-BUILD-C5-228-229-INIT-RESILIENCE-001 (v10.78.36) — feat(startup): recuperación por etapas de la hidratación con presupuesto acotado (180s) y terminal observable en /health.
 - **Evidencia:** Etapas A/B/C con clientes reutilizados, deadline 60s, drenaje y backoff clampados, hung terminal sin reintento; memoria offloaded con cota 5s no fatal; short-circuit C-1 en webhook/task-processor. Repines C-2 (P10f por valor, test 205 por timeout de etapa C). Evidencia: pytest 1869 x2, eval Score 1.000, 6 mordidas verificadas y restauradas.
 - **Componentes:** `app/main.py`, `app/routers/whatsapp.py`, `tests/test_genai_warmup_retry_069.py`, `tests/test_startup_hydration_resilience_228_229.py`, `tests/test_startup_lock.py`
@@ -430,6 +439,7 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 - **C5-250** (LOW, ABIERTO): `.npmrc.bak` con placeholder, no ignorado por git, sin secreto. Registrado en v10.78.36.
 - **C5-251** (LOW, ABIERTO): `hydration_attempts` puede quedar en 0 si el deadline de hidratación vence antes del primer intento. Registrado en v10.78.36.
 - **C5-252** (MEDIUM, ABIERTO): `app/routers/admin.py:349` (ConfigLoader) y `:404/:470` (memory_service) leen singletons sin guard `catalog_ready`; acotado (RLock + assign-at-end, sin lectura rasgada). Registrado en v10.78.36.
+- **C5-HARNESS-008** (HIGH, ABIERTO; fusiona C5-HARNESS-001, mismo hallazgo duplicado): no existe superficie model-facing para que el modelo/subagente consulte su consumo de tokens; el contrato token_consumption está definido en §5 del plan BOT-PLAN-HARNESS-ORCHESTRATOR-FIX-001 pero sin mecanismo implementable en el harness actual. Dependencia: plugin nuevo subagent_usage fuera del bundle tienda-agent-presets. Ticket futuro: BOT-PLAN-HARNESS-TOKEN-USAGE-001.
 - **C5-N1** (MEDIUM, ABIERTO): `_ensure_services` corre antes del guard en otros call sites, hace Secret Manager sin caché por request y no usa `app.state.db`. C-1 solo mitiga el arranque.
 - **C5-N2** (MEDIUM, ABIERTO): `FinanceConfigLoader` no se hidrata en el arranque; el primer `get_financial_config()` dispara lectura síncrona de Firestore en el event loop. Requiere decisión de Tobias.
 - **C5-N3** (MEDIUM, ABIERTO): `ConfigLoader.load_all` enmascara errores con defaults; `catalog_ready` puede convivir con personalidad/routing por defecto. Preexistente como fail-safe deliberado; cambio exige decisión de Tobias.
@@ -441,12 +451,12 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-BUILD-C5-069-GENAI-WARMUP-RETRY-001 (v10.78.35) — fix(genai-warmup): reintento acotado N=3 con drenaje 5s y estado terminal observable en /health.
-**Current:** BOT-BUILD-C5-228-229-INIT-RESILIENCE-001 (v10.78.36) — feat(startup): recuperación por etapas de la hidratación con presupuesto acotado (180s) y terminal observable en /health.
+**Previous:** BOT-BUILD-C5-228-229-INIT-RESILIENCE-001 (v10.78.36) — feat(startup): recuperación por etapas de la hidratación con presupuesto acotado (180s) y terminal observable en /health.
+**Current:** BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 (v10.78.37) — habilita delegate_builder, corrige roles F3, regla sandbox workspace-write.
 **Next:** Pendiente de definición.
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-12-13 (BOT-BUILD-C5-228-229-INIT-RESILIENCE-001 completado; hito 78; v10.78.36)*
+*Last updated: 2026-12-14 (BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 completado; hito 79; v10.78.37)*
