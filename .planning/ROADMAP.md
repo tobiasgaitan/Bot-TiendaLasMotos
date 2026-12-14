@@ -1,6 +1,9 @@
 # Roadmap - Bot-TiendaLasMotos
  
 ## Tasks Completadas (v10.47.5+)
+- [x] **BOT-DOCS-C6-CIERRE-001 (sin hito, sin bump): Cierre de registro C6 — credenciales, observabilidad, promoción y ventana híbrida** [Solo documentación; versión v10.78.37 intacta; detalle en STATE.md § C6. Evidencia: sin disparos de alertas en la ventana; `key.json` con `private_key_id=35023c6a…` es clave viva (escalado, no rotada); `origin/main=04caeda`, run 49327343269 success, revisión 00492-njc; BOT-RELEASE-BETA-TO-MAIN-001 OBSOLETO.]
+- [x] **BOT-BUILD-HARNESS-CAVEMAN-COMPLIANCE-001 (v10.78.37): Default del perfil vivo a opencode/deepseek-v4.1-flash para cumplimiento de voz caveman (limite documentado, sin guard determinista)** [Replay smoke test con historial real: Nemotron free 0/2 original + 0/1 primacia + 0/4 few-shot; deepseek-v4.1-flash 4/4 TL;DR <=13 tokens; eval 1869/1869 Score 1.000; matriz de subagentes intacta; componentes: ~/.dsh/profiles/desktop/cordis.patch.yml (agent-default-model), .dsh/presets/tienda-agent-presets/README.md, STATE/ROADMAP/DOCUMENTO_MAESTRO. Certificación: 1869/1869 PASSED (denominador M4-003: 1869 (1808 tests/ + 61 scripts/)); Score 1.000; C4 intacto.]
+- [x] **BOT-BUILD-HARNESS-CAVEMAN-VOICE-001 (v10.78.37): Voz comprimida caveman en orquestador y presets planner/builder/reviewer/tester (bundle 0.2.3; sin proxy ni plugin)** [npx agent-cli eval 1869/1869 Score 1.000; YAML 6 filas/4 delegaciones intactas; matriz de modelos intacta; componentes: cordis.patch.yml (voz en 5 personas), SKILL.md seccion 8, package.json 0.2.3, README. Certificación: 1869/1869 PASSED (denominador M4-003: 1869 (1808 tests/ + 61 scripts/)); Score 1.000; C4 intacto.]
 - [x] **BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 (v10.78.37): habilita delegate_builder, corrige roles F3, regla sandbox workspace-write** [commit 933e6d0 (2026-12-13 18:29, 3 archivos, +548/-15); excepción .gitignore en commit 77c3418; canarios K7/K8 verdes (evidencia de sesión 2026-12-13); consolidación retroactiva: precede a los hitos 77/78 y viajó en el push 7148eff..5260258 (C5-246); componentes: `.dsh/presets/tienda-agent-presets/cordis.patch.yml`, `.dsh/skills/backend-orchestrator/SKILL.md`, `.opencode/ORCHESTRATOR.DOCTRINE.md`, `.gitignore`. Certificación: 1869/1869 PASSED (denominador M4-003: 1869 (1808 tests/ + 61 scripts/)); Score 1.000; ΔM4-003=0; C4 intacto]
 - [x] **BOT-BUILD-C5-228-229-INIT-RESILIENCE-001 (v10.78.36): feat(startup): recuperación por etapas de la hidratación con presupuesto acotado (180s) y terminal observable en /health** [Etapas A/B/C con clientes reutilizados, deadline 60s, drenaje y backoff clampados, hung terminal sin reintento; memoria offloaded con cota 5s no fatal; short-circuit C-1 en webhook/task-processor. Repines C-2 (P10f por valor, test 205 por timeout de etapa C). Evidencia: pytest 1869 x2, eval Score 1.000, 6 mordidas verificadas y restauradas.; componentes: `app/main.py`, `app/routers/whatsapp.py`, `tests/test_genai_warmup_retry_069.py`, `tests/test_startup_hydration_resilience_228_229.py`, `tests/test_startup_lock.py`. Certificación: 1869/1869 PASSED (denominador M4-003: 1869 (1808 tests/ + 61 scripts/)); Score 1.000; C4 intacto.]
 - [x] **BOT-BUILD-C5-069-GENAI-WARMUP-RETRY-001 (v10.78.35): fix(genai-warmup): reintento acotado N=3 con drenaje 5s y estado terminal observable en /health** [Peor caso franja GenAI 111.0 s; fail-closed conservado (genai_client_ready antes de catalog_ready); claves aditivas en /health; C4 intacto; gate pytest 1858 x2 + eval Score 1.000.; componentes: `app/main.py`, `tests/test_genai_warmup_retry_069.py`. Certificación: 1858/1858 PASSED (denominador M4-003: 1858 (1797 tests/ + 61 scripts/)); Score 1.000; Peor caso franja GenAI 111.0 s; fail-closed conservado (genai_client_ready antes de catalog_ready); claves aditivas en /health; C4 intacto; gate pytest 1858 x2 + eval Score 1.000.]
@@ -190,6 +193,30 @@
 ## Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
+### C6 — Registro de cierre (2026-12-14)
+- **Chequeo de alertas (15:52Z→23:05Z):** sin disparos. Uptime 100 % (88/88 puntos por check, prod y beta), 0 series 5xx, 0 series de `terminal_startup_failures`, 0 alertas abiertas; 4 políticas `enabled`.
+- **Incidente:** SA `github-actions-deploy`; `gha-creds-*.json` en zip del 2026-07-19 — NO VERIFICADO. Claves `aaea7ffe…` revocada / `bb7f6d3c…` rotación — NO VERIFICADO; inventario actual: 5 claves vivas (3 user-managed sin expiración, 2 system-managed con expiración).
+- **Clave local:** `key.json` (`private_key_id=35023c6a…`) coincide con una clave USER_MANAGED viva sin expiración. ESCALADO; no se borró ni rotó.
+- **Mitigación:** 8 patrones en `.gcloudignore`/`.dockerignore`; Guard fail-closed antes de auth en `deploy.yml`/`deploy-beta.yml`; commit `766f0de`; causa raíz `google-github-actions/auth@v3` + `--source .`.
+- **Observabilidad:** canal `9147667542869212726` VERIFIED; uptime checks prod/beta; 4 políticas con IDs `16210756706164914309`, `4032405807642958955`, `5715020850726404734`, `6362138398524533101`; métrica `terminal_startup_failures`; C5-N5 cerrado en detección, residual de auto-recuperación abierto.
+- **Release:** `origin/main=04caeda566986c18c57b0f3d164e494dd9d07504`; run `49327343269` success; `00492-njc` al 100 %; previa `00491-ldf`; BOT-RELEASE-BETA-TO-MAIN-001 OBSOLETO.
+- **Ventana híbrida:** `hybrid_routing_enabled=true` (updated_at 2026-08-24T18:26:37Z) hasta PATCH del 2026-12-14 ~23:05Z; `qwen_enabled=false`; TTL 30 s sin reinicio.
+- **Corrección:** el release partía de `base_main=c67ac22` y `80/300`; real `04caeda` y `8/120` (workflow no fija concurrencia/timeout).
+
+### C5 nuevos (253–264)
+- **C5-253:** header del Maestro con narrativa v10.78.34 y Estado v10.78.23; versión vigente v10.78.37. No corregido.
+- **C5-254:** refs `origin/*` stale y uso de `ls-remote`.
+- **C5-255:** sin namespacing de entorno; beta y prod comparten colecciones.
+- **C5-256:** deriva config prod vs workflow (8/120, 14 env vars, sin Langfuse antes del deploy).
+- **C5-257:** tag `v10.76.8` ausente y checkpoints lightweight.
+- **C5-258:** pipeline de prod sin ejercerse julio→diciembre; revisiones manuales sin trazabilidad.
+- **C5-259:** roles amplios del SA de deploy.
+- **C5-260:** bot-admin con 5 claves vivas; 3 user-managed sin expiración (incluida `35023c6a…`), 2 system-managed con expiración.
+- **C5-261:** bucket run-sources sin lifecycle; 480 objetos.
+- **C5-262:** beta con v10.78.37 (2 commits docs/harness) sin promover a main.
+- **C5-263:** schedule de triage con gcloud no creado.
+- **C5-264:** verificaciones de observabilidad pendientes (filtro de logs y drill de canal).
+
 ## Próximos Pasos
 •  Monitoreo F4.5 ventana 48h iniciada en T0 `matriz-fix-20260825-1054` (~2026-08-25T15:56Z); checkpoints +8h/+24h/+48h.
 •  Observabilidad: dashboard de métricas de ruteo (`HYBRID ROUTE`) y backstops (`HYBRID BACKSTOP`) en Langfuse.
@@ -212,4 +239,4 @@
 - **Tests:** `tests/test_f5_append_milestone.py`; `tests/test_f5_doc_sync.py` `94 passed`; full eval actual `1591`, **documental denominador permanece 1564**; no hito69; no bump `v10.78.27`; no `f5 certify`; no tag rewrite.
 - **Bash 3.2:** verificado; no shell changes C5-214; safe `"${arr[@]+"${arr[@]}"}"`; no Bash4; no `sed`, no `sed /g`.
 
-*Last updated: 2026-12-14 (BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 completado; denominador 1869 (1808 tests/ + 61 scripts/))*
+*Last updated: 2026-12-14 (BOT-DOCS-C6-CIERRE-001 — cierre de registro C6; sin bump; v10.78.37; denominador 1869 (1808 tests/ + 61 scripts/))*

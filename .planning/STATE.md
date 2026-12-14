@@ -379,7 +379,44 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 - P6-NO-CREDIT: sin rechazo de crédito → sin exención → cut por ratio normal + degradación.
 - P7-ABSOLUTE-CEILING: exención limitada al ceiling absoluto 120s; más allá → cut/degradación (no se permiten turnos infinitos).
 
+### C6 — Registro de cierre: credenciales, observabilidad y promoción (2026-12-14)
+**Ticket:** BOT-DOCS-C6-CIERRE-001 (MEDIUM, DOC_SYNC). Solo documentación: sin bump de versión, sin hito nuevo, sin cambios en `app/`, `tests/`, workflows ni secretos. Versión vigente: `v10.78.37` / hito 81.
+
+**Chequeo de alertas (ventana 2026-12-14T15:52Z → 2026-12-14T23:05Z):** sin disparos. Evidencia: `uptime_check/check_passed=1` en los 88 puntos de cada check (prod y beta, 3 ubicaciones); 0 series de `run.googleapis.com/request_count` con `response_code_class=5xx` (prod y beta); 0 series de `logging.googleapis.com/user/terminal_startup_failures`; `gcloud alpha monitoring alerts list` vacío. Las 4 políticas siguen `enabled`. Limitación: el histórico de incidentes cerrados no se expone por gcloud; la conclusión se deriva de las condiciones métricas de la ventana.
+
+**INCIDENTE (según el ticket; lo no re-verificado se marca NO VERIFICADO):**
+- SA `github-actions-deploy`; `gha-creds-*.json` presente en el zip fuente del **2026-07-19** (subida manual) — **NO VERIFICADO** en esta sesión.
+- Objeto en `gs://run-sources-tiendalasmotos-us-central1/services/bot-tiendalasmotos/` — **NO VERIFICADO** (el bucket existe con 480 objetos; el objeto concreto de julio no se localizó).
+- Clave `aaea7ffe…` revocada y rotación a `bb7f6d3c…` — **NO VERIFICADO**: ninguna de esas IDs aparece en el inventario actual de `bot-admin@tiendalasmotos.iam.gserviceaccount.com`.
+- "Las dos claves restantes son system-managed" — **CORREGIDO**: el inventario actual es 5 claves vivas (3 user-managed sin expiración + 2 system-managed con expiración).
+- Imagen de prod limpia (15 capas sin el archivo) — **NO VERIFICADO**.
+- Zip borrado/ausente y sin versionado/delete logs — **NO VERIFICADO**; la consulta de audit logs de IAM no devolvió eventos.
+
+**Verificación de la clave local (solo `private_key_id`):** `key.json` (hoy `~/.gcloud-keys/tiendalasmotos-bot-admin-key.json`) declara `private_key_id=35023c6a5d39a84e3080e91fbf6f9ae4739094fb` y `client_email=bot-admin@tiendalasmotos.iam.gserviceaccount.com`. Esa ID **coincide con una clave USER_MANAGED viva**, creada `2026-05-06T01:59:00Z`, sin expiración (`9999-12-31`). **ESCALADO:** `key.json` es una clave viva; no se borró ni rotó en este ticket (stop condition). Inventario verificado: `de7dfcda…` (2026-02-02, sin exp.), `084f7f51…` (2026-05-06T01:58:23Z, sin exp.), `35023c6a…` (2026-05-06T01:59:00Z, sin exp.), `c118fb56…` (system, exp. 2027-04-02), `f70d48a8…` (system, exp. 2028-11-17).
+
+**MITIGACIÓN:** guard fail-closed con 8 patrones en `.gcloudignore` y `.dockerignore` (`gha-creds-*.json`, `*creds*.json`, `key.json`, `deploy-key.json`, `*-service-account*.json`, `*service-account*.json`, `*.pem`, `*.key`); step `Guard — árbol fuente sin credenciales locales` antes de `google-github-actions/auth` en `deploy.yml` y `deploy-beta.yml`; commit `766f0de` (`BOT-SEC-IGNORE-GUARD-001`), ancestro de `origin/main`. Causa raíz sistemática: `google-github-actions/auth@v3` escribe `gha-creds-*.json` en `$GITHUB_WORKSPACE` antes de que `gcloud run deploy --source .` empaquete el árbol.
+
+**OBSERVABILIDAD:** canal `9147667542869212726` (`Tobias email (alertas bot)`, `tobiasgaitan@gmail.com`) en estado `VERIFIED`. Uptime checks `bot-tiendalasmotos-prod-health-7vB7UgwHLI4` y `bot-tiendalasmotos-beta-health-SPhM8rPhUIs` (periodo 60 s, 3 ubicaciones, `/health`). 4 políticas `enabled`: `16210756706164914309` (arranque terminal), `4032405807642958955` (uptime prod), `5715020850726404734` (5xx > 5% prod/beta), `6362138398524533101` (uptime beta). Métrica de soporte: `logging.googleapis.com/user/terminal_startup_failures`. C5-N5: la parte de **detección** queda cerrada (alerta + métrica + marca terminal en `/health`); el residual de **auto-recuperación** sigue abierto (una instancia en terminal fail-closed requiere redeploy).
+
+**RELEASE:** `origin/main` = `04caeda566986c18c57b0f3d164e494dd9d07504`; run `49327343269` → `success` (`2026-12-14T15:52:29Z`); revisión productiva `bot-tiendalasmotos-00492-njc` al 100 %; previa `bot-tiendalasmotos-00491-ldf`. `BOT-RELEASE-BETA-TO-MAIN-001` cerrado como **OBSOLETO**: el guard ya estaba en `origin/main` y desplegado; no se mergearon los 2 commits `origin/main..beta` (`b53061a`, `23d3ae5`). Evidencia: `.planning/releases/BOT-RELEASE-BETA-TO-MAIN-001-CLOSURE.md`.
+
+**VENTANA HÍBRIDA:** `hybrid_routing_enabled=true` en `llm_runtime/global` con `updated_at=2026-08-24T18:26:37Z` hasta el apagado por PATCH el `2026-12-14` (~23:05Z); el deploy de prod del 15:52Z ocurrió con el flag en `true`. `qwen_enabled=false`. El runtime lee el flag con TTL de 30 s (`_HYBRID_FLAG_TTL_S=30.0`), por lo que el apagado surtió efecto sin reiniciar revisiones. Verificación post-apagado (30 s): prod y beta `healthy`, `readiness_phase=ready`, `hydration_stage=done`, `hydration_attempts=3`, `genai_client_ready=true`, `startup_terminal=false`, `memory_service_ready=true`.
+
+**CORRECCIÓN DE REGISTRO:** el ticket de release partía de `base_main=c67ac22` y de config esperada `concurrencia 80 / timeout 300`; lo real fue `origin/main=04caeda` y `8 / 120`, porque `deploy.yml` no fija concurrencia ni timeout. `key.json` ya no está en el working tree (movido a `~/.gcloud-keys/…`). El zip fuente más reciente (`1797263574…zip`, 909 entradas) no contiene `gha-creds-*`, `key.json`, `*creds*`, `*-service-account*`, `*.pem`, `*.key` ni `.env`.
+
 ### Colaterales abiertos
+- **C5-253** (LOW documental, ABIERTO): header del Maestro con narrativa `v10.78.34` y línea `Estado: … v10.78.23`, pese a que la versión vigente es `v10.78.37`. No se corrigió (sin bump en este ticket).
+- **C5-254** (LOW, ABIERTO): refs `origin/*` stale y uso de `ls-remote`; verificar antes de comparar ramas.
+- **C5-255** (MEDIUM, ABIERTO): sin namespacing de entorno; beta y prod escriben las mismas colecciones de Firestore.
+- **C5-256** (MEDIUM, ABIERTO): deriva config prod vs workflow: `8/120`, 14 env vars, sin Langfuse antes del deploy; `deploy.yml` no fija concurrencia ni timeout.
+- **C5-257** (LOW, ABIERTO): tag `v10.76.8` ausente y checkpoints lightweight (no anotados).
+- **C5-258** (MEDIUM, ABIERTO): pipeline de prod sin ejercerse de julio a diciembre; revisiones manuales sin trazabilidad.
+- **C5-259** (MEDIUM, ABIERTO): roles amplios del SA de deploy (`github-actions-deploy`).
+- **C5-260** (SEGURIDAD, ABIERTO): `bot-admin@tiendalasmotos` con 5 claves vivas; 3 user-managed sin expiración (incluida la de `key.json`, `35023c6a…`) y 2 system-managed con expiración. El ticket decía "2 sin expiración"; corregido a 3.
+- **C5-261** (LOW, ABIERTO): bucket `run-sources-tiendalasmotos-us-central1` sin lifecycle y 480 objetos (zips).
+- **C5-262** (LOW, ABIERTO): `beta` tiene v10.78.37 (2 commits docs/harness) sin promover a `main`.
+- **C5-263** (LOW, ABIERTO): schedule de triage con `gcloud` no creado.
+- **C5-264** (LOW, ABIERTO): verificaciones de observabilidad pendientes (filtro de logs y drill de canal).
 - **BOT-PLAN-HARNESS-CAVEMAN-PROXY-002 (parked):** evaluar @lornatang/dsh-caveman para compresión de tool-results y ahorro de ~42.9% en tokens de entrada. Prerequisitos: DSH rc.2 probado, perfil desechable, telemetría off, verificación de fuga cavecrew-*. Riesgos: C5-HARNESS-009/010/011.
 - **C5-052:** greeting whitespace-only en `_build_canonical_paso1_caption` (preexistente, ruta `str(user_name or "").strip()`); evaluar normalización.
 - **C5-037:** CERRADO EN VIVO 2026-08-12 (v10.71.0) — backstop PRICE-LOCK v2; prueba en vivo ✅ 6:24 p.m.: precio $8.329.000 visible + imagen + Ficha + cierre (escenario "moto automática a crédito").
@@ -483,4 +520,4 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 - **opencode/deepseek-v4.1-flash:** ID de modelo certificado para planner/orquestador. Display name en UI: 'DeepSeek V4.1 Flash 1017'. No es la herramienta OpenCode ni la app DSH.
 
 ---
-*Last updated: 2026-12-14 (BOT-BUILD-HARNESS-CAVEMAN-COMPLIANCE-001 completado; hito 81; v10.78.37)*
+*Last updated: 2026-12-14 (BOT-DOCS-C6-CIERRE-001 — cierre de registro C6; sin bump; v10.78.37 / hito 81)*
