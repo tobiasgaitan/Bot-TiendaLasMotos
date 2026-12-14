@@ -456,7 +456,7 @@ async def webhook_handler(
             try:
                 _early_min_items = int(settings.min_catalog_items)
             except (TypeError, ValueError) as e:
-                logger.exception(f"❌ [STARTUP-GUARD] min_catalog_items inválido ({settings.min_catalog_items!r}): {e}")
+                logger.exception(f"❌ [STARTUP-GUARD] min_catalog_items inválido ({settings.min_catalog_items!r}): {type(e).__name__}")
                 _early_min_items = 60
             logger.error(
                 f"❌ [STARTUP-GUARD] Webhook rejected: catalog is not fully loaded "
@@ -594,7 +594,7 @@ async def task_processor(
             try:
                 _early_min_items = int(settings.min_catalog_items)
             except (TypeError, ValueError) as e:
-                logger.exception(f"❌ [STARTUP-GUARD] min_catalog_items inválido ({settings.min_catalog_items!r}): {e}")
+                logger.exception(f"❌ [STARTUP-GUARD] min_catalog_items inválido ({settings.min_catalog_items!r}): {type(e).__name__}")
                 _early_min_items = 60
             logger.error(
                 f"❌ [STARTUP-GUARD] Task processor rejected: catalog is not fully loaded "
