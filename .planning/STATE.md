@@ -1,6 +1,6 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.33 | Hito: BOT-BUILD-HARNESS-PRESETS-V021-001 — Fallback planner a deepseek-v4.1-flash-free (cuota agotada SubQ) | Coherence Score:  1.000 (Certificado vía GSD Framework — 1851/1851 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1851 items recolectados = 1790 tests/ + 61 scripts/)
+Versión: v10.78.34 | Hito: BOT-BUILD-HARNESS-PRESETS-CONSUMO-006 — Bundle v0.2.2: matriz heterogénea de consumo + default global deepseek-account/deepseek-flash (B); arreglo P0 seaglass-alpha-free vía default | Coherence Score:  1.000 (Certificado vía GSD Framework — 1851/1851 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1851 items recolectados = 1790 tests/ + 61 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
@@ -12,6 +12,15 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72
 
 ### Current Position
+**Phase:** BOT-BUILD-HARNESS-PRESETS-CONSUMO-006 (v10.78.34) — Bundle v0.2.2: matriz heterogénea de consumo (planner=opencode/deepseek-v4.1-flash, builder=muse-ember-1.0, reviewer=qwen3.8-omni-flash, tester=muse-ember-1.0) + default global deepseek-account/deepseek-flash (B); arreglo P0 seaglass-alpha-free (410) vía default, no vía opencode.
+- **Evidencia:** [BOT-BUILD-HARNESS-PRESETS-CONSUMO-006] IDs de consumo exactos verificados en catálogo vivo del gateway (deepseek-v4.1-flash $0.12/$0.48, muse-ember-1.0 $0.10/$0.50, qwen3.8-omni-flash $0.113/$0.382); seaglass-alpha-free ausente del catálogo; riesgo de ID blindado: 'DeepSeek V4.1 Flash 1017' es display name de deepseek-v4.1-flash (pedir *-1017 da 404)
+- **Componentes:** `~/.dsh/profiles/desktop/cordis.patch.yml` (default B + opencode.models + allowedModels), `.dsh/presets/tienda-agent-presets/cordis.patch.yml`, `.dsh/presets/tienda-agent-presets/package.json`, `.dsh/presets/tienda-agent-presets/README.md`
+- **Certificación:** 1851/1851 PASSED (denominador M4-003: 1851 (1790 tests/ + 61 scripts/)); Score 1.000; C4 intacto
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.34):
+  - **Documento Maestro:** hito 76 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.34.
+  - **Verificación:** `npx agent-cli eval` → 1851/1851, Score 1.000.
+### Posición anterior (BOT-BUILD-HARNESS-PRESETS-V021-001)
 **Phase:** BOT-BUILD-HARNESS-PRESETS-V021-001 (v10.78.33) — Fallback planner a deepseek-v4.1-flash-free (cuota agotada SubQ).
 - **Evidencia:** [BOT-BUILD-HARNESS-PRESETS-V021-001] Fallback planner a deepseek-v4.1-flash-free (cuota agotada SubQ)
 - **Componentes:** `.dsh/presets/tienda-agent-presets/README.md`, `.dsh/presets/tienda-agent-presets/cordis.patch.yml`, `.dsh/presets/tienda-agent-presets/package.json`
