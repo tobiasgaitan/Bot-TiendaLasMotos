@@ -13,6 +13,7 @@ import logging
 import asyncio
 import sys
 import time
+import random
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -73,6 +74,20 @@ logger = logging.getLogger(__name__)
 # WHY: El warm-up asíncrono del cliente GenAI tiene un timeout único. Centralizarlo
 # evita números mágicos duplicados y mantiene los tests sincronizados por construcción.
 _GENAI_WARMUP_TIMEOUT_S = 30.0
+# [BOT-BUILD-C5-069-GENAI-WARMUP-RETRY-001]
+# WHY: Reintento acotado (N=3) ante fallo transitorio de construcción del cliente
+# GenAI compartido. B=30.0s por intento (inmutable), D=5.0s de drenaje acotado tras
+# timeout, backoff nominal 1s/3s con jitter multiplicativo completo (máx. 6.0s).
+# Peor caso de la FRANJA DEL CICLO GENAI: 3*(30+5)+6 = 111.0s. El prefijo del
+# catálogo (init_task) NO está acotado y queda fuera de esta cota (I5 v2).
+_GENAI_WARMUP_DRAIN_S = 5.0
+_GENAI_WARMUP_MAX_ATTEMPTS = 3
+_GENAI_WARMUP_BACKOFF_NOMINALS_S = (1.0, 3.0)
+_GENAI_WARMUP_BACKOFF_MAX_S = 6.0
+# La cota de 111.0s (3*(30+5)+6) asume disponibilidad del executor por defecto
+# de asyncio.to_thread (min(32, cpu+4) hilos => >=5 incluso con 1 vCPU, holgado
+# para 3 intentos); la saturación del pool estiraría el wall-clock por
+# encolamiento.
 
 
 # [BOT-BACKEND-BUGFIX-CONTAINER-CRASH-188]
@@ -99,6 +114,12 @@ async def lifespan(app: FastAPI):
     app.state.catalog_ready = False
     app.state.genai_client_ready = False
     app.state.genai_client_failed = False
+    # [BOT-BUILD-C5-069-GENAI-WARMUP-RETRY-001] Estado observable del ciclo GenAI.
+    app.state.readiness_phase = "catalog_hydrating"
+    app.state.genai_warmup_attempts = 0
+    app.state.genai_warmup_exhausted = False
+    app.state.genai_last_error_class = None
+    app.state.genai_warmup_elapsed_s = 0.0
 
     # [BOT-BUILD-DEUDA-OTEL-03-06] Telemetry status report (zero I/O, non-blocking).
     from app.utils.observability import LANGFUSE_ENABLED
@@ -125,6 +146,19 @@ async def lifespan(app: FastAPI):
     
     # Shutdown
     logger.info("👋 Shutting down Auteco Las Motos Backend...")
+    # [BOT-BUILD-C5-069-GENAI-WARMUP-RETRY-001] Cancelación en shutdown: si la
+    # tarea de inicialización no terminó, cancelarla y consumirla. No se cancela
+    # el thread shielded del factory (sigue en el pool hasta terminar).
+    _startup_task = getattr(app.state, "startup_task", None)
+    if _startup_task is not None and not _startup_task.done():
+        logger.warning(
+            "⚠️ [DEFERRED-INIT-CANCEL] Cancelling deferred initialization on shutdown."
+        )
+        _startup_task.cancel()
+        try:
+            await _startup_task
+        except asyncio.CancelledError:
+            pass
     from app.services.memory_service import memory_service
     if memory_service:
         await memory_service.shutdown()
@@ -180,8 +214,9 @@ async def _run_deferred_initialization(app: FastAPI) -> None:
       4. CatalogService.initialize() with DI of ConfigLoader (Firestore stream + cache)
       5. FinanceConfigLoader (Firestore read)
       6. Catalog size validation (fail-fast guardrail)
-      """
+    """
     await asyncio.sleep(2)
+    app.state.readiness_phase = "catalog_hydrating"
     try:
         logger.info("⚡ [DEFERRED-INIT] Starting background initialization...")
 
@@ -244,6 +279,8 @@ async def _run_deferred_initialization(app: FastAPI) -> None:
             )
             try:
                 creds, db_obj, db_async_obj, config_loader_obj, finance_config_obj = await init_task
+            except asyncio.CancelledError:
+                raise
             except Exception as timeout_completion_error:
                 logger.exception(
                     f"❌ [DEFERRED-INIT-TIMEOUT-FAIL] Background initialization failed after "
@@ -260,54 +297,145 @@ async def _run_deferred_initialization(app: FastAPI) -> None:
         # [BOT-BUILD-GENAI-SINGLETON-050-R2] Warm-up shared GenAI client.
         # Fail-closed: if the shared client cannot be created, keep catalog_ready=False
         # so the existing webhook guard in app/routers/whatsapp.py rejects with HTTP 503.
-        # Anti-zombie: shield the to_thread task and, on timeout, await natural completion
-        # (mirror of the catalog init recovery pattern 30 lines above).
+        # [BOT-BUILD-C5-069-GENAI-WARMUP-RETRY-001] Reintento acotado N=3.
+        # I1 Fail-closed: catalog_ready=True SOLO después de genai_client_ready=True
+        # y nunca con cliente None. I2/I3: cada intento consulta el fast-path
+        # del cache del factory; a nivel de llamada no hay exclusión mutua
+        # (el intento N+1 puede arrancar con el thread de N en vuelo). La garantía de
+        # exclusión mutua se formula a nivel de SECCIÓN CRÍTICA del factory (su
+        # lock serializa la creación con doble chequeo): el solapamiento de
+        # llamadas con un thread abandonado es esperado e inocuo, y un éxito
+        # tardío se adopta por fast-path en el siguiente intento, deteniendo la
+        # cadena. I4: prohibido invalidar ningún cache en producción.
+        # I10: toda tarea abandonada tiene su resultado consumido (callback).
+        def _consume_abandoned_genai_task(_task):
+            if _task.cancelled():
+                return
+            _exc = _task.exception()
+            if _exc is not None:
+                logger.warning(
+                    "⚠️ [GENAI-WARMUP-RETRY] Abandoned GenAI warm-up task failed late "
+                    f"(error_class={type(_exc).__name__}); result consumed."
+                )
+
+        _genai_cycle_start = time.monotonic()
+        app.state.genai_warmup_attempts = 0
+        app.state.genai_warmup_exhausted = False
+        app.state.genai_last_error_class = None
         genai_client = None
-        genai_task = asyncio.create_task(
-            asyncio.to_thread(
-                get_shared_genai_client,
-                vertexai=True,
-                project="tiendalasmotos",
-                location="us-central1",
-            )
-        )
-        try:
-            logger.info("🧠 [DEFERRED-INIT] Warming up shared GenAI client...")
-            genai_client = await asyncio.wait_for(
-                asyncio.shield(genai_task), timeout=_GENAI_WARMUP_TIMEOUT_S
-            )
-        except asyncio.TimeoutError:
-            logger.warning(
-                "⚠️ [DEFERRED-INIT-TIMEOUT] GenAI warm-up exceeded 30s. "
-                "Awaiting natural completion to avoid zombie state."
+        _last_error_class = None
+        _successful_attempt = 0
+
+        logger.info("🧠 [DEFERRED-INIT] Warming up shared GenAI client...")
+        for _attempt in range(1, _GENAI_WARMUP_MAX_ATTEMPTS + 1):
+            app.state.readiness_phase = "genai_warming"
+            app.state.genai_warmup_attempts = _attempt
+            _attempt_error_class = None
+            genai_task = asyncio.create_task(
+                asyncio.to_thread(
+                    get_shared_genai_client,
+                    vertexai=True,
+                    project="tiendalasmotos",
+                    location="us-central1",
+                )
             )
             try:
-                genai_client = await genai_task
-            except Exception as timeout_completion_error:
-                logger.exception(
-                    f"❌ [DEFERRED-INIT-TIMEOUT-FAIL] GenAI warm-up failed after timeout: "
-                    f"{timeout_completion_error}. catalog_ready remains False."
+                try:
+                    genai_client = await asyncio.wait_for(
+                        asyncio.shield(genai_task), timeout=_GENAI_WARMUP_TIMEOUT_S
+                    )
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        "⚠️ [DEFERRED-INIT-TIMEOUT] GenAI warm-up exceeded 30s. "
+                        "Awaiting bounded drain; the thread will be abandoned if it does not finish in time."
+                    )
+                    try:
+                        genai_client = await asyncio.wait_for(
+                            asyncio.shield(genai_task), timeout=_GENAI_WARMUP_DRAIN_S
+                        )
+                    except asyncio.TimeoutError:
+                        _elapsed = time.monotonic() - _genai_cycle_start
+                        logger.warning(
+                            f"⚠️ [GENAI-WARMUP-DRAIN-TIMEOUT] GenAI warm-up drain exhausted "
+                            f"(attempt={_attempt}, drain_budget_s={_GENAI_WARMUP_DRAIN_S}, "
+                            f"elapsed_s={_elapsed:.3f})"
+                        )
+                        _attempt_error_class = "TimeoutError"
+                        genai_task.add_done_callback(_consume_abandoned_genai_task)
+                        genai_client = None
+                    except asyncio.CancelledError:
+                        genai_task.add_done_callback(_consume_abandoned_genai_task)
+                        raise
+                    except Exception as timeout_completion_error:
+                        logger.exception(
+                            f"❌ [DEFERRED-INIT-TIMEOUT-FAIL] GenAI warm-up failed after timeout: "
+                            f"{timeout_completion_error}. catalog_ready remains False."
+                        )
+                        _attempt_error_class = type(timeout_completion_error).__name__
+                        genai_client = None
+                except asyncio.CancelledError:
+                    genai_task.add_done_callback(_consume_abandoned_genai_task)
+                    raise
+                except Exception as genai_error:
+                    logger.exception(
+                        f"❌ [DEFERRED-INIT-CRITICAL] Failed to warm up shared GenAI client: {genai_error}. "
+                        "catalog_ready remains False; webhook will reject with HTTP 503."
+                    )
+                    _attempt_error_class = type(genai_error).__name__
+                    genai_client = None
+            except asyncio.CancelledError:
+                raise
+
+            if genai_client is not None:
+                _successful_attempt = _attempt
+                break
+
+            if _attempt_error_class is None:
+                _attempt_error_class = "NoneType"
+                logger.error(
+                    "❌ [DEFERRED-INIT-CRITICAL] Shared GenAI client unavailable (factory returned None). "
+                    "catalog_ready remains False; webhook will reject with HTTP 503."
                 )
-                app.state.genai_client_failed = True
-                return
-        except Exception as genai_error:
-            logger.exception(
-                f"❌ [DEFERRED-INIT-CRITICAL] Failed to warm up shared GenAI client: {genai_error}. "
-                "catalog_ready remains False; webhook will reject with HTTP 503."
-            )
-            app.state.genai_client_failed = True
-            return
+
+            _last_error_class = _attempt_error_class
+            app.state.genai_last_error_class = _attempt_error_class
+            app.state.genai_warmup_elapsed_s = time.monotonic() - _genai_cycle_start
+
+            if _attempt < _GENAI_WARMUP_MAX_ATTEMPTS:
+                _nominal = _GENAI_WARMUP_BACKOFF_NOMINALS_S[_attempt - 1]
+                _delay = _nominal * random.uniform(0.5, 1.5)
+                app.state.readiness_phase = "genai_backoff"
+                logger.warning(
+                    f"⚠️ [GENAI-WARMUP-RETRY] GenAI warm-up attempt failed "
+                    f"(attempt={_attempt}, max_attempts={_GENAI_WARMUP_MAX_ATTEMPTS}, "
+                    f"error_class={_attempt_error_class}, delay_s={_delay:.3f})"
+                )
+                await asyncio.sleep(_delay)
+
+        app.state.genai_warmup_elapsed_s = time.monotonic() - _genai_cycle_start
 
         if genai_client is None:
-            logger.error(
-                "❌ [DEFERRED-INIT-CRITICAL] Shared GenAI client unavailable (factory returned None). "
-                "catalog_ready remains False; webhook will reject with HTTP 503."
-            )
+            # S5 FAIL_CLOSED_TERMINAL: sin commit de refs, sin catalog_ready.
             app.state.genai_client_failed = True
+            app.state.genai_warmup_exhausted = True
+            app.state.readiness_phase = "failed_closed"
+            logger.error(
+                f"❌ [GENAI-WARMUP-EXHAUSTED] GenAI warm-up retries exhausted "
+                f"(attempts={app.state.genai_warmup_attempts}, "
+                f"last_error_class={_last_error_class}, "
+                f"elapsed_s={app.state.genai_warmup_elapsed_s:.3f})"
+            )
             return
 
+        # S4 READY (I1): genai_client_ready=True ANTES que catalog_ready=True.
         app.state.genai_client_ready = True
         logger.info("✅ [DEFERRED-INIT] Shared GenAI client ready.")
+        if _successful_attempt > 1:
+            logger.info(
+                f"✅ [GENAI-WARMUP-RECOVERED] GenAI warm-up recovered "
+                f"(attempt={_successful_attempt}, "
+                f"elapsed_s={app.state.genai_warmup_elapsed_s:.3f})"
+            )
 
         # Atomic commit: all references and catalog_ready flag are flipped together.
         app.state.config_loader = config_loader_obj
@@ -320,11 +448,17 @@ async def _run_deferred_initialization(app: FastAPI) -> None:
         # to avoid blocking the /health endpoint or preventing container startup.
         catalog_items_count = len(catalog_service.get_all_items())
         app.state.catalog_ready = True
+        app.state.readiness_phase = "ready"
         logger.info(
             f"✅ [DEFERRED-INIT-SUCCESS] Background initialization completed. "
             f"{catalog_items_count} catalog items loaded. catalog_ready=True."
         )
 
+    except asyncio.CancelledError:
+        logger.warning(
+            "⚠️ [DEFERRED-INIT-CANCEL] Deferred initialization cancelled."
+        )
+        raise
     except Exception as e:
         logger.exception(
             f"❌ [DEFERRED-INIT-CRITICAL] Unhandled exception during background "
@@ -383,18 +517,39 @@ def health_check():
     catalog_ready = getattr(app.state, "catalog_ready", False)
     genai_client_ready = getattr(app.state, "genai_client_ready", False)
     genai_client_failed = getattr(app.state, "genai_client_failed", False)
+    # [BOT-BUILD-C5-069-GENAI-WARMUP-RETRY-001] Claves aditivas (K4 verificado: ningún
+    # test/consumidor compara el conjunto exacto de claves de /health).
+    # genai_last_error_class solo lleva type(e).__name__ (I8), nunca str(e).
+    genai_warmup_exhausted = getattr(app.state, "genai_warmup_exhausted", False)
+    if hasattr(app.state, "readiness_phase"):
+        readiness_phase = getattr(app.state, "readiness_phase")
+    elif genai_warmup_exhausted:
+        readiness_phase = "failed_closed"
+    elif catalog_ready and genai_client_ready:
+        readiness_phase = "ready"
+    else:
+        readiness_phase = "catalog_hydrating"
+    genai_warmup_attempts = getattr(app.state, "genai_warmup_attempts", 0)
+    genai_last_error_class = getattr(app.state, "genai_last_error_class", None)
+    genai_warmup_elapsed_s = getattr(app.state, "genai_warmup_elapsed_s", 0.0)
     if not catalog_ready or not genai_client_ready:
-        detail = (
-            "GenAI client initialization failed"
-            if genai_client_failed
-            else "Catalog initialization in progress"
-        )
+        if genai_warmup_exhausted:
+            detail = "GenAI client warm-up retries exhausted"
+        elif genai_client_failed:
+            detail = "GenAI client initialization failed"
+        else:
+            detail = "Catalog initialization in progress"
         return {
             "status": "starting",
             "detail": detail,
             "catalog_ready": catalog_ready,
             "genai_client_ready": genai_client_ready,
             "genai_client_failed": genai_client_failed,
+            "readiness_phase": readiness_phase,
+            "genai_warmup_attempts": genai_warmup_attempts,
+            "genai_warmup_exhausted": genai_warmup_exhausted,
+            "genai_last_error_class": genai_last_error_class,
+            "genai_warmup_elapsed_s": genai_warmup_elapsed_s,
             "service": "Auteco Las Motos Backend",
             "v6_config": None
         }
@@ -437,6 +592,11 @@ def health_check():
         "catalog_ready": catalog_ready,
         "genai_client_ready": genai_client_ready,
         "genai_client_failed": genai_client_failed,
+        "readiness_phase": readiness_phase,
+        "genai_warmup_attempts": genai_warmup_attempts,
+        "genai_warmup_exhausted": genai_warmup_exhausted,
+        "genai_last_error_class": genai_last_error_class,
+        "genai_warmup_elapsed_s": genai_warmup_elapsed_s,
         "storage_bucket": storage_bucket_name,
         "v6_config": v6_config
     }
