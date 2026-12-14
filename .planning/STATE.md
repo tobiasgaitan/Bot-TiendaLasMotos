@@ -1,6 +1,6 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.35 | Hito: BOT-BUILD-C5-069-GENAI-WARMUP-RETRY-001 — fix(genai-warmup): reintento acotado N=3 con drenaje 5s y estado terminal observable en /health | Coherence Score:  1.000 (Certificado vía GSD Framework — 1858/1858 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1858 items recolectados = 1797 tests/ + 61 scripts/)
+Versión: v10.78.36 | Hito: BOT-BUILD-C5-228-229-INIT-RESILIENCE-001 — feat(startup): recuperación por etapas de la hidratación con presupuesto acotado (180s) y terminal observable en /health | Coherence Score:  1.000 (Certificado vía GSD Framework — 1869/1869 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1869 items recolectados = 1808 tests/ + 61 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
@@ -12,6 +12,17 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72
 
 ### Current Position
+**Phase:** BOT-BUILD-C5-228-229-INIT-RESILIENCE-001 (v10.78.36) — feat(startup): recuperación por etapas de la hidratación con presupuesto acotado (180s) y terminal observable en /health.
+- **Evidencia:** Etapas A/B/C con clientes reutilizados, deadline 60s, drenaje y backoff clampados, hung terminal sin reintento; memoria offloaded con cota 5s no fatal; short-circuit C-1 en webhook/task-processor. Repines C-2 (P10f por valor, test 205 por timeout de etapa C). Evidencia: pytest 1869 x2, eval Score 1.000, 6 mordidas verificadas y restauradas.
+- **Componentes:** `app/main.py`, `app/routers/whatsapp.py`, `tests/test_genai_warmup_retry_069.py`, `tests/test_startup_hydration_resilience_228_229.py`, `tests/test_startup_lock.py`
+- **Certificación:** 1869/1869 PASSED (denominador M4-003: 1869 (1808 tests/ + 61 scripts/)); Score 1.000; C4 intacto.
+- **Peor caso de arranque (declarado):** 180 s = 2 (delay inicial) + 61 (hidratación 60 s + epsilon 1 s) + 5 (memoria acotada) + 111 (GenAI C5-069) + 1 (commit); margen 60 s frente al probe TCP por defecto de Cloud Run (240 s). Fallo terminal de hidratación: 63 s.
+- **SHAs:** build `8035ae721cd5ac21d8c8d6da3bf61646474d1a51`; corrección F4.5 H-1 `4402509fc7edbcb57aa53c5a540221f9992d60c3` (2 líneas de log en `whatsapp.py`); certificación: este commit (v10.78.36).
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.36):
+  - **Documento Maestro:** hito 78 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.36.
+  - **Verificación:** `npx agent-cli eval` → 1869/1869, Score 1.000.
+### Posición anterior (BOT-BUILD-C5-069-GENAI-WARMUP-RETRY-001)
 **Phase:** BOT-BUILD-C5-069-GENAI-WARMUP-RETRY-001 (v10.78.35) — fix(genai-warmup): reintento acotado N=3 con drenaje 5s y estado terminal observable en /health.
 - **Evidencia:** Peor caso franja GenAI 111.0 s; fail-closed conservado (genai_client_ready antes de catalog_ready); claves aditivas en /health; C4 intacto; gate pytest 1858 x2 + eval Score 1.000.
 - **Componentes:** `app/main.py`, `tests/test_genai_warmup_retry_069.py`
@@ -394,8 +405,8 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 - **C5-225 (P3, cosmético; pendiente):** Graphify comunidades stale. El hook emite ``community set changed since labeling (0 saved labels, 811 communities now; renamed 10 community(ies) by their hub). Run `graphify label` to refresh names with the LLM.``; etiquetas de comunidad con LLM stale. No bloquea producción; acción: ejecutar `graphify label` y actualizar nombres de comunidad.
 - **C5-226 (P3, producto; pendiente):** Pregunta de crédito no solicitada en PASO 1. En NKD 150 (16:17 UTC), `¿Te gustaría financiarla?` se cerró sin que el usuario mencionara crédito; puede percibirse como agresivo. Decisión de Tobias: mantener pregunta de crédito en PASO 1 o cambiar a `¿Quieres conocer más detalles?`.
 - **C5-227 (P3, contingente; pendiente):** B2-A `features` / `description` completo en `search_items`. `summary` trunca `description` a 10 palabras; sólo si logs post-C5-224 muestran rechazos por contenido ausente en `summary` / `features`, no por conectores, evaluar exponer más fuente verificada.
-- **C5-228** (HIGH, ABIERTO): el camino de inicialización del catálogo no tiene retry; un fallo transitorio de Firestore/Secret Manager en arranque produce el mismo 503 permanente. Evidencia: app/main.py ciclo del catálogo (return tras fallo).
-- **C5-229** (MEDIUM, ABIERTO): esperas sin cota en la cadena de init (`await` del init del catálogo e `init_memory_service`); el drenaje GenAI ya quedó acotado por este ticket.
+- **C5-228** (HIGH, CERRADO en v10.78.36): hidratación por etapas A/B/C con reintento acotado N=3, deadline global 60 s, terminal observable en `/health` (`hydration_failed`/`startup_terminal`), single-writer vía C-1. Alcance reducido: sin auto-recuperación tras terminal (sigue requiriendo redeploy; ver C5-N5) y memoria D no fatal. Errata I1 del ticket aprobado: `catalog_ready=True` tras A, B, C y GenAI exitosos; D acotada y no fatal.
+- **C5-229** (MEDIUM, CERRADO en v10.78.36): todas las esperas acotadas (timeout+drenaje clampados al deadline, hung terminal sin reintento, memoria offloaded con cota 5 s); alcance reducido a MEDIUM porque `init_memory_service` es una asignación O(1) sin I/O (offload como defensa en profundidad).
 - **C5-230** (MEDIUM, ABIERTO): readiness GenAI basada en `is not None` (cliente construido ≠ funcional) y creación síncrona del cliente en el getter sync del facade.
 - **C5-231** (MEDIUM, ABIERTO): divergencia de fuentes de credencial en el arranque (ADC en el warm-up vs service account de Secret Manager en el resto del init).
 - **C5-232** (LOW, ABIERTO): `/api/admin/health` responde "healthy" incluso con `firestore_available=False`; la rama healthy de `/health` hace I/O preexistente.
@@ -407,24 +418,35 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 - **C5-238** (MEDIUM, ABIERTO): el deadline fijo de 15s de `real_lifespan_client` en `tests/conftest.py` frente a una franja GenAI que ahora puede durar hasta 111s si el factory real fallara lento en CI.
 - **C5-239** (LOW, ABIERTO): `/health` en "starting" no distingue severidad operativa entre hidratación normal y estado terminal fail-closed (la distinción existe solo vía claves nuevas).
 - **C5-240** (MEDIUM, ABIERTO): la cota de 111s asume disponibilidad del default executor de `asyncio.to_thread`; no está medido en producción.
-- **C5-241** (HIGH operativo, ABIERTO): `.planning/.f5_eval.log` quedó stale (1851) y `agent-cli eval` no lo reescribió en las corridas manuales; verificar el guard de frescura del script F5 antes de la próxima certificación.
+- **C5-241** (HIGH operativo, CERRADO en v10.78.36): `.planning/.f5_eval.log` refrescado vía `tee` con el eval de 1869 (Score 1.000) antes de certificar; el script exige frescura <300 s con `--no-eval-rerun`.
 - **C5-242** (LOW, CERRADO en esta cadena): artifacts de caché del gate (`.npm-cache-tmp/`, `.uv-cache-tmp/`) creados y eliminados.
 - **C5-243** (MEDIUM, CERRADO): documentación del hito 76 en el working tree sin commit; consolidada en `93a76642f140f1d074d671a405fb6bd7dbe57411`.
 - **C5-244** (LOW, CERRADO): derivas del denominador documental (1851) corregidas a 1858 (1797 + 61) por el certify de v10.78.35.
 - **C5-245** (HIGH documental, RESUELTO PARCIAL): el hito 76/v10.78.34 se afirmaba certificado y pusheado sin commit ni tag; hoy existe el commit `93a7664` (pusheado), pero **no** se creó tag `v10.78.34` por decisión A1 y `.planning/.f5_result.env` histórico apuntaba a v10.78.33.
 - **C5-246** (MEDIUM, CERRADO): dos commits locales sin pushear (`933e6d0`, `77c3418`) viajaron en el push `7148eff..5260258`; pre-check confirmó que no tocan `app/`.
-- **C5-247** (MEDIUM entorno, ABIERTO): la caché global `~/.npm` tiene archivos root-owned y rompe `npx` (eval y hook pre-push) con EPERM; workaround aplicado: `npm_config_cache` y `UV_CACHE_DIR` dentro del workspace. Fix de máquina: `sudo chown -R 501:20 ~/.npm` (requiere Tobias).
+- **C5-247** (MEDIUM entorno, REFUTADO en v10.78.36): la hipótesis de caché npm root-owned no fue reproducible; `npx agent-cli eval` corrió sin EPERM usando `npm_config_cache` en el temporal aprobado. Sin acción de máquina.
 - **C5-248** (LOW, ABIERTO): `.planning/.f5_result.env` es un artefacto regenerado por cada F5 y queda permanentemente como path sucio; se declaró en el allowlist del certify. Documentar como artefacto esperado, no como cambio ajeno.
+- **C5-249** (MEDIUM, ABIERTO): gitleaks sin regla para `ghp_` ni `github_pat_`; el `.npmrc` usa placeholder correcto y no hay secreto que rotar. Registrado en v10.78.36; sin corrección en este build.
+- **C5-250** (LOW, ABIERTO): `.npmrc.bak` con placeholder, no ignorado por git, sin secreto. Registrado en v10.78.36.
+- **C5-251** (LOW, ABIERTO): `hydration_attempts` puede quedar en 0 si el deadline de hidratación vence antes del primer intento. Registrado en v10.78.36.
+- **C5-252** (MEDIUM, ABIERTO): `app/routers/admin.py:349` (ConfigLoader) y `:404/:470` (memory_service) leen singletons sin guard `catalog_ready`; acotado (RLock + assign-at-end, sin lectura rasgada). Registrado en v10.78.36.
+- **C5-N1** (MEDIUM, ABIERTO): `_ensure_services` corre antes del guard en otros call sites, hace Secret Manager sin caché por request y no usa `app.state.db`. C-1 solo mitiga el arranque.
+- **C5-N2** (MEDIUM, ABIERTO): `FinanceConfigLoader` no se hidrata en el arranque; el primer `get_financial_config()` dispara lectura síncrona de Firestore en el event loop. Requiere decisión de Tobias.
+- **C5-N3** (MEDIUM, ABIERTO): `ConfigLoader.load_all` enmascara errores con defaults; `catalog_ready` puede convivir con personalidad/routing por defecto. Preexistente como fail-safe deliberado; cambio exige decisión de Tobias.
+- **C5-N4** (MEDIUM, ABIERTO): el swap del catálogo no es atómico como grupo (siete refs asignadas secuencialmente); el diseño asume un único escritor. Sin cambio en v10.78.36.
+- **C5-N5** (HIGH operativo, ABIERTO): sin liveness/readiness probe ni alerta, una instancia en terminal fail-closed permanece viva sirviendo 503 indefinidamente (el terminal no auto-sana; requiere redeploy manual). Siguiente HIGH operativo recomendado tras v10.78.36.
+- **H-3 F4.5** (LOW): `detail="Catalog initialization in progress"` junto a `readiness_phase="failed_closed"` en terminal de hidratación; fusionado en C5-239 (el plan exigía `detail` intacto).
+- **H-5/H-6/H-7 F4.5** (LOW/CERRADO): H-5 artefacto de entorno (el hook graphify cerró limpio en `4402509`); H-6 `RuntimeWarning` de Langfuse preexistente (código no modificado); H-7 cosmético de espacios cerrado en v10.78.36.
 
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-BUILD-HARNESS-PRESETS-V021-001 (v10.78.33) — Fallback planner a deepseek-v4.1-flash-free (cuota agotada SubQ).
-**Current:** BOT-BUILD-C5-069-GENAI-WARMUP-RETRY-001 (v10.78.35) — fix(genai-warmup): reintento acotado N=3 con drenaje 5s y estado terminal observable en /health.
+**Previous:** BOT-BUILD-C5-069-GENAI-WARMUP-RETRY-001 (v10.78.35) — fix(genai-warmup): reintento acotado N=3 con drenaje 5s y estado terminal observable en /health.
+**Current:** BOT-BUILD-C5-228-229-INIT-RESILIENCE-001 (v10.78.36) — feat(startup): recuperación por etapas de la hidratación con presupuesto acotado (180s) y terminal observable en /health.
 **Next:** Pendiente de definición.
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
 ---
-*Last updated: 2026-12-13 (Cierre C6 C5-069 y registro C5-228..C5-248; hito 77; v10.78.35)*
+*Last updated: 2026-12-13 (BOT-BUILD-C5-228-229-INIT-RESILIENCE-001 completado; hito 78; v10.78.36)*
