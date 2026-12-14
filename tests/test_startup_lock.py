@@ -87,15 +87,19 @@ async def test_startup_lifespan_timeout_recovers_and_commits_catalog_ready():
          patch("app.main.config_service") as mock_config_service, \
          patch("app.main.ConfigLoader") as mock_config_loader, \
          patch("app.main.FinanceConfigLoader") as mock_finance_config_loader, \
+         patch("app.main._STAGE_C_TIMEOUT_S", 0.05), \
+         patch("app.main.get_shared_genai_client", return_value=MagicMock()), \
          patch("app.main.storage_service") as mock_storage_service:
 
         mock_settings.db_timeout = 0.05
         mock_settings.gcp_project_id = "test-project"
         mock_creds.return_value = MagicMock()
 
-        # Simulate high latency in config_service initialization (inside to_thread).
-        # The first budget (0.05s) will expire, but the thread must still complete
-        # and trigger the atomic commit barrier.
+        # [BOT-BUILD-C5-228-229-INIT-RESILIENCE-001] Repin C-2: el presupuesto
+        # blando ya no es settings.db_timeout sino el timeout de la etapa C
+        # (_STAGE_C_TIMEOUT_S). Con 0.05s el primer timeout vence, el drenaje
+        # acotado adopta la completación natural del hilo (0.5s) y la barrera
+        # de commit atómico se dispara. Intención del test 205 conservada.
         def slow_init(*args, **kwargs):
             import time
             time.sleep(0.5)  # 0.5s > 0.05s timeout

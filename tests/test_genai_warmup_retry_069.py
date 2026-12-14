@@ -15,7 +15,8 @@ P10i NO se implementa (sin kill-switch/flag).
 Reglas del arnés en este archivo: se parchea SIEMPRE app.main.get_shared_genai_client
 y app.main.asyncio.sleep (salvo P10h, donde el sleep de backoff es una compuerta
 Event y el sleep inicial devuelve al instante); asyncio.wait_for solo se parchea
-en P10f (escenario timeout/drenaje) con un fake dirigido por constante e índice;
+en P10f (escenario timeout/drenaje) con un fake dirigido por valor de constante
+(repin C-2 de C5-228/229, sin dependencia de índice);
 cero red; cero sleeps reales de asyncio; ningún test existente editado.
 """
 
@@ -163,9 +164,12 @@ async def test_p10f_factory_critical_section_mutual_exclusion():
     lock del factory serializa es la SECCIÓN CRÍTICA de creación (doble
     chequeo), no la llamada: este test mide el contador máximo de ejecuciones
     concurrentes DENTRO de esa sección (== 1) y el total de invocaciones (<= 3).
-    El fake de wait_for está dirigido por constante e índice: solo el primer
-    intento GenAI (timeout=30) y su drenaje (timeout=5) levantan TimeoutError;
-    el wait_for del catálogo (índice 0) y los intentos siguientes delegan.
+    El fake de wait_for está dirigido por valor contra las constantes del
+    módulo (sin dependencia de índice posicional; repin C-2 de C5-228/229):
+    solo el primer intento GenAI (timeout=_GENAI_WARMUP_TIMEOUT_S) y su
+    drenaje inmediato (timeout=_GENAI_WARMUP_DRAIN_S tras ese timeout)
+    levantan TimeoutError; los wait_for de hidratación/memoria y los intentos
+    siguientes delegan. Intención del escenario conservada.
     """
     lock = threading.Lock()
     counter_lock = threading.Lock()
@@ -197,15 +201,27 @@ async def test_p10f_factory_critical_section_mutual_exclusion():
     class _DrainTimeoutFirstAttemptWaitFor:
         def __init__(self):
             self.calls = []
+            self._genai_timeout_raised = False
+            self._prev_timeout = None
 
         async def __call__(self, aw, timeout):
-            idx = len(self.calls)
             self.calls.append(timeout)
-            if idx == 1 and timeout == main_module._GENAI_WARMUP_TIMEOUT_S:
-                raise asyncio.TimeoutError
-            if idx == 2 and timeout == main_module._GENAI_WARMUP_DRAIN_S:
-                raise asyncio.TimeoutError
-            return await aw
+            try:
+                if (
+                    timeout == main_module._GENAI_WARMUP_TIMEOUT_S
+                    and not self._genai_timeout_raised
+                ):
+                    self._genai_timeout_raised = True
+                    raise asyncio.TimeoutError
+                if (
+                    timeout == main_module._GENAI_WARMUP_DRAIN_S
+                    and self._genai_timeout_raised
+                    and self._prev_timeout == main_module._GENAI_WARMUP_TIMEOUT_S
+                ):
+                    raise asyncio.TimeoutError
+                return await aw
+            finally:
+                self._prev_timeout = timeout
 
     stack, _mock_sleep = _patched_lifespan_stack(fake_factory)
     with stack:

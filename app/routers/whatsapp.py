@@ -443,14 +443,38 @@ async def webhook_handler(
         payload = json.loads(body)
         logger.info(f"📡 RADAR WEBHOOK RAW PAYLOAD: {json.dumps(payload)}")
 
+        # [BOT-BUILD-C5-228-229-INIT-RESILIENCE-001] C-1 single-writer: si la
+        # instancia aún no completó la hidratación, responder el mismo 503 sin
+        # ejecutar el camino perezoso _ensure_services (segundo escritor que
+        # nunca fija catalog_ready y satura el executor durante el arranque).
+        _catalog_ready_early = False
+        if request and hasattr(request, "app") and hasattr(request.app, "state"):
+            _catalog_ready_early = getattr(request.app.state, "catalog_ready", False) is True
+
+        if not _catalog_ready_early:
+            _early_count = len(catalog_service.get_all_items())
+            try:
+                _early_min_items = int(settings.min_catalog_items)
+            except (TypeError, ValueError) as e:
+                logger.exception(f"❌ [STARTUP-GUARD] min_catalog_items inválido ({settings.min_catalog_items!r}): {e}")
+                _early_min_items = 60
+            logger.error(
+                f"❌ [STARTUP-GUARD] Webhook rejected: catalog is not fully loaded "
+                f"({_early_count}/{_early_min_items} items, catalog_ready=False)."
+            )
+            raise HTTPException(
+                status_code=503,
+                detail=f"Service Unavailable: Catalog not fully loaded ({_early_count}/{_early_min_items} items)."
+            )
+
         # Enforce startup / catalog lock guard early
         await _ensure_services()
-        
+
         # Check atomic boolean flag catalog_ready AND minimum catalog items count
         catalog_ready = False
         if request and hasattr(request, "app") and hasattr(request.app, "state"):
             catalog_ready = getattr(request.app.state, "catalog_ready", False) is True
-            
+
         catalog_items_count = len(catalog_service.get_all_items())
         # [Incidente H-A · HA-2] Guard estricto e incondicional: sin bypass de
         # test-mode ni sniffing de Mocks. El parseo de min_items jamás falla en
@@ -559,13 +583,35 @@ async def task_processor(
 
     # 2. Enrutamiento síncrono
     try:
+        # [BOT-BUILD-C5-228-229-INIT-RESILIENCE-001] C-1 single-writer (ver
+        # webhook_handler): sin catalog_ready, mismo 503 sin camino perezoso.
+        _catalog_ready_early = False
+        if request and hasattr(request, "app") and hasattr(request.app, "state"):
+            _catalog_ready_early = getattr(request.app.state, "catalog_ready", False) is True
+
+        if not _catalog_ready_early:
+            _early_count = len(catalog_service.get_all_items())
+            try:
+                _early_min_items = int(settings.min_catalog_items)
+            except (TypeError, ValueError) as e:
+                logger.exception(f"❌ [STARTUP-GUARD] min_catalog_items inválido ({settings.min_catalog_items!r}): {e}")
+                _early_min_items = 60
+            logger.error(
+                f"❌ [STARTUP-GUARD] Task processor rejected: catalog is not fully loaded "
+                f"({_early_count}/{_early_min_items} items, catalog_ready=False)."
+            )
+            raise HTTPException(
+                status_code=503,
+                detail=f"Service Unavailable: Catalog not fully loaded ({_early_count}/{_early_min_items} items)."
+            )
+
         await _ensure_services()
-        
+
         # Check atomic boolean flag catalog_ready AND minimum catalog items count
         catalog_ready = False
         if request and hasattr(request, "app") and hasattr(request.app, "state"):
             catalog_ready = getattr(request.app.state, "catalog_ready", False) is True
-            
+
         catalog_items_count = len(catalog_service.get_all_items())
         # [Incidente H-A · HA-2] Guard estricto e incondicional: sin bypass de
         # test-mode ni sniffing de Mocks. El parseo de min_items jamás falla en
