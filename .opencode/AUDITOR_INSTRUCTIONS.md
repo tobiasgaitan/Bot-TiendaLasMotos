@@ -121,6 +121,8 @@ Liberación: F5 solo con hallazgos críticos en cero y gate verde. Push/sync ret
 ### F5 - Verificación y sincronía documental
 Comando unificado canónico:
 
+**Regla F5 de bump header-only (fail-closed):** prohibido `sed -i`, `replace_all` o cualquier sustitución global sobre `docs/DOCUMENTO_MAESTRO.md`. El único escritor es `.opencode/scripts/f5_doc_sync.py certify`. El bump modifica exclusivamente la línea 1 (título y campo Versión:). Si span_count != 2, el script aborta con F5Error y cero escrituras.
+
 ```bash
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
