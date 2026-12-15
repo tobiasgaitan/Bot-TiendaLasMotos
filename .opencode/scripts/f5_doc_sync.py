@@ -1824,7 +1824,14 @@ def _verify_append_only(
         raise F5Error("Postcheck: cambió el span 'Versión:' del header.")
     if _header_estado(old_header) != _header_estado(new_header):
         raise F5Error("Postcheck: cambió la evidencia 'Estado: ... PUSH'.")
-    if f"{total}/{total} items puntuables" not in new_header:
+    if skipped:
+        expected_coherence = (
+            f"{passed}/{total} items puntuables PASSED, 0 failed, "
+            f"{skipped} skipped ({SKIP_MARKER})"
+        )
+    else:
+        expected_coherence = f"{total}/{total} items puntuables"
+    if expected_coherence not in new_header:
         raise F5Error("Postcheck: Coherence no refleja el denominador.")
     if not any(
         line.startswith("Cifras canónicas (M4-003")
