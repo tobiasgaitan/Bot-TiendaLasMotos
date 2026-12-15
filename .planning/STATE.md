@@ -1,6 +1,6 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.37 | Hito: BOT-BUILD-HARNESS-CAVEMAN-COMPLIANCE-001 — Default del perfil vivo a opencode/deepseek-v4.1-flash para cumplimiento de voz caveman (limite documentado, sin guard determinista) | Coherence Score:  1.000 (Certificado vía GSD Framework — 1869/1869 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1869 items recolectados = 1808 tests/ + 61 scripts/)
+Versión: v10.78.38 | Hito: BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001 — Alineación f5_doc_sync.py con doctrina: skipped marcado integration-sin-credenciales, -rs en agent-cli eval, renderizado condicional | Coherence Score:  1.000 (Certificado vía GSD Framework — 1903/1904 items puntuables PASSED, 0 failed, 1 skipped (integration-sin-credenciales); perímetro canónico: repo completo = 1904 items recolectados = 1843 tests/ + 61 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
@@ -12,6 +12,24 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72
 
 ### Current Position
+**Phase:** BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001 (v10.78.38) — Alineación f5_doc_sync.py con doctrina: skipped marcado integration-sin-credenciales, -rs en agent-cli eval, renderizado condicional.
+- **Evidencia:** commit 73c168d; pytest x2 1903 passed/1 skipped; Score 1.000; rollback verificado
+- **Componentes:** .opencode/scripts/f5_doc_sync.py, bin/agent-cli.js, tests/test_f5_doc_sync.py, tests/test_fix_e_firestore_parity_guard.py
+- **Certificación: 1903/1904 PASSED, 0 failed, 1 skipped (integration-sin-credenciales) (denominador M4-003: 1904 (1843 tests/ + 61 scripts/)); Score 1.000; C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.38):
+  - **Documento Maestro:** hito 83 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.38.
+  - **Verificación:** `npx agent-cli eval` → 1903/1904 PASSED, 1 skipped (integration-sin-credenciales), Score 1.000.
+### Posición anterior (BOT-BUILD-ORCHESTRATOR-ROLE-FIX-001)
+**Phase:** BOT-BUILD-ORCHESTRATOR-ROLE-FIX-001 (v10.78.38) — Orquestador unico gatekeeper F3, Reviewer obra terminada F4.5, bundle 0.2.4.
+- **Evidencia:** [BOT-BUILD-ORCHESTRATOR-ROLE-FIX-001] Orquestador unico gatekeeper F3, Reviewer obra terminada F4.5, bundle 0.2.4
+- **Componentes:** `.dsh/presets/tienda-agent-presets/README.md`, `.dsh/presets/tienda-agent-presets/cordis.patch.yml`, `.dsh/presets/tienda-agent-presets/package.json`, `.dsh/skills/backend-orchestrator/SKILL.md`, `.dsh/skills/backend-orchestrator/references/f55-package.md`, `.opencode/AUDITOR_INSTRUCTIONS.md`, `.opencode/ORCHESTRATOR.DOCTRINE.md`, `tests/test_agent_doctrine_contract_001.py`
+- **Certificación: 1903/1904 PASSED, 0 failed, 1 skipped (integration-sin-credenciales) (denominador M4-003: 1904 (1843 tests/ + 61 scripts/)); Score 1.000; C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.38):
+  - **Documento Maestro:** hito 82 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.38.
+  - **Verificación:** `npx agent-cli eval` → 1903/1904 PASSED, 1 skipped (integration-sin-credenciales), Score 1.000.
+### Posición anterior (BOT-BUILD-HARNESS-CAVEMAN-COMPLIANCE-001)
 **Phase:** BOT-BUILD-HARNESS-CAVEMAN-COMPLIANCE-001 (v10.78.37) — Default del perfil vivo a opencode/deepseek-v4.1-flash para cumplimiento de voz caveman (limite documentado, sin guard determinista).
 - **Evidencia:** Replay smoke test con historial real: Nemotron free 0/2 original + 0/1 primacia + 0/4 few-shot; deepseek-v4.1-flash 4/4 TL;DR <=13 tokens; eval 1869/1869 Score 1.000; matriz de subagentes intacta
 - **Componentes:** ~/.dsh/profiles/desktop/cordis.patch.yml (agent-default-model), .dsh/presets/tienda-agent-presets/README.md, STATE/ROADMAP/DOCUMENTO_MAESTRO
@@ -507,8 +525,8 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-BUILD-HARNESS-CAVEMAN-VOICE-001 (v10.78.37) — Voz comprimida caveman en orquestador y presets planner/builder/reviewer/tester (bundle 0.2.3; sin proxy ni plugin).
-**Current:** BOT-BUILD-HARNESS-CAVEMAN-COMPLIANCE-001 (v10.78.37) — Default del perfil vivo a opencode/deepseek-v4.1-flash para cumplimiento de voz caveman (limite documentado, sin guard determinista).
+**Previous:** BOT-BUILD-ORCHESTRATOR-ROLE-FIX-001 (v10.78.38) — Orquestador unico gatekeeper F3, Reviewer obra terminada F4.5, bundle 0.2.4.
+**Current:** BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001 (v10.78.38) — Alineación f5_doc_sync.py con doctrina: skipped marcado integration-sin-credenciales, -rs en agent-cli eval, renderizado condicional.
 **Next:** Pendiente de definición.
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
@@ -520,4 +538,4 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 - **opencode/deepseek-v4.1-flash:** ID de modelo certificado para planner/orquestador. Display name en UI: 'DeepSeek V4.1 Flash 1017'. No es la herramienta OpenCode ni la app DSH.
 
 ---
-*Last updated: 2026-12-14 (BOT-DOCS-C6-CIERRE-001 — cierre de registro C6; sin bump; v10.78.37 / hito 81)*
+*Last updated: 2026-12-15 (BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001 completado; hito 83; v10.78.38)*
