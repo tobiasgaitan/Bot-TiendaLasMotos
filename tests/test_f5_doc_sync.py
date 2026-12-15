@@ -11,11 +11,13 @@ These tests cover the defects that motivated BOT-BUILD-DOC-F5-HITO-172:
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
 import pytest
 
+ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = (
     Path(__file__).resolve().parents[1] / ".opencode" / "scripts" / "f5_doc_sync.py"
 )
@@ -1285,3 +1287,207 @@ def test_c2_certify_undocumented_flags_are_registered() -> None:
         "Si documentaste un flag de certify, actualiza este pin y el registro "
         "de colaterales. Si añadiste uno nuevo, regístralo antes de certificar."
     )
+
+
+# ===========================================================================
+# [BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001] Skip marcado:
+# `integration-sin-credenciales` como ÚNICO skip certificable (doctrina M4-003).
+# ===========================================================================
+MARKED_SKIP = (
+    "SKIPPED [1] tests/test_fix_e_firestore_parity_guard.py:53: "
+    "integration-sin-credenciales: Sin credenciales/conectividad GCP"
+)
+MARKED_EVAL = (
+    "977 passed, 0 failed, 1 skipped in 85s\n" + MARKED_SKIP + "\nScore : 1.000"
+)
+
+
+def _skip_eval(reason: str, *, skipped: int = 1, passed: int = 977) -> str:
+    return (
+        f"{passed} passed, 0 failed, {skipped} skipped in 85s\n"
+        f"SKIPPED [1] tests/a.py:1: {reason}\n"
+        "Score : 1.000"
+    )
+
+
+def test_parse_eval_metrics_marked_skip_evidence() -> None:
+    m = f5.parse_eval_metrics(MARKED_EVAL)
+    assert (m.passed, m.failed, m.skipped, m.score) == (977, 0, 1, "1.000")
+    assert (m.skipped_marked, m.skipped_unmarked) == (1, 0)
+    f5.validate_eval(m, DENOM978)
+
+
+def test_parse_eval_metrics_aggregated_skip_count() -> None:
+    raw = (
+        "976 passed, 0 failed, 2 skipped in 85s\n"
+        "SKIPPED [2] tests/x.py:10: integration-sin-credenciales: sin GCP\n"
+        "Score : 1.000"
+    )
+    m = f5.parse_eval_metrics(raw)
+    assert (m.skipped, m.skipped_marked, m.skipped_unmarked) == (2, 2, 0)
+    f5.validate_eval(m, DENOM978)
+
+
+def test_validate_unmarked_skip_rejected() -> None:
+    raw = "977 passed, 0 failed, 1 skipped\nSKIPPED [1] tests/a.py:1: otro motivo\nScore : 1.000"
+    m = f5.parse_eval_metrics(raw)
+    assert m.skipped_unmarked == 1
+    with pytest.raises(f5.F5Error, match="marca"):
+        f5.validate_eval(m, DENOM978)
+
+
+def test_validate_skip_without_reason_evidence_rejected() -> None:
+    m = f5.parse_eval_metrics("977 passed, 0 failed, 1 skipped\nScore : 1.000")
+    assert (m.skipped, m.skipped_marked, m.skipped_unmarked) == (1, 0, 0)
+    with pytest.raises(f5.F5Error, match="-rs"):
+        f5.validate_eval(m, DENOM978)
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Integration-Sin-Credenciales: x",  # case-sensitive
+        "motivo integration-sin-credenciales",  # no es prefijo
+        "integration-sin-credenciales-extra: x",  # sufijo no admitido
+        "integration-sin-credencialesGCP",  # sin separador
+    ],
+)
+def test_validate_marker_must_be_exact_prefix(reason: str) -> None:
+    m = f5.parse_eval_metrics(_skip_eval(reason))
+    assert m.skipped_unmarked == 1
+    with pytest.raises(f5.F5Error, match="marca"):
+        f5.validate_eval(m, DENOM978)
+
+
+def test_validate_mixed_marked_and_unmarked_rejected() -> None:
+    raw = (
+        "976 passed, 0 failed, 2 skipped\n"
+        "SKIPPED [1] tests/a.py:1: integration-sin-credenciales: sin GCP\n"
+        "SKIPPED [1] tests/b.py:2: otro motivo\n"
+        "Score : 1.000"
+    )
+    m = f5.parse_eval_metrics(raw)
+    assert (m.skipped, m.skipped_marked, m.skipped_unmarked) == (2, 1, 1)
+    with pytest.raises(f5.F5Error, match="marca"):
+        f5.validate_eval(m, DENOM978)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "977 passed, 0 failed, 1 skipped\n"
+        "SKIPPED [2] tests/a.py:1: integration-sin-credenciales: x\nScore : 1.000",
+        "976 passed, 0 failed, 2 skipped\n"
+        "SKIPPED [1] tests/a.py:1: integration-sin-credenciales: x\nScore : 1.000",
+        "978 passed, 0 failed\n"
+        "SKIPPED [1] tests/a.py:1: integration-sin-credenciales: x\nScore : 1.000",
+    ],
+)
+def test_validate_inconsistent_skip_counts_rejected(raw: str) -> None:
+    m = f5.parse_eval_metrics(raw)
+    with pytest.raises(f5.F5Error, match="Conteo|inconsistente"):
+        f5.validate_eval(m, DENOM978)
+
+
+def test_validate_failed_with_marked_skip_rejected() -> None:
+    m = f5.EvalMetrics(
+        passed=977, failed=1, skipped=1, score="1.000",
+        skipped_marked=1, skipped_unmarked=0,
+    )
+    with pytest.raises(f5.F5Error, match="failed"):
+        f5.validate_eval(m, DENOM978)
+
+
+def test_validate_score_below_one_with_marked_skip_rejected() -> None:
+    m = f5.EvalMetrics(
+        passed=977, failed=0, skipped=1, score="0.999",
+        skipped_marked=1, skipped_unmarked=0,
+    )
+    with pytest.raises(f5.F5Error, match="Coherence Score"):
+        f5.validate_eval(m, DENOM978)
+
+
+def test_validate_denominator_mismatch_with_marked_skip_rejected() -> None:
+    m = f5.EvalMetrics(
+        passed=976, failed=0, skipped=1, score="1.000",
+        skipped_marked=1, skipped_unmarked=0,
+    )
+    with pytest.raises(f5.F5Error, match="denominador"):
+        f5.validate_eval(m, DENOM978)
+
+
+def test_obtain_marked_skip_log_accepted(tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    log = _write_log(tmp_path, content=MARKED_EVAL)
+    m = f5.obtain_eval_metrics(
+        paths, eval_log_override=log, denominator=DENOM978, max_age_s=None
+    )
+    assert (m.skipped, m.skipped_marked, m.skipped_unmarked) == (1, 1, 0)
+
+
+def test_certify_marked_skip_renders_honest_counts(tmp_path: Path) -> None:
+    paths = _write_fixture(tmp_path)
+    metrics = f5.EvalMetrics(
+        passed=977, failed=0, skipped=1, score="1.000",
+        skipped_marked=1, skipped_unmarked=0,
+    )
+    f5.apply_certify(
+        paths,
+        commit=_commit(),
+        denominator=DENOM978,
+        metrics=metrics,
+        next_text="siguiente.",
+        date_str="2026-01-02",
+    )
+    doc_text = paths.doc.read_text(encoding="utf-8")
+    new_lines = [line for line in doc_text.splitlines() if "NEW-TICKET" in line]
+    assert len(new_lines) == 2  # hito + fila de matriz
+    for line in new_lines:
+        assert "0 skipped" not in line
+        assert "978/978 PASSED" not in line
+    assert any("977/978 PASSED" in line for line in new_lines)
+    header = doc_text.splitlines()[0]
+    assert "0 skipped" not in header
+    assert "977/978 items puntuables PASSED" in header
+    assert "1 skipped (integration-sin-credenciales)" in header
+    roadmap = paths.roadmap.read_text(encoding="utf-8")
+    bullet = next(line for line in roadmap.splitlines() if "NEW-TICKET" in line)
+    assert "0 skipped" not in bullet
+    assert "977/978 PASSED" in bullet
+
+
+M4_LINE = (
+    "Cifras canónicas (M4-003, vigente post-v10.1.0): **978 recolectados = "
+    "973 tests/ + 5 scripts/**. 0 skipped. 978 items puntuables = denominador del Score."
+)
+
+
+def test_update_m4_canonical_marks_skipped() -> None:
+    lines = [M4_LINE]
+    f5._update_m4_canonical(lines, "v10.1.1", DENOM978, skipped=1)
+    assert "0 skipped" not in lines[0]
+    assert "1 skipped (integration-sin-credenciales)" in lines[0]
+
+
+def test_update_m4_canonical_without_skip_preserves_zero_skipped() -> None:
+    lines = [M4_LINE]
+    f5._update_m4_canonical(lines, "v10.1.1", DENOM978)
+    assert "0 skipped" in lines[0]
+
+
+def test_pin_agent_cli_eval_emits_skip_reasons() -> None:
+    text = (ROOT / "bin" / "agent-cli.js").read_text(encoding="utf-8")
+    match = re.search(r'spawnSync\("uv",\s*\[([^\]]*)\]', text)
+    assert match is not None, "no se encontró la invocación de pytest en cmdEval"
+    args = match.group(1)
+    assert '"-rs"' in args
+    assert '"--tb=no"' in args and '"-q"' in args
+
+
+def test_pin_firestore_guard_skip_reason_is_marked() -> None:
+    text = (ROOT / "tests" / "test_fix_e_firestore_parity_guard.py").read_text(
+        encoding="utf-8"
+    )
+    match = re.search(r'pytest\.skip\(f"([^"]*)"', text)
+    assert match is not None
+    assert match.group(1).startswith(f"{f5.SKIP_MARKER}: ")

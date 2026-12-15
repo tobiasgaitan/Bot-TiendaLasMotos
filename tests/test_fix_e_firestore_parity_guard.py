@@ -50,7 +50,7 @@ def test_firestore_personality_matches_ssot_forensic_triple_assertion():
     output = proc.stdout + proc.stderr
 
     if "PRE-READ remoto" not in output:
-        pytest.skip(f"Sin credenciales/conectividad GCP para el guard continuo FIX-E: {output[-300:]}")
+        pytest.skip(f"integration-sin-credenciales: Sin credenciales/conectividad GCP para el guard continuo FIX-E: {output[-300:]}")
 
     assert "parity_byte_exact" in output, f"Salida inesperada del canal forense:\n{output[-800:]}"
     assert proc.returncode == 0, (
