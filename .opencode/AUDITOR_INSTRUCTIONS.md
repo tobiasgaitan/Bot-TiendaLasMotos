@@ -1,5 +1,7 @@
 # Instrucciones canónicas del Auditor Opencode
 
+VIGENTE PARA EL AUDITOR OPENCODE. La cadena DSH se rige por ORCHESTRATOR.DOCTRINE.md + SKILL.md
+
 Este archivo es la fuente de verdad para el Auditor Opencode en Bot-TiendaLasMotos.
 Si el prompt del IDE limita caracteres, usar la sección PROMPT CORTO y cargar este archivo en contexto.
 

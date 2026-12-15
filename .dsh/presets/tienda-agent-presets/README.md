@@ -1,7 +1,7 @@
 # @tiendalasmotos/dsh-agent-presets
 
 Bundle Cordis con los presets de la cadena backend de Tienda Las Motos para
-DeepSeek Harness (DSH). Versión **0.2.3**.
+DeepSeek Harness (DSH). Versión **0.2.4**.
 
 - Ticket de diseño: `BOT-PLAN-HARNESS-SUBAGENT-MODELS-002` (certificado F3).
 - Ticket de build: `BOT-BUILD-HARNESS-PRESETS-V020-001`.
@@ -11,6 +11,8 @@ DeepSeek Harness (DSH). Versión **0.2.3**.
 - Ticket de build v0.2.2: `BOT-BUILD-HARNESS-PRESETS-CONSUMO-006`.
 - Ticket de diseño v0.2.3: `BOT-PLAN-HARNESS-CAVEMAN-001` (certificado F3 con condiciones).
 - Ticket de build v0.2.3: `BOT-BUILD-HARNESS-CAVEMAN-VOICE-001`.
+- Ticket de diseño v0.2.4: `BOT-PLAN-ORCHESTRATOR-ROLE-FIX-001` (certificado F3 con condiciones).
+- Ticket de build v0.2.4: `BOT-BUILD-ORCHESTRATOR-ROLE-FIX-001`.
 
 El bundle declara un único patch (`cordis.patch.yml`) con seis filas
 `@deepseek-ai/dsh-agent-preset` y, dentro del preset del orquestador, cuatro
@@ -20,9 +22,9 @@ instancias de `@deepseek-ai/dsh-tool-subagent` para delegación por rol.
 
 | Archivo | Rol |
 |---|---|
-| `package.json` | Manifiesto, `engines.dsh`, peers y declaración `dsh.bundle.patch` |
+| `package.json` | Manifiesto, versión `0.2.4`, `engines.dsh`, peers y declaración `dsh.bundle.patch` |
 | `cordis.patch.yml` | Seis presets + cuatro tools de delegación |
-| `README.md` | Este documento |
+| `README.md` | Este documento, versión `0.2.4` |
 
 ## Matriz rol → (provider, model)
 
@@ -44,7 +46,7 @@ Las filas Orquestador y Sensor no fijan modelo en el preset: heredan
 (decisión `BOT-PLAN-HARNESS-CAVEMAN-COMPLIANCE-001`: Nemotron free no cumplía
 la voz de forma consistente).
 
-## Protocolo de voz comprimida (v0.2.3)
+## Protocolo de voz comprimida (v0.2.4)
 
 Voz caveman en español telegráfico, inyectada en la persona de
 `backend-orchestrator`, `backend-planner`, `backend-builder`,
@@ -217,10 +219,10 @@ Instalación y rollback:
 - Instalar con `plugin_manager` → `install_bundle` (requiere
   `danger-full-access` o approval por llamada) usando
   `spec: "file:<ruta absoluta a este directorio>"` y
-  `expected: { name: "@tiendalasmotos/dsh-agent-presets", version: "0.2.3" }`.
+  `expected: { name: "@tiendalasmotos/dsh-agent-presets", version: "0.2.4" }`.
   Tras instalar: reiniciar DSH y abrir una sesión **nueva** (las sesiones
   existentes conservan preset/modelo grabados).
-- Rollback: reinstalar 0.2.1 o `remove_bundle` + reiniciar. Las sesiones que
+- Rollback: reinstalar 0.2.3 (rollback a 0.2.3) o `remove_bundle` + reiniciar. Las sesiones que
   grabaron un `config.id` `backend-*` no podrán reanudarse si el bundle
   desaparece. En el perfil, restaurar el backup previo; nunca volver a
   `seaglass-alpha-free` (410): el fallback seguro es
