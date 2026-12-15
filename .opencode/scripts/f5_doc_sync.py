@@ -1747,6 +1747,8 @@ def _verify_append_only(
     allowed_doc_indices: set[int] | None = None,
     allowed_state_indices: set[int] | None = None,
     expected_new_roadmap: str,
+    passed: int | None = None,
+    skipped: int = 0,
 ) -> None:
     """Fail-closed: solo se permite lo append-only declarado."""
     old_doc_model = parse_doc(_join_lines(old_doc))
@@ -2080,6 +2082,8 @@ def apply_append_milestone(
         next_text=next_text,
         denominator=denominator,
         expected_new_roadmap=roadmap_bullet,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
 
     changes = {
@@ -2106,6 +2110,8 @@ def apply_append_milestone(
                 next_text=next_text,
                 denominator=denominator,
                 expected_new_roadmap=roadmap_bullet,
+                passed=metrics.passed,
+                skipped=metrics.skipped,
             )
 
         _transactional_write(
@@ -2346,6 +2352,8 @@ def apply_reconcile_hito(
         next_text=next_text,
         denominator=denominator,
         expected_new_roadmap=roadmap_bullet,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
 
     changes = {
@@ -2370,6 +2378,8 @@ def apply_reconcile_hito(
                 next_text=next_text,
                 denominator=denominator,
                 expected_new_roadmap=roadmap_bullet,
+                passed=metrics.passed,
+                skipped=metrics.skipped,
             )
 
         _transactional_write(
