@@ -399,11 +399,11 @@ def test_repo_real_ledger_y_ventana_parseables() -> None:
     assert len(report.governed) >= 1
     assert len(report.windows) >= 1
     assert report.failed is False
-    assert len(report.governed) == 51
+    assert len(report.governed) == 52
     assert report.missing_ids == []
     assert report.threshold == 228
     text = "\n".join(report.lines)
-    assert "51 gobernados, 51 sincronizados" in text
+    assert "52 gobernados, 52 sincronizados" in text
 
 
 def test_ledger_gate_check_before_manifest(tmp_path: Path, capsys) -> None:

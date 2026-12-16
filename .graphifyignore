@@ -8,3 +8,7 @@ attic
 # [AUD-C5-GRAPHIFY-D2-003] Excluir corpus tests/ raíz del lineage de
 # graphify para restaurar HTML viz (<5000 nodos). No afecta pytest.
 tests/*
+
+# [BOT-PLAN-C5-280-GRAPHIFY-001] cordis.patch.yml es YAML de preset DSH, no código;
+# graphify 0.9.111 falla su extracción AST (failed_source preexistente). No afecta pytest.
+.dsh/presets/tienda-agent-presets/cordis.patch.yml
