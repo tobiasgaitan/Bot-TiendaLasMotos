@@ -232,6 +232,19 @@
 •  **C5-226 (P3, producto; pendiente):** decisión de Tobias sobre pregunta de crédito no solicitada en PASO 1; `¿Te gustaría financiarla?` en NKD 150 (16:17 UTC); alternativa propuesta `¿Quieres conocer más detalles?`.
 •  **C5-227 (P3, contingente; pendiente):** extender `search_items` con `features` / `description` completo sólo si logs post-C5-224 muestran rechazos porque el contenido no existe en `summary` / `features`, no por conectores; `_summarize` trunca `description` a 10 palabras.
 •  **BOT-PLAN-HARNESS-TOKEN-USAGE-001 (HIGH, pendiente):** implementar el plugin subagent_usage (fuera de tienda-agent-presets) que materialice el contrato token_consumption (§5 del plan BOT-PLAN-HARNESS-ORCHESTRATOR-FIX-001); cierra C5-HARNESS-008 (fusiona C5-HARNESS-001).
+•  C5-230: corregir readiness GenAI (`is not None` ≠ funcional) y creación síncrona del cliente en el getter sync del facade.
+•  C5-231: unificar fuentes de credencial en el arranque (ADC warm-up vs service account de Secret Manager).
+•  C5-232: corregir `/api/admin/health` para no responder "healthy" con `firestore_available=False`.
+•  C5-233: extender la política de cancelación en shutdown a otras tareas de fondo (parcialmente mitigado: solo init).
+•  C5-234: señal alertable de "instancia atascada en arranque" más allá de los logs existentes.
+•  C5-235: kill-switch runtime real en Cloud Run y consistencia de severidad histórica.
+•  C5-236: higiene de logs de arranque: no interpolar `str(exc)` en `[DEFERRED-INIT-CRITICAL]` / `[DEFERRED-INIT-TIMEOUT-FAIL]`.
+•  C5-237: endurecer el fake de `asyncio.wait_for` de `tests/test_genai_client_warmup_050.py` (valor 30.0 e indexado posicional).
+•  C5-238: revisar el deadline de 15s de `real_lifespan_client` frente a la franja GenAI de hasta 111s en CI.
+•  C5-239: distinguir en `/health` "starting" la severidad entre hidratación normal y terminal fail-closed.
+•  C5-240: medir en producción la cota de 111s frente al default executor de `asyncio.to_thread`.
+•  C5-245: cerrar la resolución parcial (sin tag `v10.78.34` por decisión A1; `.f5_result.env` histórico en v10.78.33).
+•  C5-248: documentar `.planning/.f5_result.env` como artefacto esperado de F5, no como cambio ajeno.
 
 ---
 

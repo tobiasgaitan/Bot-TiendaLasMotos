@@ -305,6 +305,29 @@ El bot escribe en `prospectos/{phone}` únicamente los campos de su contrato can
 - **C5-263 (LOW):** schedule de triage con `gcloud` no creado.
 - **C5-264 (LOW):** verificaciones de observabilidad pendientes (filtro de logs y drill de canal).
 
+### C5 nuevos (228–248) — linaje BOT-BUILD-C5-069 (v10.78.35–v10.78.36)
+- **C5-228 (HIGH, CERRADO en v10.78.36):** hidratación por etapas A/B/C con reintento acotado N=3, deadline global 60 s, terminal observable en `/health` (`hydration_failed`/`startup_terminal`), single-writer vía C-1. Alcance reducido: sin auto-recuperación tras terminal (sigue requiriendo redeploy; ver C5-N5) y memoria D no fatal. Errata I1 del ticket aprobado: `catalog_ready=True` tras A, B, C y GenAI exitosos; D acotada y no fatal.
+- **C5-229 (MEDIUM, CERRADO en v10.78.36):** todas las esperas acotadas (timeout+drenaje clampados al deadline, hung terminal sin reintento, memoria offloaded con cota 5 s); alcance reducido a MEDIUM porque `init_memory_service` es una asignación O(1) sin I/O (offload como defensa en profundidad).
+- **C5-230 (MEDIUM, ABIERTO):** readiness GenAI basada en `is not None` (cliente construido ≠ funcional) y creación síncrona del cliente en el getter sync del facade.
+- **C5-231 (MEDIUM, ABIERTO):** divergencia de fuentes de credencial en el arranque (ADC en el warm-up vs service account de Secret Manager en el resto del init).
+- **C5-232 (LOW, ABIERTO):** `/api/admin/health` responde "healthy" incluso con `firestore_available=False`; la rama healthy de `/health` hace I/O preexistente.
+- **C5-233 (LOW, PARCIALMENTE MITIGADO):** otras tareas de fondo sin política de cancelación; este ticket solo cancela la tarea de init en shutdown.
+- **C5-234 (LOW, ABIERTO):** sin señal alertable de "instancia atascada en arranque" (solo logs `[GENAI-WARMUP-EXHAUSTED]` / `[DEFERRED-INIT-CRITICAL]`).
+- **C5-235 (LOW, ABIERTO):** inconsistencia de severidad histórica (ticket HIGH vs C5-069 MEDIUM) y ausencia de kill-switch runtime real en Cloud Run.
+- **C5-236 (MEDIUM, ABIERTO):** `str(exc)` interpolado en los logs de arranque `[DEFERRED-INIT-CRITICAL]` / `[DEFERRED-INIT-TIMEOUT-FAIL]`, ahora hasta 3 veces por reintento; riesgo de higiene en Cloud Logging.
+- **C5-237 (LOW, ABIERTO):** el fake de `asyncio.wait_for` de `tests/test_genai_client_warmup_050.py` es frágil: depende del valor exacto 30.0 y del indexado posicional.
+- **C5-238 (MEDIUM, ABIERTO):** el deadline fijo de 15s de `real_lifespan_client` en `tests/conftest.py` frente a una franja GenAI que ahora puede durar hasta 111s si el factory real fallara lento en CI.
+- **C5-239 (LOW, ABIERTO):** `/health` en "starting" no distingue severidad operativa entre hidratación normal y estado terminal fail-closed (la distinción existe solo vía claves nuevas).
+- **C5-240 (MEDIUM, ABIERTO):** la cota de 111s asume disponibilidad del default executor de `asyncio.to_thread`; no está medido en producción.
+- **C5-241 (HIGH operativo, CERRADO en v10.78.36):** `.planning/.f5_eval.log` refrescado vía `tee` con el eval de 1869 (Score 1.000) antes de certificar; el script exige frescura <300 s con `--no-eval-rerun`.
+- **C5-242 (LOW, CERRADO en esta cadena):** artifacts de caché del gate (`.npm-cache-tmp/`, `.uv-cache-tmp/`) creados y eliminados.
+- **C5-243 (MEDIUM, CERRADO):** documentación del hito 76 en el working tree sin commit; consolidada en `93a76642f140f1d074d671a405fb6bd7dbe57411`.
+- **C5-244 (LOW, CERRADO):** derivas del denominador documental (1851) corregidas a 1858 (1797 + 61) por el certify de v10.78.35.
+- **C5-245 (HIGH documental, RESUELTO PARCIAL):** el hito 76/v10.78.34 se afirmaba certificado y pusheado sin commit ni tag; hoy existe el commit `93a7664` (pusheado), pero **no** se creó tag `v10.78.34` por decisión A1 y `.planning/.f5_result.env` histórico apuntaba a v10.78.33.
+- **C5-246 (MEDIUM, CERRADO):** dos commits locales sin pushear (`933e6d0`, `77c3418`) viajaron en el push `7148eff..5260258`; pre-check confirmó que no tocan `app/`.
+- **C5-247 (MEDIUM entorno, REFUTADO en v10.78.36):** la hipótesis de caché npm root-owned no fue reproducible; `npx agent-cli eval` corrió sin EPERM usando `npm_config_cache` en el temporal aprobado. Sin acción de máquina.
+- **C5-248 (LOW, ABIERTO):** `.planning/.f5_result.env` es un artefacto regenerado por cada F5 y queda permanentemente como path sucio; se declaró en el allowlist del certify. Documentar como artefacto esperado, no como cambio ajeno.
+
 🎯   Próximos Pasos
 •  Flip `llm_runtime/global.hybrid_routing_enabled=true` en beta (F5) + monitoreo 48h de costo y backstops.
 •  Dashboard de ruteo híbrido y backstops en Langfuse.
@@ -323,6 +346,19 @@ El bot escribe en `prospectos/{phone}` únicamente los campos de su contrato can
 •  C5-226: decisión de producto sobre pregunta de crédito en PASO 1.
 •  C5-227: extender `search_items` con `features` / `description` completo solo si la evidencia lo exige.
 •  BOT-PLAN-HARNESS-CAVEMAN-PROXY-002 (parked): evaluar @lornatang/dsh-caveman para compresión de tool-results y ahorro de ~42.9% en tokens de entrada. Prerequisitos: DSH rc.2 probado, perfil desechable, telemetría off, verificación de fuga cavecrew-*. Riesgos: C5-HARNESS-009/010/011.
+•  C5-230: corregir readiness GenAI (`is not None` ≠ funcional) y creación síncrona del cliente en el getter sync del facade.
+•  C5-231: unificar fuentes de credencial en el arranque (ADC warm-up vs service account de Secret Manager).
+•  C5-232: corregir `/api/admin/health` para no responder "healthy" con `firestore_available=False`.
+•  C5-233: extender la política de cancelación en shutdown a otras tareas de fondo (parcialmente mitigado: solo init).
+•  C5-234: señal alertable de "instancia atascada en arranque" más allá de los logs existentes.
+•  C5-235: kill-switch runtime real en Cloud Run y consistencia de severidad histórica.
+•  C5-236: higiene de logs de arranque: no interpolar `str(exc)` en `[DEFERRED-INIT-CRITICAL]` / `[DEFERRED-INIT-TIMEOUT-FAIL]`.
+•  C5-237: endurecer el fake de `asyncio.wait_for` de `tests/test_genai_client_warmup_050.py` (valor 30.0 e indexado posicional).
+•  C5-238: revisar el deadline de 15s de `real_lifespan_client` frente a la franja GenAI de hasta 111s en CI.
+•  C5-239: distinguir en `/health` "starting" la severidad entre hidratación normal y terminal fail-closed.
+•  C5-240: medir en producción la cota de 111s frente al default executor de `asyncio.to_thread`.
+•  C5-245: cerrar la resolución parcial (sin tag `v10.78.34` por decisión A1; `.f5_result.env` histórico en v10.78.33).
+•  C5-248: documentar `.planning/.f5_result.env` como artefacto esperado de F5, no como cambio ajeno.
 
 ### C5-214 — extensión F5 append/reconcile (no hito, no bump)
 **Implementado + verificado.** `.opencode/scripts/f5_doc_sync.py` incorpora `append-milestone` y `reconcile-hito`, con `apply_append_milestone`, `apply_reconcile_hito`, `_render_*`, `render_milestone`, `render_matrix_row`, `_state_current_block`, `_replace_coherence`, `_update_m4_canonical`, `_transactional_write`, `_render_diff`, `_render_roadmap_bullet`. `append-milestone`: hito `last_hito+1`, version `doc.header_version`, sin `next_patch`, sin `version_policy=next`; hito + matriz + STATE + ROADMAP; Maestro/ROADMAP/State `v10.78.26` intacto.
