@@ -1,6 +1,6 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.38 | Hito: BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001 — Alineación f5_doc_sync.py con doctrina: skipped marcado integration-sin-credenciales, -rs en agent-cli eval, renderizado condicional | Coherence Score:  1.000 (Certificado vía GSD Framework — 1903/1904 items puntuables PASSED, 0 failed, 1 skipped (integration-sin-credenciales); perímetro canónico: repo completo = 1904 items recolectados = 1843 tests/ + 61 scripts/)
+Versión: v10.78.39 | Hito: BOT-DOC-C5-208-PRE-F5 — Regla F5 anti-sed + cierre deuda C5-208 (pre-certificación) | Coherence Score:  1.000 (Certificado vía GSD Framework — 1903/1904 items puntuables PASSED, 0 failed, 1 skipped (integration-sin-credenciales); perímetro canónico: repo completo = 1904 items recolectados = 1843 tests/ + 61 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
@@ -12,6 +12,15 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72
 
 ### Current Position
+**Phase:** BOT-DOC-C5-208-PRE-F5 (v10.78.39) — Regla F5 anti-sed + cierre deuda C5-208 (pre-certificación).
+- **Evidencia:** [BOT-DOC-C5-208-PRE-F5] Regla F5 anti-sed + cierre deuda C5-208 (pre-certificación)
+- **Componentes:** `.opencode/AUDITOR_INSTRUCTIONS.md`, `docs/DOCUMENTO_MAESTRO.md`
+- **Certificación: 1903/1904 PASSED, 0 failed, 1 skipped (integration-sin-credenciales) (denominador M4-003: 1904 (1843 tests/ + 61 scripts/)); Score 1.000; C4 intacto
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.39):
+  - **Documento Maestro:** hito 84 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.39.
+  - **Verificación:** `npx agent-cli eval` → 1903/1904 PASSED, 1 skipped (integration-sin-credenciales), Score 1.000.
+### Posición anterior (BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001)
 **Phase:** BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001 (v10.78.38) — Alineación f5_doc_sync.py con doctrina: skipped marcado integration-sin-credenciales, -rs en agent-cli eval, renderizado condicional.
 - **Evidencia:** commit 73c168d; pytest x2 1903 passed/1 skipped; Score 1.000; rollback verificado
 - **Componentes:** .opencode/scripts/f5_doc_sync.py, bin/agent-cli.js, tests/test_f5_doc_sync.py, tests/test_fix_e_firestore_parity_guard.py
@@ -525,9 +534,9 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-BUILD-ORCHESTRATOR-ROLE-FIX-001 (v10.78.38) — Orquestador unico gatekeeper F3, Reviewer obra terminada F4.5, bundle 0.2.4.
-**Current:** BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001 (v10.78.38) — Alineación f5_doc_sync.py con doctrina: skipped marcado integration-sin-credenciales, -rs en agent-cli eval, renderizado condicional.
-**Next:** Pendiente de definición.
+**Previous:** BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001 (v10.78.38) — Alineación f5_doc_sync.py con doctrina: skipped marcado integration-sin-credenciales, -rs en agent-cli eval, renderizado condicional.
+**Current:** BOT-DOC-C5-208-PRE-F5 (v10.78.39) — Regla F5 anti-sed + cierre deuda C5-208 (pre-certificación).
+**Next:** BOT-BUILD-C5-208-DOC-CLOSURE-001: cierre deuda C5-208 + regla F5 anti-sed
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
@@ -538,4 +547,4 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 - **opencode/deepseek-v4.1-flash:** ID de modelo certificado para planner/orquestador. Display name en UI: 'DeepSeek V4.1 Flash 1017'. No es la herramienta OpenCode ni la app DSH.
 
 ---
-*Last updated: 2026-12-15 (BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001 completado; hito 83; v10.78.38)*
+*Last updated: 2026-12-15 (BOT-DOC-C5-208-PRE-F5 completado; hito 84; v10.78.39)*
