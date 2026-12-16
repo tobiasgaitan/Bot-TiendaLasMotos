@@ -328,6 +328,22 @@ El bot escribe en `prospectos/{phone}` únicamente los campos de su contrato can
 - **C5-247 (MEDIUM entorno, REFUTADO en v10.78.36):** la hipótesis de caché npm root-owned no fue reproducible; `npx agent-cli eval` corrió sin EPERM usando `npm_config_cache` en el temporal aprobado. Sin acción de máquina.
 - **C5-248 (LOW, ABIERTO):** `.planning/.f5_result.env` es un artefacto regenerado por cada F5 y queda permanentemente como path sucio; se declaró en el allowlist del certify. Documentar como artefacto esperado, no como cambio ajeno.
 
+### C5 nuevos (249–252)
+- **C5-249 (MEDIUM, ABIERTO):** gitleaks sin regla para `ghp_` ni `github_pat_`; el `.npmrc` usa placeholder correcto y no hay secreto que rotar. Registrado en v10.78.36; sin corrección en este build.
+- **C5-250 (LOW, ABIERTO):** `.npmrc.bak` con placeholder, no ignorado por git, sin secreto. Registrado en v10.78.36.
+- **C5-251 (LOW, ABIERTO):** `hydration_attempts` puede quedar en 0 si el deadline de hidratación vence antes del primer intento. Registrado en v10.78.36.
+- **C5-252 (MEDIUM, ABIERTO):** `app/routers/admin.py:349` (ConfigLoader) y `:404/:470` (memory_service) leen singletons sin guard `catalog_ready`; acotado (RLock + assign-at-end, sin lectura rasgada). Registrado en v10.78.36.
+
+### C5 nuevos (265–267)
+- **C5-265 (LOW documental, ABIERTO):** Familias no numéricas (`C5-N1..N5`, `C5-HARNESS-008`) fuera del dominio del gate; requieren umbral por familia.
+- **C5-266 (LOW documental, ABIERTO):** Contradicción doctrinal: `AUDITOR_INSTRUCTIONS.md:198` / `BUILDER_F5.md:63` dicen que el script es el único escritor, mientras los bullets del ledger se escriben a mano; requiere cláusula de excepción o propagación automática (ticket v2). Registrado, no corregido.
+- **C5-267 (LOW documental, ABIERTO):** Heterogeneidad de estado en el Maestro: la sección 253–264 no lleva token de estado y la 228–248 sí; por eso D3 solo bloquea si ambos lados declaran estado.
+
+### C5 nuevos (268–270)
+- **C5-268 (LOW, ABIERTO):** gate C5 — si TODOS los bullets del ledger se marcan con `~~`, el gate responde NO-OP aun con ventanas declaradas; falta pin de esa conducta y decisión de política de tachado en el ledger (rúbrica v2).
+- **C5-269 (LOW, ABIERTO):** gate C5 — desactivación total posible borrando simultáneamente el encabezado del ledger y las cuatro ventanas `### C5 nuevos (A–B)`; inherente al modelo auto-descriptivo de markdown; documentarlo como invariante de forma en el manual de F5 requiere orden literal de Tobias.
+- **C5-270 (LOW cosmético, ABIERTO):** gate C5 — `validate_ledger_sync` re-parsea las ventanas dos veces; extraer helper único en v2.
+
 🎯   Próximos Pasos
 •  Flip `llm_runtime/global.hybrid_routing_enabled=true` en beta (F5) + monitoreo 48h de costo y backstops.
 •  Dashboard de ruteo híbrido y backstops en Langfuse.

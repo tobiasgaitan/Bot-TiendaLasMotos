@@ -220,6 +220,29 @@
 - **C5-262:** beta con v10.78.37 (2 commits docs/harness) sin promover a main.
 - **C5-263:** schedule de triage con gcloud no creado.
 - **C5-264:** verificaciones de observabilidad pendientes (filtro de logs y drill de canal).
+- **C5-249:** gitleaks sin regla para `ghp_` ni `github_pat_`; el `.npmrc` usa placeholder correcto y no hay secreto que rotar. Registrado en v10.78.36; sin corrección en este build.
+- **C5-250:** `.npmrc.bak` con placeholder, no ignorado por git, sin secreto. Registrado en v10.78.36.
+- **C5-251:** `hydration_attempts` puede quedar en 0 si el deadline de hidratación vence antes del primer intento. Registrado en v10.78.36.
+- **C5-252:** `app/routers/admin.py:349` (ConfigLoader) y `:404/:470` (memory_service) leen singletons sin guard `catalog_ready`; acotado (RLock + assign-at-end, sin lectura rasgada). Registrado en v10.78.36.
+- **C5-265:** Familias no numéricas (`C5-N1..N5`, `C5-HARNESS-008`) fuera del dominio del gate; requieren umbral por familia.
+- **C5-266:** Contradicción doctrinal: `AUDITOR_INSTRUCTIONS.md:198` / `BUILDER_F5.md:63` dicen que el script es el único escritor, mientras los bullets del ledger se escriben a mano; requiere cláusula de excepción o propagación automática (ticket v2). Registrado, no corregido.
+- **C5-267:** Heterogeneidad de estado en el Maestro: la sección 253–264 no lleva token de estado y la 228–248 sí; por eso D3 solo bloquea si ambos lados declaran estado.
+- **C5-230:** readiness GenAI basada en `is not None` (cliente construido ≠ funcional) y creación síncrona del cliente en el getter sync del facade.
+- **C5-231:** divergencia de fuentes de credencial en el arranque (ADC en el warm-up vs service account de Secret Manager en el resto del init).
+- **C5-232:** `/api/admin/health` responde "healthy" incluso con `firestore_available=False`; la rama healthy de `/health` hace I/O preexistente.
+- **C5-233:** otras tareas de fondo sin política de cancelación; este ticket solo cancela la tarea de init en shutdown.
+- **C5-234:** sin señal alertable de "instancia atascada en arranque" (solo logs `[GENAI-WARMUP-EXHAUSTED]` / `[DEFERRED-INIT-CRITICAL]`).
+- **C5-235:** inconsistencia de severidad histórica (ticket HIGH vs C5-069 MEDIUM) y ausencia de kill-switch runtime real en Cloud Run.
+- **C5-236:** `str(exc)` interpolado en los logs de arranque `[DEFERRED-INIT-CRITICAL]` / `[DEFERRED-INIT-TIMEOUT-FAIL]`, ahora hasta 3 veces por reintento; riesgo de higiene en Cloud Logging.
+- **C5-237:** el fake de `asyncio.wait_for` de `tests/test_genai_client_warmup_050.py` es frágil: depende del valor exacto 30.0 y del indexado posicional.
+- **C5-238:** el deadline fijo de 15s de `real_lifespan_client` en `tests/conftest.py` frente a una franja GenAI que ahora puede durar hasta 111s si el factory real fallara lento en CI.
+- **C5-239:** `/health` en "starting" no distingue severidad operativa entre hidratación normal y estado terminal fail-closed (la distinción existe solo vía claves nuevas).
+- **C5-240:** la cota de 111s asume disponibilidad del default executor de `asyncio.to_thread`; no está medido en producción.
+- **C5-245:** el hito 76/v10.78.34 se afirmaba certificado y pusheado sin commit ni tag; hoy existe el commit `93a7664` (pusheado), pero **no** se creó tag `v10.78.34` por decisión A1 y `.planning/.f5_result.env` histórico apuntaba a v10.78.33.
+- **C5-248:** `.planning/.f5_result.env` es un artefacto regenerado por cada F5 y queda permanentemente como path sucio; se declaró en el allowlist del certify. Documentar como artefacto esperado, no como cambio ajeno.
+- **C5-268:** gate C5 — si TODOS los bullets del ledger se marcan con `~~`, el gate responde NO-OP aun con ventanas declaradas; falta pin de esa conducta y decisión de política de tachado en el ledger (rúbrica v2).
+- **C5-269:** gate C5 — desactivación total posible borrando simultáneamente el encabezado del ledger y las cuatro ventanas `### C5 nuevos (A–B)`; inherente al modelo auto-descriptivo de markdown; documentarlo como invariante de forma en el manual de F5 requiere orden literal de Tobias.
+- **C5-270:** gate C5 — `validate_ledger_sync` re-parsea las ventanas dos veces; extraer helper único en v2.
 
 ## Próximos Pasos
 •  Monitoreo F4.5 ventana 48h iniciada en T0 `matriz-fix-20260825-1054` (~2026-08-25T15:56Z); checkpoints +8h/+24h/+48h.

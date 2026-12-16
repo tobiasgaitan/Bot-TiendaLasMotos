@@ -101,6 +101,10 @@ class DenominatorError(F5Error):
     """The M4-003 denominator is malformed or inconsistent."""
 
 
+class LedgerDesyncError(F5Error):
+    """El ledger C5 de STATE no está propagado a Maestro/ROADMAP."""
+
+
 # ---------------------------------------------------------------------------
 # Data model
 # ---------------------------------------------------------------------------
@@ -427,6 +431,538 @@ def validate_versions(doc: DocModel, state: StateModel, roadmap: RoadmapModel) -
             f"{doc.header_version}, pero {' y '.join(problems)}. "
             "Ejecuta `reconcile` antes de certificar."
         )
+
+
+@dataclass
+class LedgerSyncReport:
+    active: bool
+    failed: bool
+    governed: list[int]
+    threshold: int | None
+    windows: list[tuple[str, int, int]]
+    warnings: list[str]
+    missing_ids: list[int]
+    exempt: list[int]
+    lines: list[str]
+
+
+# H-5: exención exige solo razón no vacía; calidad de razón se controla en F4.5, no en código.
+_LEDGER_NUM_RE = re.compile(r"C5-(\d{2,4})(?![0-9A-Za-z])")
+_LEDGER_NONNUM_RE = re.compile(
+    r"C5-(?!\d{2,4}(?![0-9A-Za-z]))([0-9A-Za-z][0-9A-Za-z-]*)"
+)
+_LEDGER_HEADER_RE = re.compile(r"^###\s+Colaterales\b")
+_LEDGER_END_RE = re.compile(r"^#{3,6}\s")
+_LEDGER_WINDOW_RE = re.compile(
+    r"^###\s+C5\s+nuevos\s*\(\s*(\d+)\s*[-–—]\s*(\d+)\s*\)"
+)
+_C5NUEVOS_HEADING_RE = re.compile(r"^###\s+C5\s+nuevos\b")
+_LEDGER_EXEMPT_RE = re.compile(r"\[SIN-PROPAGACION:\s*([^\]]*)\]")
+
+
+def _ledger_header_segment(line: str, tok_start: int) -> str:
+    colon_idx = line.find(":", tok_start)
+    if colon_idx != -1:
+        return line[tok_start:colon_idx]
+    bold_idx = line.find("**", tok_start)
+    if bold_idx != -1:
+        return line[tok_start:bold_idx]
+    return line[tok_start:]
+
+
+def _classify_ledger_status(segment: str) -> str:
+    h = segment.upper()
+    # H-7: alias conservados: RESUELTO→CERRADO, PENDIENTE/PARKED→DIFERIDO, REFUTADA→DESCARTADO (ver precedencia).
+    if "PARCIAL" in h:
+        return "PARCIAL"
+    if "CLOSED" in h or "CERRADO" in h or "RESUELTO" in h:
+        return "CERRADO"
+    if "DESCARTADO" in h or "REFUTADO" in h or "REFUTADA" in h:
+        return "DESCARTADO"
+    if "DIFERIDO" in h or "PENDIENTE" in h or "PARKED" in h:
+        return "DIFERIDO"
+    if "ABIERTO" in h:
+        return "ABIERTO"
+    return "DESCONOCIDO"
+
+
+def _resolve_ledger_status(statuses: Sequence[str]) -> str:
+    for status in statuses:
+        if status != "DESCONOCIDO":
+            return status
+    return "DESCONOCIDO"
+
+
+def _struck_intervals(line: str) -> list[tuple[int, int]]:
+    marks = [match.start() for match in re.finditer(r"~~", line)]
+    return [(marks[i] + 2, marks[i + 1]) for i in range(0, len(marks) - 1, 2)]
+
+
+def _token_is_struck(line: str, start: int, end: int) -> bool:
+    for low, high in _struck_intervals(line):
+        if start >= low and end <= high:
+            return True
+    return False
+
+
+def _parse_ledger_windows(text: str, doc_label: str) -> list[tuple[str, int, int]]:
+    found: list[tuple[str, int, int]] = []
+    for line in text.splitlines():
+        match = _LEDGER_WINDOW_RE.match(line.strip())
+        if match:
+            found.append((doc_label, int(match.group(1)), int(match.group(2))))
+    return found
+
+
+def _maestro_bullet_statuses(
+    doc_text: str,
+) -> tuple[dict[int, list[str]], dict[int, list[str]]]:
+    c5_result: dict[int, list[str]] = {}
+    proximos_result: dict[int, list[str]] = {}
+    section: str | None = None
+    for line in doc_text.splitlines():
+        stripped = line.strip()
+        if _C5NUEVOS_HEADING_RE.match(stripped):
+            section = "c5"
+            continue
+        if "Próximos Pasos" in stripped and stripped.startswith("🎯"):
+            section = "proximos"
+            continue
+        if stripped.startswith("#"):
+            section = None
+            continue
+        if section in ("c5", "proximos") and stripped[:1] in ("-", "•"):
+            target = c5_result if section == "c5" else proximos_result
+            # Política tachado docs: id tachado en un doc no cuenta como presencia; tachar ambos equivale a borrar (visible en diff); un lado ⇒ faltante.
+            for match in _LEDGER_NUM_RE.finditer(line):
+                if _token_is_struck(line, match.start(), match.end()):
+                    continue
+                nid = int(match.group(1))
+                segment = _ledger_header_segment(line, match.start())
+                target.setdefault(nid, []).append(
+                    _classify_ledger_status(segment)
+                )
+    return c5_result, proximos_result
+
+
+def _roadmap_bullet_statuses(
+    roadmap_text: str,
+) -> tuple[dict[int, list[str]], dict[int, list[str]]]:
+    c5_result: dict[int, list[str]] = {}
+    proximos_result: dict[int, list[str]] = {}
+    section: str | None = None
+    for line in roadmap_text.splitlines():
+        stripped = line.strip()
+        if _C5NUEVOS_HEADING_RE.match(stripped):
+            section = "c5"
+            continue
+        if stripped.startswith("## Próximos Pasos"):
+            section = "proximos"
+            continue
+        if stripped.startswith("#"):
+            section = None
+            continue
+        if section in ("c5", "proximos") and stripped[:1] in ("-", "•"):
+            target = c5_result if section == "c5" else proximos_result
+            for match in _LEDGER_NUM_RE.finditer(line):
+                if _token_is_struck(line, match.start(), match.end()):
+                    continue
+                nid = int(match.group(1))
+                segment = _ledger_header_segment(line, match.start())
+                target.setdefault(nid, []).append(
+                    _classify_ledger_status(segment)
+                )
+    return c5_result, proximos_result
+
+
+def validate_ledger_sync(
+    doc_text: str, state_text: str, roadmap_text: str
+) -> LedgerSyncReport:
+    warnings: list[str] = []
+    state_lines = state_text.splitlines()
+    windows = _parse_ledger_windows(
+        doc_text, "DOCUMENTO_MAESTRO.md"
+    ) + _parse_ledger_windows(roadmap_text, "ROADMAP.md")
+    windows_sorted = sorted(windows, key=lambda item: (item[0], item[1], item[2]))
+    header_idx: int | None = None
+    for index, line in enumerate(state_lines):
+        if _LEDGER_HEADER_RE.match(line.strip()):
+            header_idx = index
+            break
+    if header_idx is None:
+        if not windows_sorted:
+            return LedgerSyncReport(
+                active=False,
+                failed=False,
+                governed=[],
+                threshold=None,
+                windows=[],
+                warnings=[],
+                missing_ids=[],
+                exempt=[],
+                lines=["Ledger C5: no detectado (gate inactivo)"],
+            )
+        threshold = min(item[1] for item in windows_sorted)
+        domain_line = (
+            f"Dominio: C5-NNN >= {threshold} (ventanas declaradas: "
+            + ", ".join(
+                f"{doc} {win_a}–{win_b}" for doc, win_a, win_b in windows_sorted
+            )
+            + ")"
+        )
+        summary = (
+            "Ledger C5: 0 gobernados, 0 sincronizados, "
+            "0 faltantes, 0 exentos, 0 avisos."
+        )
+        lines = [
+            "LEDGER-C5 DESYNC: ventanas declaradas pero no se encontró la "
+            "sección de ledger en STATE.md (¿encabezado renombrado?)",
+            domain_line,
+            summary,
+        ]
+        return LedgerSyncReport(
+            active=True,
+            failed=True,
+            governed=[],
+            threshold=threshold,
+            windows=windows_sorted,
+            warnings=[],
+            missing_ids=[],
+            exempt=[],
+            lines=lines,
+        )
+    end_idx = len(state_lines)
+    for index in range(header_idx + 1, len(state_lines)):
+        if _LEDGER_END_RE.match(state_lines[index].lstrip()):
+            end_idx = index
+            break
+    per_id_statuses: dict[int, list[str]] = {}
+    per_id_exempt: dict[int, list[bool]] = {}
+    per_id_literal: dict[int, str] = {}
+    has_numeric = False
+    has_textual_numeric = False
+    for index in range(header_idx + 1, end_idx):
+        lineno = index + 1
+        raw = state_lines[index]
+        if "C5-" not in raw:
+            continue
+        if _LEDGER_NUM_RE.search(raw):
+            has_textual_numeric = True
+        numeric = [
+            match
+            for match in _LEDGER_NUM_RE.finditer(raw)
+            if not _token_is_struck(raw, match.start(), match.end())
+        ]
+        nonnum = [
+            match
+            for match in _LEDGER_NONNUM_RE.finditer(raw)
+            if not _token_is_struck(raw, match.start(), match.end())
+        ]
+        any_token = bool(list(_LEDGER_NUM_RE.finditer(raw)) or list(_LEDGER_NONNUM_RE.finditer(raw)))
+        exempt_valid = False
+        if "[SIN-PROPAGACION" in raw:
+            exempt_match = _LEDGER_EXEMPT_RE.search(raw)
+            if exempt_match and exempt_match.group(1).strip():
+                exempt_valid = True
+            else:
+                warnings.append(
+                    f"AVISO: línea {lineno} marcador [SIN-PROPAGACION] "
+                    "malformado o sin razón; id vuelve al dominio."
+                )
+        if numeric:
+            has_numeric = True
+            for match in numeric:
+                nid = int(match.group(1))
+                if nid not in per_id_literal:
+                    per_id_literal[nid] = match.group(0)
+                segment = _ledger_header_segment(raw, match.start())
+                per_id_statuses.setdefault(nid, []).append(
+                    _classify_ledger_status(segment)
+                )
+                per_id_exempt.setdefault(nid, []).append(exempt_valid)
+            if nonnum:
+                tokens = ", ".join(match.group(0) for match in nonnum)
+                warnings.append(
+                    f"AVISO: línea {lineno} familia no numérica {tokens} "
+                    "fuera del dominio."
+                )
+        else:
+            if nonnum:
+                tokens = ", ".join(match.group(0) for match in nonnum)
+                warnings.append(
+                    f"AVISO: línea {lineno} familia no numérica {tokens} "
+                    "fuera del dominio."
+                )
+            elif any_token:
+                # Todos los tokens C5- de la línea estaban tachados: exclusión silenciosa.
+                continue
+            else:
+                warnings.append(
+                    f"AVISO: línea {lineno} contiene 'C5-' sin id parseable."
+                )
+    if not has_numeric:
+        if windows_sorted and not has_textual_numeric:
+            threshold_empty = min(item[1] for item in windows_sorted)
+            domain_empty = (
+                f"Dominio: C5-NNN >= {threshold_empty} (ventanas declaradas: "
+                + ", ".join(
+                    f"{doc} {win_a}–{win_b}"
+                    for doc, win_a, win_b in windows_sorted
+                )
+                + ")"
+            )
+            summary_empty = (
+                "Ledger C5: 0 gobernados, 0 sincronizados, "
+                f"0 faltantes, 0 exentos, {len(warnings)} avisos."
+            )
+            lines_empty = [
+                "LEDGER-C5 DESYNC: sección de ledger presente pero sin ids "
+                "numéricos en STATE.md (¿bullets borrados o movidos?)",
+                domain_empty,
+            ] + list(warnings) + [summary_empty]
+            return LedgerSyncReport(
+                active=True,
+                failed=True,
+                governed=[],
+                threshold=threshold_empty,
+                windows=windows_sorted,
+                warnings=list(warnings),
+                missing_ids=[],
+                exempt=[],
+                lines=lines_empty,
+            )
+        lines = list(warnings) + ["Ledger C5: no detectado (gate inactivo)"]
+        return LedgerSyncReport(
+            active=False,
+            failed=False,
+            governed=[],
+            threshold=None,
+            windows=[],
+            warnings=list(warnings),
+            missing_ids=[],
+            exempt=[],
+            lines=lines,
+        )
+    windows = _parse_ledger_windows(
+        doc_text, "DOCUMENTO_MAESTRO.md"
+    ) + _parse_ledger_windows(roadmap_text, "ROADMAP.md")
+    windows_sorted = sorted(windows, key=lambda item: (item[0], item[1], item[2]))
+    if not windows_sorted:
+        exempt_ids = sorted(
+            nid for nid, flags in per_id_exempt.items() if all(flags)
+        )
+        candidates = sorted(
+            nid
+            for nid in per_id_statuses
+            if nid not in set(exempt_ids)
+            and _resolve_ledger_status(per_id_statuses[nid]) != "DESCARTADO"
+        )
+        summary = (
+            f"Ledger C5: {len(candidates)} gobernados, 0 sincronizados, "
+            f"{len(candidates)} faltantes, {len(exempt_ids)} exentos, "
+            f"{len(warnings)} avisos."
+        )
+        lines = [
+            "LEDGER-C5 WINDOW-SUSPECT: no hay ventana declarada en "
+            "DOCUMENTO_MAESTRO.md ni ROADMAP.md; corrige el encabezado."
+        ] + list(warnings) + [summary]
+        return LedgerSyncReport(
+            active=True,
+            failed=True,
+            governed=candidates,
+            threshold=None,
+            windows=[],
+            warnings=list(warnings),
+            missing_ids=candidates,
+            exempt=exempt_ids,
+            lines=lines,
+        )
+    # H-2: umbral = menor A; con R7 ya no es vía de evasión (presencia exige sección c5).
+    threshold = min(item[1] for item in windows_sorted)
+    governed: list[int] = []
+    exempt: list[int] = []
+    for nid in sorted(per_id_statuses):
+        if all(per_id_exempt[nid]):
+            exempt.append(nid)
+            continue
+        status = _resolve_ledger_status(per_id_statuses[nid])
+        if status == "DESCARTADO":
+            continue
+        if nid < threshold:
+            continue
+        governed.append(nid)
+    suspect_windows: list[tuple[str, int, int]] = []
+    for doc_label, win_a, win_b in windows_sorted:
+        if win_a > win_b or win_a < 200:
+            suspect_windows.append((doc_label, win_a, win_b))
+    domain_too_large = len(governed) > 80
+    if suspect_windows or domain_too_large:
+        if suspect_windows:
+            details = []
+            for doc_label, win_a, win_b in suspect_windows:
+                if win_a > win_b:
+                    details.append(
+                        f"ventana {doc_label} {win_a}–{win_b} con A > B"
+                    )
+                else:
+                    details.append(
+                        f"ventana {doc_label} {win_a}–{win_b} con A < 200"
+                    )
+            suspect_line = (
+                f"LEDGER-C5 WINDOW-SUSPECT: {'; '.join(details)}; "
+                "corrige el encabezado."
+            )
+        else:
+            responsible = next(
+                (item for item in windows_sorted if item[1] == threshold),
+                windows_sorted[0],
+            )
+            suspect_line = (
+                f"LEDGER-C5 WINDOW-SUSPECT: dominio con {len(governed)} ids "
+                f"supera 80 desde ventana {responsible[0]} "
+                f"{responsible[1]}–{responsible[2]}; corrige el encabezado."
+            )
+        domain_line = (
+            f"Dominio: C5-NNN >= {threshold} (ventanas declaradas: "
+            + ", ".join(
+                f"{doc} {win_a}–{win_b}" for doc, win_a, win_b in windows_sorted
+            )
+            + ")"
+        )
+        summary = (
+            f"Ledger C5: {len(governed)} gobernados, 0 sincronizados, "
+            f"{len(governed)} faltantes, {len(exempt)} exentos, "
+            f"{len(warnings)} avisos."
+        )
+        lines = [suspect_line, domain_line] + list(warnings) + [summary]
+        return LedgerSyncReport(
+            active=True,
+            failed=True,
+            governed=governed,
+            threshold=threshold,
+            windows=windows_sorted,
+            warnings=list(warnings),
+            missing_ids=list(governed),
+            exempt=exempt,
+            lines=lines,
+        )
+    maestro_c5, maestro_proximos = _maestro_bullet_statuses(doc_text)
+    roadmap_c5, roadmap_proximos = _roadmap_bullet_statuses(roadmap_text)
+    failing: list[tuple[int, str]] = []
+    for nid in governed:
+        cid = per_id_literal.get(nid, f"C5-{nid}")
+        state_status = _resolve_ledger_status(per_id_statuses[nid])
+        if state_status == "CERRADO":
+            maestro_list = list(maestro_c5.get(nid, [])) + list(
+                maestro_proximos.get(nid, [])
+            )
+        else:
+            maestro_list = list(maestro_c5.get(nid, []))
+        maestro_status = (
+            _resolve_ledger_status(maestro_list) if maestro_list else "DESCONOCIDO"
+        )
+        if state_status == "CERRADO":
+            maestro_present = nid in maestro_c5 or nid in maestro_proximos
+        else:
+            maestro_present = nid in maestro_c5
+        roadmap_present = nid in roadmap_c5
+        # Asimetría deliberada CERRADO: D1 tolera c5/Próximos; D2 exento pero su presencia exige c5 (se fijará en rúbrica v2).
+        missing: list[str] = []
+        if not maestro_present:
+            missing.append("DOCUMENTO_MAESTRO.md")
+        if state_status not in ("CERRADO", "DESCARTADO") and not roadmap_present:
+            missing.append("ROADMAP.md")
+        conflict = (
+            state_status != "DESCONOCIDO"
+            and maestro_status != "DESCONOCIDO"
+            and state_status != maestro_status
+        )
+        if maestro_present and (
+            (state_status != "DESCONOCIDO") != (maestro_status != "DESCONOCIDO")
+        ):
+            if state_status != "DESCONOCIDO":
+                warnings.append(
+                    f"AVISO: {cid} solo STATE declara estado ({state_status}); "
+                    "DOCUMENTO_MAESTRO.md DESCONOCIDO."
+                )
+            else:
+                warnings.append(
+                    f"AVISO: {cid} solo DOCUMENTO_MAESTRO.md declara estado "
+                    f"({maestro_status}); STATE DESCONOCIDO."
+                )
+        if missing or conflict:
+            if missing and conflict:
+                docs_str = " y ".join(missing)
+                line = (
+                    f"  {cid}: falta en {docs_str}; estado "
+                    f"STATE={state_status} difiere de "
+                    f"DOCUMENTO_MAESTRO.md={maestro_status} (estado {state_status})"
+                )
+            elif missing:
+                docs_str = " y ".join(missing)
+                line = f"  {cid}: falta en {docs_str} (estado {state_status})"
+            else:
+                line = (
+                    f"  {cid}: estado STATE={state_status} difiere de "
+                    f"DOCUMENTO_MAESTRO.md={maestro_status} (estado {state_status})"
+                )
+            failing.append((nid, line))
+    domain_line = (
+        f"Dominio: C5-NNN >= {threshold} (ventanas declaradas: "
+        + ", ".join(
+            f"{doc} {win_a}–{win_b}" for doc, win_a, win_b in windows_sorted
+        )
+        + ")"
+    )
+    if failing:
+        header = (
+            f"LEDGER-C5 DESYNC: {len(failing)} colateral(es) del ledger de "
+            "STATE.md sin propagar."
+        )
+        remediation = (
+            "Remediación: añade el bullet en la sección de colaterales del "
+            "Maestro y del ROADMAP (sección ### C5 nuevos). No renumera hitos "
+            "ni reescribas el ledger."
+        )
+        summary = (
+            f"Ledger C5: {len(governed)} gobernados, "
+            f"{len(governed) - len(failing)} sincronizados, {len(failing)} "
+            f"faltantes, {len(exempt)} exentos, {len(warnings)} avisos."
+        )
+        lines = (
+            [header]
+            + [line for _, line in sorted(failing)]
+            + [domain_line, remediation]
+            + list(warnings)
+            + [summary]
+        )
+        return LedgerSyncReport(
+            active=True,
+            failed=True,
+            governed=governed,
+            threshold=threshold,
+            windows=windows_sorted,
+            warnings=list(warnings),
+            missing_ids=sorted(nid for nid, _ in failing),
+            exempt=exempt,
+            lines=lines,
+        )
+    summary = (
+        f"Ledger C5: {len(governed)} gobernados, {len(governed)} sincronizados, "
+        f"0 faltantes, {len(exempt)} exentos, {len(warnings)} avisos."
+    )
+    lines = [domain_line] + list(warnings) + [summary]
+    return LedgerSyncReport(
+        active=True,
+        failed=False,
+        governed=governed,
+        threshold=threshold,
+        windows=windows_sorted,
+        warnings=list(warnings),
+        missing_ids=[],
+        exempt=exempt,
+        lines=lines,
+    )
 
 
 def parse_denominator(text: str) -> tuple[int, int, int]:
@@ -918,6 +1454,9 @@ def apply_certify(
     state = parse_state(state_text)
     roadmap = parse_roadmap(roadmap_text)
     validate_versions(doc, state, roadmap)
+    ledger_report = validate_ledger_sync(doc_text, state_text, roadmap_text)
+    if ledger_report.failed:
+        raise LedgerDesyncError("\n".join(ledger_report.lines))
 
     if commit.ticket in doc.tickets:
         raise AlreadyDocumented(
@@ -3139,9 +3678,12 @@ def collect_backfill_denominators(root: Path, manifest_path: Path) -> dict[str, 
 def cmd_check(args: argparse.Namespace) -> int:
     paths = RepoPaths.from_root(Path(args.root), manifest=Path(args.manifest))
     recover_pending_transaction(paths.root / TRANSACTION_JOURNAL_REL)
-    doc = parse_doc(_read(paths.doc))
-    state = parse_state(_read(paths.state))
-    roadmap = parse_roadmap(_read(paths.roadmap))
+    doc_text = _read(paths.doc)
+    state_text = _read(paths.state)
+    roadmap_text = _read(paths.roadmap)
+    doc = parse_doc(doc_text)
+    state = parse_state(state_text)
+    roadmap = parse_roadmap(roadmap_text)
     print(f"Documento Maestro: {doc.header_version}, último hito {doc.last_hito}")
     if doc.missing_numbers or doc.duplicated_numbers:
         print(
@@ -3155,6 +3697,11 @@ def cmd_check(args: argparse.Namespace) -> int:
         print("Versiones sincronizadas: OK")
     except DesyncError as exc:
         print(f"DESYNC: {exc}")
+        return 2
+    ledger_report = validate_ledger_sync(doc_text, state_text, roadmap_text)
+    for line in ledger_report.lines:
+        print(line)
+    if ledger_report.failed:
         return 2
     if paths.manifest.exists():
         manifest = load_manifest(paths.manifest)
