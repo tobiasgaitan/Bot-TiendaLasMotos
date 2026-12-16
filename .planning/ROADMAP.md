@@ -1,6 +1,7 @@
 # Roadmap - Bot-TiendaLasMotos
  
 ## Tasks Completadas (v10.47.5+)
+- [x] **BOT-BUILD-CREDENCIALES-DOCSYNC-003 (v10.78.41): Sincronía documental de credenciales IAM post-push (sin hito, sin bump)** [Solo documentación; versión v10.78.41 e hito 86 intactos; supersesión documental con evidencia de audit log e inventario 2026-12-16; detalle por id en el bloque C6 — Supersesión post-auditoría de este archivo y en STATE.md; gate del ledger verde 49/49 sin faltantes; sin cambios en app/, tests/, workflows ni secretos.]
 - [x] **BOT-BUILD-DOC-LEDGER-SYNC-GATE-001 (v10.78.41): feat(f5): gate fail-closed de consistencia del ledger C5 en check y certify** [Gate fail-closed de consistencia del ledger C5 (D1/D2/D3, umbral por ventanas, K1, exención versionada); 25 pines nuevos; propagación C5-249..252, 265..267 y 268..270 en Maestro/ROADMAP; gate no aplicado a reconcile/backfill/append/reconcile-hito; sin cambios en app/ ni C4.; componentes: `.opencode/scripts/f5_doc_sync.py`, `.planning/ROADMAP.md`, `.planning/STATE.md`, `docs/DOCUMENTO_MAESTRO.md`, `tests/test_f5_ledger_sync.py`. Certificación: 1928/1929 PASSED, 0 failed, 1 skipped (integration-sin-credenciales) (denominador M4-003: 1929 (1868 tests/ + 61 scripts/)); Score 1.000; Gate fail-closed de consistencia del ledger C5 (D1/D2/D3, umbral por ventanas, K1, exención versionada); 25 pines nuevos; propagación C5-249..252, 265..267 y 268..270 en Maestro/ROADMAP; gate no aplicado a reconcile/backfill/append/reconcile-hito; sin cambios en app/ ni C4.]
 - [x] **BOT-DOC-C5-208-CLOSURE (v10.78.40): Certificación F5: cierre deuda C5-208 + regla F5 anti-sed** [[BOT-DOC-C5-208-CLOSURE] Certificación F5: cierre deuda C5-208 + regla F5 anti-sed; componentes: `.planning/ROADMAP.md`, `.planning/STATE.md`, `docs/DOCUMENTO_MAESTRO.md`. Certificación: 1903/1904 PASSED, 0 failed, 1 skipped (integration-sin-credenciales) (denominador M4-003: 1904 (1843 tests/ + 61 scripts/)); Score 1.000; C4 intacto]
 - [x] **BOT-DOC-C5-208-PRE-F5 (v10.78.39): Regla F5 anti-sed + cierre deuda C5-208 (pre-certificación)** [[BOT-DOC-C5-208-PRE-F5] Regla F5 anti-sed + cierre deuda C5-208 (pre-certificación); componentes: `.opencode/AUDITOR_INSTRUCTIONS.md`, `docs/DOCUMENTO_MAESTRO.md`. Certificación: 1903/1904 PASSED, 0 failed, 1 skipped (integration-sin-credenciales) (denominador M4-003: 1904 (1843 tests/ + 61 scripts/)); Score 1.000; C4 intacto]
@@ -208,15 +209,25 @@
 - **Ventana híbrida:** `hybrid_routing_enabled=true` (updated_at 2026-08-24T18:26:37Z) hasta PATCH del 2026-12-14 ~23:05Z; `qwen_enabled=false`; TTL 30 s sin reinicio.
 - **Corrección:** el release partía de `base_main=c67ac22` y `80/300`; real `04caeda` y `8/120` (workflow no fija concurrencia/timeout).
 
+### C6 — Supersesión post-auditoría (2026-12-16)
+- **Ticket:** BOT-BUILD-C5-260-271-DOCSYNC-003 — solo documentación, sin bump, sin hito nuevo, sin tag; `v10.78.41` / hito 86 intactos. Detalle completo en `.planning/STATE.md` § C6 — Supersesión post-auditoría.
+- **Supersesión:** el registro C6 del 2026-12-14 y el colateral C5-260 quedan superados por el borrado post-C6 del 2026-12-15 y el inventario 2026-12-16; el texto histórico no se reescribe. Las 3 user-managed sin expiración que siguen vivas (2 de bot-admin + 1 de deploy) conservan su deuda trackeada aparte; sin borrados ni rotaciones en este ticket.
+- **Borrado (C5-271):** `35023c6a…` de `bot-admin@tiendalasmotos` borrada el `2026-12-15T01:46:54Z`; `insertId=h7x8y3d6cxb`, principal `tobiasgaitan@gmail.com`, `from-script/True`. Ejecutor DSH: declaración de Tobias + `from-script/True`; sin transcript no se afirma más.
+- **Inventario 2026-12-16 (C5-272):** `bot-admin@` 4 claves (2 USER_MANAGED sin expiración; 2 SYSTEM_MANAGED con expiración); `github-actions-deploy@` 3 claves (1 USER_MANAGED sin expiración; 2 SYSTEM_MANAGED con expiración); total 3 user-managed sin expiración.
+- **Clave local (C5-273):** `~/.gcloud-keys/tiendalasmotos-bot-admin-key.json` declara `private_key_id=35023c6a…` (clave borrada: no autentica, no se tocó); consumidores en `scripts/normalize_imagen_url.py:101-114` y `tests/test_fix_e_firestore_parity_guard.py:36` apuntan a `key.json` en raíz del repo, ausente; uso real **NO VERIFICADO**.
+- **Org policy (C5-274):** `constraints/iam.serviceAccountKeyExpiryHours` sin regla efectiva; sin organización padre visible; política fijable a nivel proyecto; herencia externa **NO VERIFICADO**; `bb7f6d3c…` con `valid_before_time.seconds=253402300799`, `insertId=12m4a59eekx4y`.
+- **Rotación (C5-277):** deletes fallidos `2026-12-14T04:14:28Z` con `status.code=5`: `insertId=ldf6a0e4o59n` → `5b3a9506…`; `insertId=hs9x6if1s54p3` → `1b80a8e4…`; sin efecto.
+- **Forma (C5-253/C5-275/C5-276):** tokens `PARCIAL` y `CERRADO — superado` verificados por probe O2 (fallback declarado, no usado); `State.Next` corregido y nota M4-003 en el Maestro. Ids 265–270 pertenecen al gate del hito 86; propuestas previas retiradas por colisión.
+
 ### C5 nuevos (253–264)
-- **C5-253:** header del Maestro con narrativa v10.78.34 y Estado v10.78.23; versión vigente v10.78.37. No corregido.
+- **C5-253 (LOW documental, PARCIAL):** título/versión del header actualizados a v10.78.41 por el hito 86; la narrativa parentética con v10.78.34 y la línea Estado v10.78.23 PUSH 2026-08-25 siguen stale; versión vigente v10.78.41. Pendiente decidir si se corrige ese bloque (sin bump en este ticket).
 - **C5-254:** refs `origin/*` stale y uso de `ls-remote`.
 - **C5-255:** sin namespacing de entorno; beta y prod comparten colecciones.
 - **C5-256:** deriva config prod vs workflow (8/120, 14 env vars, sin Langfuse antes del deploy).
 - **C5-257:** tag `v10.76.8` ausente y checkpoints lightweight.
 - **C5-258:** pipeline de prod sin ejercerse julio→diciembre; revisiones manuales sin trazabilidad.
 - **C5-259:** roles amplios del SA de deploy.
-- **C5-260:** bot-admin con 5 claves vivas; 3 user-managed sin expiración (incluida `35023c6a…`), 2 system-managed con expiración.
+- **C5-260 (SEGURIDAD, CERRADO — superado):** el inventario del 2026-12-14 (bot-admin 5 claves; 3 user-managed sin expiración, incluida `35023c6a…`; 2 system-managed con expiración) quedó superado por el borrado del 2026-12-15 y el inventario del 2026-12-16 (bot-admin 4 claves con 2 user-managed sin expiración; deploy 3 claves con 1); `key.json` huérfano. Detalle en el bloque C6 — Supersesión post-auditoría.
 - **C5-261:** bucket run-sources sin lifecycle; 480 objetos.
 - **C5-262:** beta con v10.78.37 (2 commits docs/harness) sin promover a main.
 - **C5-263:** schedule de triage con gcloud no creado.
@@ -244,6 +255,16 @@
 - **C5-268:** gate C5 — si TODOS los bullets del ledger se marcan con `~~`, el gate responde NO-OP aun con ventanas declaradas; falta pin de esa conducta y decisión de política de tachado en el ledger (rúbrica v2).
 - **C5-269:** gate C5 — desactivación total posible borrando simultáneamente el encabezado del ledger y las cuatro ventanas `### C5 nuevos (A–B)`; inherente al modelo auto-descriptivo de markdown; documentarlo como invariante de forma en el manual de F5 requiere orden literal de Tobias.
 - **C5-270:** gate C5 — `validate_ledger_sync` re-parsea las ventanas dos veces; extraer helper único en v2.
+
+### C5 nuevos (271–274)
+- **C5-271 (SEGURIDAD, CERRADO):** borrado de la clave `35023c6a…` de `bot-admin@tiendalasmotos` el `2026-12-15T01:46:54Z`; audit log `insertId=h7x8y3d6cxb`, principal `tobiasgaitan@gmail.com`, `from-script/True`; ejecutor DSH por declaración de Tobias, sin transcript no se afirma más. Registrado; sin más borrados ni rotaciones en este ticket.
+- **C5-272 (SEGURIDAD, CERRADO):** inventario verificado el 2026-12-16 — `bot-admin@` 4 claves (2 USER_MANAGED sin expiración, 2 SYSTEM_MANAGED con expiración); `github-actions-deploy@` 3 claves (1 USER_MANAGED sin expiración, 2 SYSTEM_MANAGED con expiración); total 3 user-managed sin expiración.
+- **C5-273 (SEGURIDAD, ABIERTO):** `key.json` huérfano — el archivo en `~/.gcloud-keys/tiendalasmotos-bot-admin-key.json` declara `private_key_id=35023c6a…`, clave borrada (no autentica; no se tocó). Consumidores locales (`scripts/normalize_imagen_url.py:101-114`, `tests/test_fix_e_firestore_parity_guard.py:36`) apuntan a `key.json` en raíz del repo, ausente; riesgo real solo si `KEY_FILE`/`GOOGLE_APPLICATION_CREDENTIALS` apuntan al archivo de `~/.gcloud-keys/`; uso real NO VERIFICADO. Retiro/cuarentena pendiente de orden literal de Tobias; purgar el archivo no cierra el colateral de rotación.
+- **C5-274 (SEGURIDAD, ABIERTO):** `constraints/iam.serviceAccountKeyExpiryHours` sin regla efectiva (solo `constraint` + `etag`); sin organización padre visible; política fijable a nivel proyecto; herencia externa NO VERIFICADO. La clave `bb7f6d3c…` se creó con `valid_before_time.seconds=253402300799` (9999-12-31), `insertId=12m4a59eekx4y`. Fijar política a nivel proyecto y rotar a vencimiento acotado, pendiente de orden literal; no ejecutado en este ticket.
+### C5 nuevos (275–277)
+- **C5-275 (LOW documental, CERRADO):** `State.Next` estaba en `Pendiente de definición.`; corregido a la higiene de credenciales pendiente. Solo se cierra con el campo realmente editado.
+- **C5-276 (LOW documental, CERRADO):** nota M4-003 añadida al Maestro — 1929 recolectados = 1868 tests/ + 61 scripts/; denominador de recolección 1929; denominador del Score 1928 (passed + failed); 1928 PASSED + 1 skipped que no puntúa; filas históricas intactas.
+- **C5-277 (SEGURIDAD, ABIERTO):** procedimiento de rotación sin fail-closed — dos deletes fallidos el `2026-12-14T04:14:28Z` sobre claves SYSTEM_MANAGED de `github-actions-deploy@` (`insertId=ldf6a0e4o59n` → `5b3a9506…`; `insertId=hs9x6if1s54p3` → `1b80a8e4…`), ambos `status.code=5` sin efecto (las claves siguen vivas). Documentar el procedimiento fail-closed; purgar `key.json` no cierra este colateral.
 
 ## Próximos Pasos
 •  Monitoreo F4.5 ventana 48h iniciada en T0 `matriz-fix-20260825-1054` (~2026-08-25T15:56Z); checkpoints +8h/+24h/+48h.
@@ -280,4 +301,4 @@
 - **Tests:** `tests/test_f5_append_milestone.py`; `tests/test_f5_doc_sync.py` `94 passed`; full eval actual `1591`, **documental denominador permanece 1564**; no hito69; no bump `v10.78.27`; no `f5 certify`; no tag rewrite.
 - **Bash 3.2:** verificado; no shell changes C5-214; safe `"${arr[@]+"${arr[@]}"}"`; no Bash4; no `sed`, no `sed /g`.
 
-*Last updated: 2026-12-15 (BOT-BUILD-DOC-LEDGER-SYNC-GATE-001 completado; denominador 1929 (1868 tests/ + 61 scripts/))*
+*Last updated: 2026-12-16 (BOT-BUILD-C5-260-271-DOCSYNC-003 completado; sin hito; denominador 1929 (1868 tests/ + 61 scripts/))*
