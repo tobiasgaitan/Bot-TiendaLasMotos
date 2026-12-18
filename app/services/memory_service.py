@@ -855,6 +855,44 @@ class MemoryService:
         except Exception as e:
             logger.exception(f"❌ update_prospect_summary failed for {phone_number}: {e}")
 
+    async def register_document(self, metadata: Dict[str, Any]) -> str:
+        """
+        [BOT-SEC-DOCS-PRIV-IMPL-001] Persist private-document metadata in
+        the documentos collection (create-only, one doc per upload).
+
+        The document id is the opaque reference stored on the prospect
+        (doc_cedula_id / doc_recibo_gas_id); it is NOT a URL and grants no
+        access by itself. Errors propagate (fail-closed): the caller must
+        not mark the prospect document flag if registration fails.
+
+        Required metadata keys: doc_id, prospecto_id, tipo, content_type,
+        size, sha256, bucket, object_key. Optional: generation,
+        uploaded_by, estado.
+        """
+        doc_id = str(metadata["doc_id"])
+        clean_phone = PhoneNormalizer.normalize(str(metadata["prospecto_id"]))
+        payload: Dict[str, Any] = {
+            "prospecto_id": clean_phone,
+            "tipo": metadata["tipo"],
+            "content_type": metadata["content_type"],
+            "size": metadata["size"],
+            "sha256": metadata["sha256"],
+            "bucket": metadata["bucket"],
+            "object_key": metadata["object_key"],
+            "generation": metadata.get("generation"),
+            "created_at": firestore.SERVER_TIMESTAMP,
+            "uploaded_by": metadata.get("uploaded_by") or "bot-whatsapp",
+            "estado": metadata.get("estado") or "stored",
+        }
+        doc_ref = self._db.collection("documentos").document(doc_id)
+        await self._firestore_io(
+            doc_ref.create(payload),
+            phone=clean_phone,
+            label="register_document.create",
+        )
+        logger.info(f"✅ [DOC-PRIV] Documento registrado: {doc_id} tipo={metadata['tipo']}")
+        return doc_id
+
     async def generate_and_update_summary(
         self, 
         phone_number: str, 
