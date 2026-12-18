@@ -245,10 +245,9 @@ def _ensure_services_sync():
     # 1. Firestore
     if not db:
         try:
-            # v6.9.7: Try to retrieve from app.state if available, otherwise fallback
-            from app.core.security import get_firebase_credentials_object
-            creds = get_firebase_credentials_object()
-            db = firestore.Client(credentials=creds, project=settings.gcp_project_id)
+            # [BOT-IAM-ADC-MIGRATION-001] Fallback por ADC (sin FIREBASE_CREDENTIALS):
+            # la identidad la aporta el entorno (metadata server / ADC local).
+            db = firestore.Client(project=settings.gcp_project_id)
             logger.info(f"✅ Database connected to project: {settings.gcp_project_id}")
         except Exception as e:
             logger.error(f"❌ Failed to initialize Firestore: {e}")

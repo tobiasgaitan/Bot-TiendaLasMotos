@@ -340,8 +340,9 @@ def real_lifespan_client(dynamic_catalog, monkeypatch):
     mock_config_loader_inst.get_catalog_config.return_value = {"items": []}
 
     state_snapshot = {}
-    with patch.object(main_module, "get_firebase_credentials_object", return_value=MagicMock()), \
-         patch.object(main_module, "firestore") as _mock_firestore, \
+    # [BOT-IAM-ADC-MIGRATION-001] Sin parche de credenciales: la etapa A crea
+    # los clientes Firestore por ADC, mockeados vía `firestore` abajo.
+    with patch.object(main_module, "firestore") as _mock_firestore, \
          patch.object(main_module, "config_service") as _mock_config_service, \
          patch.object(main_module, "ConfigLoader", return_value=mock_config_loader_inst), \
          patch.object(main_module, "FinanceConfigLoader", return_value=MagicMock()), \

@@ -22,9 +22,14 @@ H8:  short-circuit C-1 en whatsapp: sin catalog_ready no se ejecuta
 
 Nota de conteo: hydration_attempts es la suma acumulada de intentos de las
 etapas A+B+C (definición normativa de la clave en /health). En H1 la etapa A
-usa 2 intentos (evidencia: creds invocadas 2 veces y log
+usa 2 intentos (evidencia: firestore.Client invocado 2 veces y log
 [HYDRATION-RECOVERED] stage=credentials_clients attempts=2); el total tras
 B=1 y C=1 es 4.
+Adaptación BOT-IAM-ADC-MIGRATION-001: la etapa A ya no obtiene credenciales
+de Secret Manager (FIREBASE_CREDENTIALS); el fallo transitorio de H1/H4c se
+inyecta en la creación del cliente Firestore por ADC (misma intención:
+recuperación por etapas sin recrear clientes) y H4b firma initialize() sin
+argumentos. Los pins ADC (sin kwarg credentials; storage sin args) viven en H2.
 """
 
 import asyncio
@@ -48,7 +53,7 @@ _SENTINEL_SECRET = "/tmp/sentinel-228-secret"
 
 def _hydration_stack(
     *,
-    creds_factory=None,
+    client_side_effect=None,
     config_side_effect=None,
     storage_side_effect=None,
     genai_factory=None,
@@ -62,12 +67,11 @@ def _hydration_stack(
     mock_settings.min_catalog_items = 60
     mocks["settings"] = mock_settings
 
-    if creds_factory is None:
-        creds_factory = MagicMock(return_value=MagicMock())
-    mocks["creds"] = stack.enter_context(
-        patch("app.main.get_firebase_credentials_object", creds_factory)
-    )
+    # [BOT-IAM-ADC-MIGRATION-001] Sin obtención de credenciales: el fallo
+    # transitorio de la etapa A se inyecta en firestore.Client (ADC).
     mocks["firestore"] = stack.enter_context(patch("app.main.firestore"))
+    if client_side_effect is not None:
+        mocks["firestore"].Client.side_effect = client_side_effect
 
     mock_config_service = stack.enter_context(patch("app.main.config_service"))
     if config_side_effect is not None:
@@ -122,14 +126,12 @@ def _clear_committed_refs():
 @pytest.mark.asyncio
 async def test_h1_stage_a_transient_failure_recovers_same_instance(caplog):
     """H1: A falla una vez con ConnectionError y luego éxito -> READY."""
-    creds_factory = MagicMock(
-        side_effect=[ConnectionError("transient-228"), MagicMock()]
-    )
+    client_side_effect = [ConnectionError("transient-228"), MagicMock()]
     genai_factory = MagicMock(return_value=MagicMock())
 
     with caplog.at_level(logging.INFO, logger="app.main"):
         stack, mocks = _hydration_stack(
-            creds_factory=creds_factory, genai_factory=genai_factory
+            client_side_effect=client_side_effect, genai_factory=genai_factory
         )
         with stack:
             async with lifespan(app):
@@ -139,8 +141,8 @@ async def test_h1_stage_a_transient_failure_recovers_same_instance(caplog):
     assert app.state.readiness_phase == "ready"
     assert app.state.hydration_failed is False
     assert app.state.hydration_stage == "done"
-    # Etapa A: 2 intentos (2 llamadas a credenciales). Total A+B+C = 2+1+1.
-    assert creds_factory.call_count == 2
+    # Etapa A: 2 intentos (2 creaciones de cliente Firestore por ADC). Total A+B+C = 2+1+1.
+    assert mocks["firestore"].Client.call_count == 2
     assert app.state.hydration_attempts == 4
     assert genai_factory.call_count == 1
     assert any(
@@ -164,6 +166,13 @@ async def test_h2_stage_c_failure_recovers_without_recreating_clients():
     # Sin recreación de clientes: el reintento de C reutiliza db_sync de A.
     assert mocks["firestore"].Client.call_count == 1
     assert mocks["firestore"].AsyncClient.call_count == 1
+    # [BOT-IAM-ADC-MIGRATION-001] Pins ADC: ningún cliente recibe kwarg
+    # credentials explícitas y Storage se inicializa sin argumentos (ADC).
+    for _call in mocks["firestore"].Client.call_args_list:
+        assert "credentials" not in _call.kwargs
+    for _call in mocks["firestore"].AsyncClient.call_args_list:
+        assert "credentials" not in _call.kwargs
+    mocks["storage_service"].initialize.assert_called_once_with()
     assert mocks["config_service"].initialize.call_count == 2
     db_sync = mocks["firestore"].Client.return_value
     for call in mocks["config_service"].initialize.call_args_list:
@@ -265,7 +274,7 @@ async def test_h4b_real_slow_stage_terminal_within_small_budget():
     started = threading.Event()
     completed = threading.Event()
 
-    def slow_storage(_creds):
+    def slow_storage():  # [BOT-IAM-ADC-MIGRATION-001] initialize() sin argumentos (ADC)
         started.set()
         try:
             time.sleep(1.0)
@@ -294,9 +303,9 @@ async def test_h4b_real_slow_stage_terminal_within_small_budget():
 @pytest.mark.asyncio
 async def test_h4c_backoff_does_not_fit_budget_no_second_attempt():
     """H4c: sin presupuesto para el backoff -> terminal sin segundo intento."""
-    creds_factory = MagicMock(side_effect=ConnectionError("transient-228"))
+    client_side_effect = ConnectionError("transient-228")
     _clear_committed_refs()
-    stack, mocks = _hydration_stack(creds_factory=creds_factory)
+    stack, mocks = _hydration_stack(client_side_effect=client_side_effect)
     with stack:
         with patch.object(main_module, "_HYDRATION_BUDGET_S", 0.5), \
              patch.object(main_module, "_HYDRATION_BACKOFF_NOMINALS_S", (10.0, 10.0)), \
@@ -304,7 +313,7 @@ async def test_h4c_backoff_does_not_fit_budget_no_second_attempt():
             async with lifespan(app):
                 await app.state.startup_task
 
-    assert creds_factory.call_count == 1
+    assert mocks["firestore"].Client.call_count == 1
     assert app.state.catalog_ready is False
     assert app.state.hydration_failed is True
     assert app.state.hydration_stage == "credentials_clients"

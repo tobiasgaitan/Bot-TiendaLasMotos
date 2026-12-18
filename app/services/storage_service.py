@@ -8,7 +8,6 @@ import logging
 from typing import Optional
 
 from google.cloud import storage
-from google.oauth2 import service_account
 
 from app.core.config import settings
 
@@ -28,20 +27,29 @@ class StorageService:
         self._client: Optional[storage.Client] = None
         self._bucket: Optional[storage.Bucket] = None
     
-    def initialize(self, credentials: service_account.Credentials) -> None:
+    def initialize(self, credentials=None) -> None:
         """
-        Initialize the service with credentials and set up bucket.
-        
+        Initialize the service and set up bucket.
+
+        [BOT-IAM-ADC-MIGRATION-001] El cliente se crea por Application
+        Default Credentials (ADC); el parámetro `credentials` se conserva
+        solo por compatibilidad de firma y se ignora si se pasa.
+
         Args:
-            credentials: Service account credentials from Secret Manager
+            credentials: (deprecated, ignorado) antes credenciales de
+                Secret Manager; ya no se aceptan ni se leen.
         """
         try:
-            logger.info("☁️  Initializing Cloud Storage client...")
-            
-            # Initialize Storage client with credentials
+            if credentials is not None:
+                logger.warning(
+                    "⚠️ [STORAGE] initialize() recibió credenciales explícitas; "
+                    "se ignoran (BOT-IAM-ADC-MIGRATION-001: ADC)."
+                )
+            logger.info("☁️  Initializing Cloud Storage client (ADC)...")
+
+            # Initialize Storage client via ADC
             self._client = storage.Client(
-                project=settings.gcp_project_id,
-                credentials=credentials
+                project=settings.gcp_project_id
             )
             
             # Get or create default bucket
