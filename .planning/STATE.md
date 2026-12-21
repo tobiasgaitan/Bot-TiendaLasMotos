@@ -1,6 +1,6 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.37 | Hito: BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 — habilita delegate_builder, corrige roles F3, regla sandbox workspace-write | Coherence Score:  1.000 (Certificado vía GSD Framework — 1869/1869 items puntuables PASSED, 0 failed, 0 skipped; perímetro canónico: repo completo = 1869 items recolectados = 1808 tests/ + 61 scripts/)
+Versión: v10.78.41 | Hito: BOT-BUILD-DOC-LEDGER-SYNC-GATE-001 — feat(f5): gate fail-closed de consistencia del ledger C5 en check y certify | Coherence Score:  1.000 (Certificado vía GSD Framework — 1928/1929 items puntuables PASSED, 0 failed, 1 skipped (integration-sin-credenciales); perímetro canónico: repo completo = 1929 items recolectados = 1868 tests/ + 61 scripts/)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
@@ -12,6 +12,69 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72
 
 ### Current Position
+**Phase:** BOT-BUILD-DOC-LEDGER-SYNC-GATE-001 (v10.78.41) — feat(f5): gate fail-closed de consistencia del ledger C5 en check y certify.
+- **Evidencia:** Gate fail-closed de consistencia del ledger C5 (D1/D2/D3, umbral por ventanas, K1, exención versionada); 25 pines nuevos; propagación C5-249..252, 265..267 y 268..270 en Maestro/ROADMAP; gate no aplicado a reconcile/backfill/append/reconcile-hito; sin cambios en app/ ni C4.
+- **Componentes:** `.opencode/scripts/f5_doc_sync.py`, `.planning/ROADMAP.md`, `.planning/STATE.md`, `docs/DOCUMENTO_MAESTRO.md`, `tests/test_f5_ledger_sync.py`
+- **Certificación: 1928/1929 PASSED, 0 failed, 1 skipped (integration-sin-credenciales) (denominador M4-003: 1929 (1868 tests/ + 61 scripts/)); Score 1.000; Gate fail-closed de consistencia del ledger C5 (D1/D2/D3, umbral por ventanas, K1, exención versionada); 25 pines nuevos; propagación C5-249..252, 265..267 y 268..270 en Maestro/ROADMAP; gate no aplicado a reconcile/backfill/append/reconcile-hito; sin cambios en app/ ni C4.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.41):
+  - **Documento Maestro:** hito 86 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.41.
+  - **Verificación:** `npx agent-cli eval` → 1928/1929 PASSED, 1 skipped (integration-sin-credenciales), Score 1.000.
+### Posición anterior (BOT-DOC-C5-208-CLOSURE)
+**Phase:** BOT-DOC-C5-208-CLOSURE (v10.78.40) — Certificación F5: cierre deuda C5-208 + regla F5 anti-sed.
+- **Evidencia:** [BOT-DOC-C5-208-CLOSURE] Certificación F5: cierre deuda C5-208 + regla F5 anti-sed
+- **Componentes:** `.planning/ROADMAP.md`, `.planning/STATE.md`, `docs/DOCUMENTO_MAESTRO.md`
+- **Certificación: 1903/1904 PASSED, 0 failed, 1 skipped (integration-sin-credenciales) (denominador M4-003: 1904 (1843 tests/ + 61 scripts/)); Score 1.000; C4 intacto
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.40):
+  - **Documento Maestro:** hito 85 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.40.
+  - **Verificación:** `npx agent-cli eval` → 1903/1904 PASSED, 1 skipped (integration-sin-credenciales), Score 1.000.
+### Posición anterior (BOT-DOC-C5-208-PRE-F5)
+**Phase:** BOT-DOC-C5-208-PRE-F5 (v10.78.39) — Regla F5 anti-sed + cierre deuda C5-208 (pre-certificación).
+- **Evidencia:** [BOT-DOC-C5-208-PRE-F5] Regla F5 anti-sed + cierre deuda C5-208 (pre-certificación)
+- **Componentes:** `.opencode/AUDITOR_INSTRUCTIONS.md`, `docs/DOCUMENTO_MAESTRO.md`
+- **Certificación: 1903/1904 PASSED, 0 failed, 1 skipped (integration-sin-credenciales) (denominador M4-003: 1904 (1843 tests/ + 61 scripts/)); Score 1.000; C4 intacto
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.39):
+  - **Documento Maestro:** hito 84 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.39.
+  - **Verificación:** `npx agent-cli eval` → 1903/1904 PASSED, 1 skipped (integration-sin-credenciales), Score 1.000.
+### Posición anterior (BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001)
+**Phase:** BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001 (v10.78.38) — Alineación f5_doc_sync.py con doctrina: skipped marcado integration-sin-credenciales, -rs en agent-cli eval, renderizado condicional.
+- **Evidencia:** commit 73c168d; pytest x2 1903 passed/1 skipped; Score 1.000; rollback verificado
+- **Componentes:** .opencode/scripts/f5_doc_sync.py, bin/agent-cli.js, tests/test_f5_doc_sync.py, tests/test_fix_e_firestore_parity_guard.py
+- **Certificación: 1903/1904 PASSED, 0 failed, 1 skipped (integration-sin-credenciales) (denominador M4-003: 1904 (1843 tests/ + 61 scripts/)); Score 1.000; C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.38):
+  - **Documento Maestro:** hito 83 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.38.
+  - **Verificación:** `npx agent-cli eval` → 1903/1904 PASSED, 1 skipped (integration-sin-credenciales), Score 1.000.
+### Posición anterior (BOT-BUILD-ORCHESTRATOR-ROLE-FIX-001)
+**Phase:** BOT-BUILD-ORCHESTRATOR-ROLE-FIX-001 (v10.78.38) — Orquestador unico gatekeeper F3, Reviewer obra terminada F4.5, bundle 0.2.4.
+- **Evidencia:** [BOT-BUILD-ORCHESTRATOR-ROLE-FIX-001] Orquestador unico gatekeeper F3, Reviewer obra terminada F4.5, bundle 0.2.4
+- **Componentes:** `.dsh/presets/tienda-agent-presets/README.md`, `.dsh/presets/tienda-agent-presets/cordis.patch.yml`, `.dsh/presets/tienda-agent-presets/package.json`, `.dsh/skills/backend-orchestrator/SKILL.md`, `.dsh/skills/backend-orchestrator/references/f55-package.md`, `.opencode/AUDITOR_INSTRUCTIONS.md`, `.opencode/ORCHESTRATOR.DOCTRINE.md`, `tests/test_agent_doctrine_contract_001.py`
+- **Certificación: 1903/1904 PASSED, 0 failed, 1 skipped (integration-sin-credenciales) (denominador M4-003: 1904 (1843 tests/ + 61 scripts/)); Score 1.000; C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.38):
+  - **Documento Maestro:** hito 82 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.38.
+  - **Verificación:** `npx agent-cli eval` → 1903/1904 PASSED, 1 skipped (integration-sin-credenciales), Score 1.000.
+### Posición anterior (BOT-BUILD-HARNESS-CAVEMAN-COMPLIANCE-001)
+**Phase:** BOT-BUILD-HARNESS-CAVEMAN-COMPLIANCE-001 (v10.78.37) — Default del perfil vivo a opencode/deepseek-v4.1-flash para cumplimiento de voz caveman (limite documentado, sin guard determinista).
+- **Evidencia:** Replay smoke test con historial real: Nemotron free 0/2 original + 0/1 primacia + 0/4 few-shot; deepseek-v4.1-flash 4/4 TL;DR <=13 tokens; eval 1869/1869 Score 1.000; matriz de subagentes intacta
+- **Componentes:** ~/.dsh/profiles/desktop/cordis.patch.yml (agent-default-model), .dsh/presets/tienda-agent-presets/README.md, STATE/ROADMAP/DOCUMENTO_MAESTRO
+- **Certificación:** 1869/1869 PASSED (denominador M4-003: 1869 (1808 tests/ + 61 scripts/)); Score 1.000; C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.37):
+  - **Documento Maestro:** hito 81 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.37.
+  - **Verificación:** `npx agent-cli eval` → 1869/1869, Score 1.000.
+### Posición anterior (BOT-BUILD-HARNESS-CAVEMAN-VOICE-001)
+**Phase:** BOT-BUILD-HARNESS-CAVEMAN-VOICE-001 (v10.78.37) — Voz comprimida caveman en orquestador y presets planner/builder/reviewer/tester (bundle 0.2.3; sin proxy ni plugin).
+- **Evidencia:** npx agent-cli eval 1869/1869 Score 1.000; YAML 6 filas/4 delegaciones intactas; matriz de modelos intacta
+- **Componentes:** cordis.patch.yml (voz en 5 personas), SKILL.md seccion 8, package.json 0.2.3, README
+- **Certificación:** 1869/1869 PASSED (denominador M4-003: 1869 (1808 tests/ + 61 scripts/)); Score 1.000; C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.37):
+  - **Documento Maestro:** hito 80 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.37.
+  - **Verificación:** `npx agent-cli eval` → 1869/1869, Score 1.000.
+### Posición anterior (BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001)
 **Phase:** BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 (v10.78.37) — habilita delegate_builder, corrige roles F3, regla sandbox workspace-write.
 - **Evidencia:** commit 933e6d0 (2026-12-13 18:29, 3 archivos, +548/-15); excepción .gitignore en commit 77c3418; canarios K7/K8 verdes (evidencia de sesión 2026-12-13); consolidación retroactiva: precede a los hitos 77/78 y viajó en el push 7148eff..5260258 (C5-246).
 - **Componentes:** `.dsh/presets/tienda-agent-presets/cordis.patch.yml`, `.dsh/skills/backend-orchestrator/SKILL.md`, `.opencode/ORCHESTRATOR.DOCTRINE.md`, `.gitignore`
@@ -361,7 +424,61 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 - P6-NO-CREDIT: sin rechazo de crédito → sin exención → cut por ratio normal + degradación.
 - P7-ABSOLUTE-CEILING: exención limitada al ceiling absoluto 120s; más allá → cut/degradación (no se permiten turnos infinitos).
 
+### C6 — Registro de cierre: credenciales, observabilidad y promoción (2026-12-14)
+**Ticket:** BOT-DOCS-C6-CIERRE-001 (MEDIUM, DOC_SYNC). Solo documentación: sin bump de versión, sin hito nuevo, sin cambios en `app/`, `tests/`, workflows ni secretos. Versión vigente: `v10.78.37` / hito 81.
+
+**Chequeo de alertas (ventana 2026-12-14T15:52Z → 2026-12-14T23:05Z):** sin disparos. Evidencia: `uptime_check/check_passed=1` en los 88 puntos de cada check (prod y beta, 3 ubicaciones); 0 series de `run.googleapis.com/request_count` con `response_code_class=5xx` (prod y beta); 0 series de `logging.googleapis.com/user/terminal_startup_failures`; `gcloud alpha monitoring alerts list` vacío. Las 4 políticas siguen `enabled`. Limitación: el histórico de incidentes cerrados no se expone por gcloud; la conclusión se deriva de las condiciones métricas de la ventana.
+
+**INCIDENTE (según el ticket; lo no re-verificado se marca NO VERIFICADO):**
+- SA `github-actions-deploy`; `gha-creds-*.json` presente en el zip fuente del **2026-07-19** (subida manual) — **NO VERIFICADO** en esta sesión.
+- Objeto en `gs://run-sources-tiendalasmotos-us-central1/services/bot-tiendalasmotos/` — **NO VERIFICADO** (el bucket existe con 480 objetos; el objeto concreto de julio no se localizó).
+- Claves del SA de deploy **VERIFICADAS** por audit log e inventario: `aaea7ffe…` (`github-actions-deploy`) creada 2026-02-24 y **revocada** el 2026-12-14T04:14:29Z; rotación a `bb7f6d3c…` creada 2026-12-14T04:01:49Z, USER_MANAGED, sin expiración; las 2 claves restantes del SA son SYSTEM_MANAGED (exp. 2027-04-02). El SA del incidente es `github-actions-deploy`, no `bot-admin`.
+- Chequeo separado de `bot-admin@`: 5 claves vivas, 3 USER_MANAGED sin expiración (incluida `35023c6a…`, la de `key.json`) y 2 SYSTEM_MANAGED con expiración.
+- Imagen de prod limpia (15 capas sin el archivo) — **NO VERIFICADO**.
+- Zip borrado/ausente — **NO VERIFICADO** (no se localizó el objeto). Los audit logs de IAM **sí** están disponibles (Admin Activity, 400 d): muestran la revocación y la rotación. El ticket decía "sin delete logs activos" — **CORREGIDO**.
+
+**Verificación de la clave local (solo `private_key_id`):** `key.json` (hoy `~/.gcloud-keys/tiendalasmotos-bot-admin-key.json`) declara `private_key_id=35023c6a5d39a84e3080e91fbf6f9ae4739094fb` y `client_email=bot-admin@tiendalasmotos.iam.gserviceaccount.com`. Esa ID **coincide con una clave USER_MANAGED viva**, creada `2026-05-06T01:59:00Z`, sin expiración (`9999-12-31`). **ESCALADO:** `key.json` es una clave viva; no se borró ni rotó en este ticket (stop condition). Inventario verificado: `de7dfcda…` (2026-02-02, sin exp.), `084f7f51…` (2026-05-06T01:58:23Z, sin exp.), `35023c6a…` (2026-05-06T01:59:00Z, sin exp.), `c118fb56…` (system, exp. 2027-04-02), `f70d48a8…` (system, exp. 2028-11-17).
+
+**MITIGACIÓN:** guard fail-closed con 8 patrones en `.gcloudignore` y `.dockerignore` (`gha-creds-*.json`, `*creds*.json`, `key.json`, `deploy-key.json`, `*-service-account*.json`, `*service-account*.json`, `*.pem`, `*.key`); step `Guard — árbol fuente sin credenciales locales` antes de `google-github-actions/auth` en `deploy.yml` y `deploy-beta.yml`; commit `766f0de` (`BOT-SEC-IGNORE-GUARD-001`), ancestro de `origin/main`. Causa raíz sistemática: `google-github-actions/auth@v3` escribe `gha-creds-*.json` en `$GITHUB_WORKSPACE` antes de que `gcloud run deploy --source .` empaquete el árbol.
+
+**OBSERVABILIDAD:** canal `9147667542869212726` (`Tobias email (alertas bot)`, `tobiasgaitan@gmail.com`) en estado `VERIFIED`. Uptime checks `bot-tiendalasmotos-prod-health-7vB7UgwHLI4` y `bot-tiendalasmotos-beta-health-SPhM8rPhUIs` (periodo 60 s, 3 ubicaciones, `/health`). 4 políticas `enabled`: `16210756706164914309` (arranque terminal), `4032405807642958955` (uptime prod), `5715020850726404734` (5xx > 5% prod/beta), `6362138398524533101` (uptime beta). Métrica de soporte: `logging.googleapis.com/user/terminal_startup_failures`. C5-N5: la parte de **detección** queda cerrada (alerta + métrica + marca terminal en `/health`); el residual de **auto-recuperación** sigue abierto (una instancia en terminal fail-closed requiere redeploy).
+
+**RELEASE:** `origin/main` = `04caeda566986c18c57b0f3d164e494dd9d07504`; run `49327343269` → `success` (`2026-12-14T15:52:29Z`); revisión productiva `bot-tiendalasmotos-00492-njc` al 100 %; previa `bot-tiendalasmotos-00491-ldf`. `BOT-RELEASE-BETA-TO-MAIN-001` cerrado como **OBSOLETO**: el guard ya estaba en `origin/main` y desplegado; no se mergearon los 2 commits `origin/main..beta` (`b53061a`, `23d3ae5`). Evidencia: `.planning/releases/BOT-RELEASE-BETA-TO-MAIN-001-CLOSURE.md`.
+
+**VENTANA HÍBRIDA:** `hybrid_routing_enabled=true` en `llm_runtime/global` con `updated_at=2026-08-24T18:26:37Z` hasta el apagado por PATCH el `2026-12-14` (~23:05Z); el deploy de prod del 15:52Z ocurrió con el flag en `true`. `qwen_enabled=false`. El runtime lee el flag con TTL de 30 s (`_HYBRID_FLAG_TTL_S=30.0`), por lo que el apagado surtió efecto sin reiniciar revisiones. Verificación post-apagado (30 s): prod y beta `healthy`, `readiness_phase=ready`, `hydration_stage=done`, `hydration_attempts=3`, `genai_client_ready=true`, `startup_terminal=false`, `memory_service_ready=true`.
+
+**CORRECCIÓN DE REGISTRO:** el ticket de release partía de `base_main=c67ac22` y de config esperada `concurrencia 80 / timeout 300`; lo real fue `origin/main=04caeda` y `8 / 120`, porque `deploy.yml` no fija concurrencia ni timeout. `key.json` ya no está en el working tree (movido a `~/.gcloud-keys/…`). El zip fuente más reciente (`1797263574…zip`, 909 entradas) no contiene `gha-creds-*`, `key.json`, `*creds*`, `*-service-account*`, `*.pem`, `*.key` ni `.env`.
+
+### C6 — Supersesión post-auditoría (2026-12-16)
+**Ticket:** BOT-BUILD-C5-260-271-DOCSYNC-003 (HIGH, DOC_SYNC). Solo documentación: sin bump de versión, sin hito nuevo, sin tag. Versión vigente: `v10.78.41` / hito 86 intactos. Canal: append manual exacto + `f5 check` fail-closed; `append-milestone` crea hito sin bump y se descarta porque este ticket prohíbe hito nuevo (no por el bump); prohibidos `f5 certify`, `append-milestone` y `reconcile-hito` en este ticket.
+**Supersesión:** el registro C6 del 2026-12-14 (bloques Incidente y Clave local) y el colateral C5-260 quedan superados por el borrado post-C6 del 2026-12-15 y el inventario 2026-12-16; no se reescribe el texto histórico. Las 3 user-managed sin expiración que siguen vivas (2 de bot-admin + 1 de deploy) conservan su deuda trackeada aparte; este ticket solo deja constancia documental, sin borrar ni rotar claves.
+**Borrado (C5-271):** clave `35023c6a5d39a84e3080e91fbf6f9ae4739094fb` de `bot-admin@tiendalasmotos.iam.gserviceaccount.com` borrada el `2026-12-15T01:46:54Z`; audit log `insertId=h7x8y3d6cxb`, `DeleteServiceAccountKey`, principal `tobiasgaitan@gmail.com`, `from-script/True` (gcloud no interactivo). Ejecutor DSH: declaración de Tobias + `from-script/True`; sin transcript localizado no se afirma más; corroboración futura se appendea, nunca se reescribe.
+**Inventario 2026-12-16 (C5-272):** `bot-admin@` 4 claves vivas (2 USER_MANAGED sin expiración: `de7dfcda…`, `084f7f51…`; 2 SYSTEM_MANAGED con expiración: `c118fb56…` exp. 2027-04-02, `f70d48a8…` exp. 2028-11-17). `github-actions-deploy@` 3 claves vivas (1 USER_MANAGED sin expiración: `bb7f6d3c…`; 2 SYSTEM_MANAGED con expiración exp. 2027-04-02). Total: 3 user-managed sin expiración.
+**Clave local huérfana (C5-273):** `key.json` en el working tree ya no existe; el archivo con clave muerta es `~/.gcloud-keys/tiendalasmotos-bot-admin-key.json` (`private_key_id=35023c6a…`, clave borrada: no autentica, no se tocó). Consumidores locales detectados: `scripts/normalize_imagen_url.py:101-114` (`KEY_FILE` > `GOOGLE_APPLICATION_CREDENTIALS` > `../key.json`) y `tests/test_fix_e_firestore_parity_guard.py:36` (`ROOT/key.json`); ambos apuntan a `key.json` en raíz del repo, ausente; el riesgo real solo existe si `KEY_FILE`/`GOOGLE_APPLICATION_CREDENTIALS` apuntan al archivo de `~/.gcloud-keys/`; uso real **NO VERIFICADO**.
+**Org policy (C5-274):** `constraints/iam.serviceAccountKeyExpiryHours` sin regla efectiva (describe solo `constraint` + `etag`); sin organización padre visible; política fijable a nivel proyecto; herencia externa **NO VERIFICADO**. La clave `bb7f6d3c…` se creó el `2026-12-14T04:01:49Z` con `valid_before_time.seconds=253402300799` (9999-12-31), audit log `insertId=12m4a59eekx4y` (evento de creación de clave, no de org policy).
+**Rotación sin fail-closed (C5-277):** dos deletes fallidos el `2026-12-14T04:14:28Z` sobre claves SYSTEM_MANAGED de `github-actions-deploy@`: `insertId=ldf6a0e4o59n` → `5b3a9506…` y `insertId=hs9x6if1s54p3` → `1b80a8e4…`, ambos `status.code=5` ("does not exist"), sin efecto (las claves siguen vivas en el inventario).
+**Forma (C5-253/C5-275/C5-276):** tokens propuestos verificados por probe de parseo antes de editar; se usan `PARCIAL` (C5-253) y `CERRADO — superado` (C5-260), que parsean idénticos en STATE/Maestro/ROADMAP (el fallback `PARCIALMENTE MITIGADO`/`CERRADO` parsea igual y queda declarado, no usado). `State.Next` corregido (C5-275) y nota M4-003 añadida (C5-276). Numeración: los ids 265–270 del ledger vivo pertenecen al gate del hito 86; las propuestas previas 265–272 del Auditor quedan retiradas por colisión; 271–272 se reasignan y 273–277 son nuevos. **NO VERIFICADO:** ejecutor DSH (más allá de la declaración + `from-script/True`), uso real de consumidores de `key.json`, objeto de julio en `run-sources`, herencia externa de org policy, coordinación de rotación de `bb7f6d3c…`.
+
+**Ratificación (C5-278/C5-279):** ticket `BOT-BUILD-C5-278-279-PIN-RATIFY-001` (plan F3 `BOT-PLAN-C5-278-PIN-RATIFY-001`), solo documentación + pin; sin bump, sin hito nuevo, sin tag; `v10.78.41` / hito 86 intactos.
+**Ratificación del pin (C5-278):** el mantenimiento de 2 líneas en `tests/test_f5_ledger_sync.py` (`governed == 42`→`49` y `"42 gobernados, 42 sincronizados"`→`"49 gobernados, 49 sincronizados"`, commit `186dd48`) queda ratificado por diseño: el pin es un snapshot exacto del repo real y actualizarlo preserva la única cobertura del ledger físico; el rollback habría dejado el eval en 1 failed. Evidencia F4.5: `f5 check` 49/49/0 (19 avisos), pytest del ledger 25 passed, eval 1928 passed + 1 skipped, Score 1.000, Δ denominador 0, subsecuencia 0 fallos, sin tag ni push. Causa raíz: la lista de archivos editables del plan F3/F4 omitió `tests/test_f5_ledger_sync.py`; gap de diseño compartido PLANNER/Auditor, no del BUILDER. Identificador canónico: commit `186dd48`.
+**Protocolo del snapshot (C5-279):** toda alta legítima de un id gobernado (bullet en `### Colaterales abiertos` de STATE + ventana `### C5 nuevos (A–B)` en Maestro/ROADMAP) obliga, en el mismo commit y bajo F4: (1) actualizar `assert len(report.governed) == N` y el texto `"N gobernados, N sincronizados"`; (2) verificar `f5 check` con N/N/0 y los avisos esperados; (3) pytest del ledger y eval verdes; (4) declarar la aritmética `N_previo + altas` en el ticket. Dueño: BUILDER. Verificación: revisor externo F4.5 revisa el diff del pin (solo las 2 líneas de conteo/texto; ninguna otra aserción relajada); el Auditor dictamina sobre el concepto externo antes de F5. Alternativas descartadas: `>=` (umbral muerto), pin derivado del propio ledger (tautología), lista exacta de ids (misma fragilidad, más ruido), eliminar el pin (pierde la única cobertura del repo real). El gate excluye del conteo gobernado los bullets con token de estado DESCARTADO (evidencia: C5-247 excluido); la aritmética declarada es N = gobernados_previos + altas_gobernadas - exclusiones; prohibido asumir la regla sin probe. Primera aplicación: ventana 278–279, N=51.
+**Mapping O5:** la tarea superior de ROADMAP usa el alias `BOT-BUILD-CREDENCIALES-DOCSYNC-003` para no incluir ids C5 en su texto; el id real es `BOT-BUILD-C5-260-271-DOCSYNC-003` (commit `186dd48`, bloque C6 de STATE/Maestro/ROADMAP). El alias es solo una etiqueta de la tarea superior; el id real es canónico en el ledger y en el commit. Interpretación ratificada: O5 se cumple con alias + mapping explícito; no exige el id literal en la tarea superior.
+**Graphify (C5-280):** ticket `BOT-PLAN-C5-280-GRAPHIFY-001` (LOW herramienta/infra, REGRESSION_ANALYSIS). Evidencia física: graphify 0.9.111 no parsea `.dsh/presets/tienda-agent-presets/cordis.patch.yml` (tracked; último cambio `ae47c2f50ad9707ca5d272bd51820589b9497f65`, 2026-12-14, ancestro de `186dd48` y `1a354b4`); el hook no versionado `.git/hooks/post-commit`: _rebuild_code devuelve True/False (no None); la inconsistencia está en el hook al reutilizar **_summary en el segundo emit: GRAPHIFY_REBUILD_FAILED sale con ok:true si _ok fue True. Output físico del hook **NO VERIFICADO** (no persistido; consta en transcript). Arreglo (a): patrón exacto en `.graphifyignore` (config, cero código; efecto en el grafo **NO VERIFICADO** hasta ejecución autorizada). Señal (b): queda ABIERTO, parked `BOT-PLAN-C5-280-SIGNAL-002` (HIGH, herramienta/infra): semántica `ok:false`/evento coherente + persistencia del output físico; requiere plan F2/F3/F4 separado; hook intacto. Aritmética del pin: 51 gobernados + 1 alta gobernada − 0 exclusiones = 52; protocolo C5-279 aplicado en el mismo commit (líneas 402/406 de `tests/test_f5_ledger_sync.py`).
+
 ### Colaterales abiertos
+- **C5-253** (LOW documental, PARCIAL): título/versión del header actualizados a `v10.78.41` por el hito 86; la narrativa parentética con `v10.78.34` y la línea `Estado: … v10.78.23 PUSH 2026-08-25` siguen stale; versión vigente `v10.78.41`. Pendiente decidir si se corrige ese bloque (sin bump en este ticket).
+- **C5-254** (LOW, ABIERTO): refs `origin/*` stale y uso de `ls-remote`; verificar antes de comparar ramas.
+- **C5-255** (MEDIUM, ABIERTO): sin namespacing de entorno; beta y prod escriben las mismas colecciones de Firestore.
+- **C5-256** (MEDIUM, ABIERTO): deriva config prod vs workflow: `8/120`, 14 env vars, sin Langfuse antes del deploy; `deploy.yml` no fija concurrencia ni timeout.
+- **C5-257** (LOW, ABIERTO): tag `v10.76.8` ausente y checkpoints lightweight (no anotados).
+- **C5-258** (MEDIUM, ABIERTO): pipeline de prod sin ejercerse de julio a diciembre; revisiones manuales sin trazabilidad.
+- **C5-259** (MEDIUM, ABIERTO): roles amplios del SA de deploy (`github-actions-deploy`).
+- **C5-260** (SEGURIDAD, CERRADO — superado): el inventario del 2026-12-14 (5 claves vivas; 3 user-managed sin expiración, incluida la de `key.json` `35023c6a…`; 2 system-managed con expiración) quedó superado por el borrado del 2026-12-15 y el inventario del 2026-12-16 (bot-admin 4 claves con 2 user-managed sin expiración; deploy 3 claves con 1); `key.json` huérfano. Detalle y supersesión en el bloque C6 — Supersesión post-auditoría.
+- **C5-261** (LOW, ABIERTO): bucket `run-sources-tiendalasmotos-us-central1` sin lifecycle y 480 objetos (zips).
+- **C5-262** (LOW, ABIERTO): `beta` tiene v10.78.37 (2 commits docs/harness) sin promover a `main`.
+- **C5-263** (LOW, ABIERTO): schedule de triage con `gcloud` no creado.
+- **C5-264** (LOW, ABIERTO): verificaciones de observabilidad pendientes (filtro de logs y drill de canal).
+- **BOT-PLAN-HARNESS-CAVEMAN-PROXY-002 (parked):** evaluar @lornatang/dsh-caveman para compresión de tool-results y ahorro de ~42.9% en tokens de entrada. Prerequisitos: DSH rc.2 probado, perfil desechable, telemetría off, verificación de fuga cavecrew-*. Riesgos: C5-HARNESS-009/010/011.
 - **C5-052:** greeting whitespace-only en `_build_canonical_paso1_caption` (preexistente, ruta `str(user_name or "").strip()`); evaluar normalización.
 - **C5-037:** CERRADO EN VIVO 2026-08-12 (v10.71.0) — backstop PRICE-LOCK v2; prueba en vivo ✅ 6:24 p.m.: precio $8.329.000 visible + imagen + Ficha + cierre (escenario "moto automática a crédito").
 - **C5-060:** text-only path PASO 1 con crédito (URL-Lock reject sin sustituto) decapita $ en _send_whatsapp_message :2782 sin wrapper. Diferido.
@@ -447,16 +564,38 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 - **C5-N5** (HIGH operativo, ABIERTO): sin liveness/readiness probe ni alerta, una instancia en terminal fail-closed permanece viva sirviendo 503 indefinidamente (el terminal no auto-sana; requiere redeploy manual). Siguiente HIGH operativo recomendado tras v10.78.36.
 - **H-3 F4.5** (LOW): `detail="Catalog initialization in progress"` junto a `readiness_phase="failed_closed"` en terminal de hidratación; fusionado en C5-239 (el plan exigía `detail` intacto).
 - **H-5/H-6/H-7 F4.5** (LOW/CERRADO): H-5 artefacto de entorno (el hook graphify cerró limpio en `4402509`); H-6 `RuntimeWarning` de Langfuse preexistente (código no modificado); H-7 cosmético de espacios cerrado en v10.78.36.
+- **C5-265** (LOW documental, ABIERTO): Familias no numéricas (`C5-N1..N5`, `C5-HARNESS-008`) fuera del dominio del gate; requieren umbral por familia.
+- **C5-266** (LOW documental, ABIERTO): Contradicción doctrinal: `AUDITOR_INSTRUCTIONS.md:198` / `BUILDER_F5.md:63` dicen que el script es el único escritor, mientras los bullets del ledger se escriben a mano; requiere cláusula de excepción o propagación automática (ticket v2). Registrado, no corregido.
+- **C5-267** (LOW documental, ABIERTO): Heterogeneidad de estado en el Maestro: la sección 253–264 no lleva token de estado y la 228–248 sí; por eso D3 solo bloquea si ambos lados declaran estado.
+- **C5-268** (LOW, ABIERTO): gate C5 — si TODOS los bullets del ledger se marcan con `~~`, el gate responde NO-OP aun con ventanas declaradas; falta pin de esa conducta y decisión de política de tachado en el ledger (rúbrica v2).
+- **C5-269** (LOW, ABIERTO): gate C5 — desactivación total posible borrando simultáneamente el encabezado del ledger y las cuatro ventanas `### C5 nuevos (A–B)`; inherente al modelo auto-descriptivo de markdown; documentarlo como invariante de forma en el manual de F5 requiere orden literal de Tobias.
+- **C5-270** (LOW cosmético, ABIERTO): gate C5 — `validate_ledger_sync` re-parsea las ventanas dos veces; extraer helper único en v2.
+- **C5-271** (SEGURIDAD, CERRADO): borrado de la clave `35023c6a…` de `bot-admin@tiendalasmotos` el `2026-12-15T01:46:54Z`; audit log `insertId=h7x8y3d6cxb`, principal `tobiasgaitan@gmail.com`, `from-script/True`; ejecutor DSH por declaración de Tobias, sin transcript no se afirma más. Registrado; sin más borrados ni rotaciones en este ticket.
+- **C5-272** (SEGURIDAD, CERRADO): inventario verificado el 2026-12-16 — `bot-admin@` 4 claves (2 USER_MANAGED sin expiración, 2 SYSTEM_MANAGED con expiración); `github-actions-deploy@` 3 claves (1 USER_MANAGED sin expiración, 2 SYSTEM_MANAGED con expiración); total 3 user-managed sin expiración.
+- **C5-273** (SEGURIDAD, ABIERTO): `key.json` huérfano — el archivo en `~/.gcloud-keys/tiendalasmotos-bot-admin-key.json` declara `private_key_id=35023c6a…`, clave borrada (no autentica; no se tocó). Consumidores locales (`scripts/normalize_imagen_url.py:101-114`, `tests/test_fix_e_firestore_parity_guard.py:36`) apuntan a `key.json` en raíz del repo, ausente; riesgo real solo si `KEY_FILE`/`GOOGLE_APPLICATION_CREDENTIALS` apuntan al archivo de `~/.gcloud-keys/`; uso real NO VERIFICADO. Retiro/cuarentena pendiente de orden literal de Tobias; purgar el archivo no cierra el colateral de rotación.
+- **C5-274** (SEGURIDAD, ABIERTO): `constraints/iam.serviceAccountKeyExpiryHours` sin regla efectiva (solo `constraint` + `etag`); sin organización padre visible; política fijable a nivel proyecto; herencia externa NO VERIFICADO. La clave `bb7f6d3c…` se creó con `valid_before_time.seconds=253402300799` (9999-12-31), `insertId=12m4a59eekx4y`. Fijar política a nivel proyecto y rotar a vencimiento acotado, pendiente de orden literal; no ejecutado en este ticket.
+- **C5-275** (LOW documental, CERRADO): `State.Next` estaba en `Pendiente de definición.`; corregido a la higiene de credenciales pendiente. Solo se cierra con el campo realmente editado.
+- **C5-276** (LOW documental, CERRADO): nota M4-003 añadida al Maestro — 1929 recolectados = 1868 tests/ + 61 scripts/; denominador de recolección 1929; denominador del Score 1928 (passed + failed); 1928 PASSED + 1 skipped que no puntúa; filas históricas intactas.
+- **C5-277** (SEGURIDAD, ABIERTO): procedimiento de rotación sin fail-closed — dos deletes fallidos el `2026-12-14T04:14:28Z` sobre claves SYSTEM_MANAGED de `github-actions-deploy@` (`insertId=ldf6a0e4o59n` → `5b3a9506…`; `insertId=hs9x6if1s54p3` → `1b80a8e4…`), ambos `status.code=5` sin efecto (las claves siguen vivas). Documentar el procedimiento fail-closed; purgar `key.json` no cierra este colateral.
+
+- **C5-278** (LOW documental, CERRADO): ratificación retroactiva del mantenimiento del pin `test_repo_real_ledger_y_ventana_parseables` — `governed == 42` y texto `42 gobernados…` actualizados a 49 en el commit `186dd48` (2 líneas, sin cambio de lógica) para sostener la supersesión documental; pin conservado como snapshot exacto. Identificador canónico: commit `186dd48`. Evidencia F4.5: `f5 check` 49/49/0, pytest 25 passed, eval 1928 passed + 1 skipped, Score 1.000, subsecuencia 0 fallos, sin tag ni push. Causa raíz: la lista de archivos editables del plan omitió el archivo de test; gap compartido PLANNER/Auditor.
+- **C5-279** (LOW documental, CERRADO): protocolo vigente de mantenimiento del snapshot del ledger — dueño BUILDER bajo F4; disparador: toda alta legítima de id gobernado (bullet en STATE + ventana declarada en Maestro/ROADMAP); en el mismo commit: actualizar `governed == N` y el texto `"N gobernados, N sincronizados"`, `f5 check` N/N/0, pytest del ledger y eval verdes, y declarar la aritmética `N_previo + altas`. Verificación: revisor externo F4.5 revisa el diff del pin (solo las 2 líneas de conteo/texto; ninguna otra aserción relajada); el Auditor dictamina sobre el concepto externo antes de F5. Alternativas descartadas: `>=`, pin derivado del ledger, lista exacta de ids, eliminación (degradan la detección o la vuelven tautológica); la regla de exclusión de tokens se declara en el bloque C6 y se verifica por probe. Primera aplicación: esta ventana, N=51.
+- **C5-280** (LOW herramienta/infra, ABIERTO): graphify 0.9.111 no parsea `.dsh/presets/tienda-agent-presets/cordis.patch.yml` (`failed_source` preexistente desde `ae47c2f`, anterior a `186dd48`/`1a354b4`); el hook post-commit emite `GRAPHIFY_REBUILD_FAILED` con `ok:true` (inconsistencia de señal). Arreglo (a): patrón en `.graphifyignore` (config, sin código); señal (b) queda ABIERTO parked en ticket HIGH de herramienta/infra (plan F2/F3/F4 separado). Output físico **NO VERIFICADO** (no persistido; consta en transcript).
 
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-BUILD-C5-228-229-INIT-RESILIENCE-001 (v10.78.36) — feat(startup): recuperación por etapas de la hidratación con presupuesto acotado (180s) y terminal observable en /health.
-**Current:** BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 (v10.78.37) — habilita delegate_builder, corrige roles F3, regla sandbox workspace-write.
-**Next:** Pendiente de definición.
+**Previous:** BOT-DOC-C5-208-CLOSURE (v10.78.40) — Certificación F5: cierre deuda C5-208 + regla F5 anti-sed.
+**Current:** BOT-BUILD-DOC-LEDGER-SYNC-GATE-001 (v10.78.41) — feat(f5): gate fail-closed de consistencia del ledger C5 en check y certify.
+**Next:** C5-273/C5-274/C5-277 — higiene de credenciales, pendiente de orden de Tobias.
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
 
+### Glosario
+- **DeepSeek Harness (DSH):** Arnés local de orquestación de agentes (planner/builder/reviewer/tester). Rutas: `.dsh/`. Hitos: 72-79, 80-81. No confundir con 'Higiene de Arnés' (Milestone 4, purga de scripts) ni con IDs de modelo (`opencode/deepseek-v4.1-flash`).
+- **Higiene de Arnés:** Milestone 4 (hitos 25-29): purga de scripts zombie, verify_*.py obsoletos, import-time no-saneado. No es la app DSH.
+- **opencode/deepseek-v4.1-flash:** ID de modelo certificado para planner/orquestador. Display name en UI: 'DeepSeek V4.1 Flash 1017'. No es la herramienta OpenCode ni la app DSH.
+
 ---
-*Last updated: 2026-12-14 (BOT-BUILD-HARNESS-ORCHESTRATOR-FIX-001 completado; hito 79; v10.78.37)*
+*Last updated: 2026-12-16 (BOT-BUILD-C5-280-GRAPHIFY-001 completado; sin hito; v10.78.41)*

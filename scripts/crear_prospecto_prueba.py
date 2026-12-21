@@ -18,7 +18,6 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from google.cloud import firestore
-from app.core.security import get_firebase_credentials_object
 from app.core.config import settings
 
 # Configure logging
@@ -211,14 +210,12 @@ Ejemplos:
     args = parser.parse_args()
     
     try:
-        # Initialize Firestore
-        logger.info("🔐 Retrieving Firebase credentials...")
-        credentials = get_firebase_credentials_object()
-        
-        logger.info("🔥 Initializing Firestore client...")
+        # [BOT-IAM-ADC-MIGRATION-001] Firestore por ADC (sin FIREBASE_CREDENTIALS
+        # ni key.json): requiere `gcloud auth application-default login` en local
+        # o la identidad del entorno en Cloud Run.
+        logger.info("🔥 Initializing Firestore client (ADC)...")
         db = firestore.Client(
-            project=settings.gcp_project_id,
-            credentials=credentials
+            project=settings.gcp_project_id
         )
         
         # Check if CLI mode or interactive mode

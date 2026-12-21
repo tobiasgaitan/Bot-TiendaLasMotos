@@ -402,8 +402,9 @@ async def _run_deferred_initialization(app: FastAPI) -> None:
         are now isolated here.
       
       Sequence (preserves the exact initialization order from the former module-level block):
-      Stage A: Firebase credentials (Secret Manager) + Firestore sync/async clients.
-      Stage B: Storage service with those credentials.
+      Stage A: Firestore sync/async clients por ADC (BOT-IAM-ADC-MIGRATION-001;
+               sin lectura de FIREBASE_CREDENTIALS; stage-id sin cambios).
+      Stage B: Storage service por ADC.
       Stage C: ConfigService, ConfigLoader.load_all(), CatalogService with DI,
                FinanceConfigLoader construction (no I/O).
       Stage D: Memory service, offloaded to a thread with a bounded wait (non-fatal).
@@ -432,23 +433,23 @@ async def _run_deferred_initialization(app: FastAPI) -> None:
         # reutilizados (I7): nunca se reintenta el bundle completo. Cada etapa
         # corre en asyncio.to_thread con timeout+drenaje clampados al deadline
         # global de hidratación; un intento hung es terminal inmediato (I4).
+        # [BOT-IAM-ADC-MIGRATION-001] Clientes por ADC: sin credenciales de
+        # Secret Manager (FIREBASE_CREDENTIALS ya no se lee en el arranque).
+        # El stage-id "credentials_clients" se conserva para no romper tests
+        # ni las claves observables de /health.
         def _stage_a_ops():
-            logger.info("🔑 [DEFERRED-INIT] Obtaining Firebase credentials...")
-            creds = get_firebase_credentials_object()
-            logger.info("🔗 [DEFERRED-INIT] Creating Firestore clients...")
+            logger.info("🔗 [DEFERRED-INIT] Creating Firestore clients (ADC)...")
             db_sync = firestore.Client(
-                project=settings.gcp_project_id,
-                credentials=creds
+                project=settings.gcp_project_id
             )
             db_async_client = firestore.AsyncClient(
-                project=settings.gcp_project_id,
-                credentials=creds
+                project=settings.gcp_project_id
             )
-            return creds, db_sync, db_async_client
+            return db_sync, db_async_client
 
-        def _stage_b_ops(creds):
-            logger.info("☁️  [DEFERRED-INIT] Initializing Storage Service...")
-            storage_service.initialize(creds)
+        def _stage_b_ops():
+            logger.info("☁️  [DEFERRED-INIT] Initializing Storage Service (ADC)...")
+            storage_service.initialize()
 
         def _stage_c_ops(db_sync):
             logger.info("⚡ [DEFERRED-INIT] Initializing Config Service...")
@@ -470,7 +471,7 @@ async def _run_deferred_initialization(app: FastAPI) -> None:
 
         app.state.hydration_stage = "credentials_clients"
         try:
-            (creds, db_obj, db_async_obj), _stage_a_attempts = await _run_hydration_stage(
+            (db_obj, db_async_obj), _stage_a_attempts = await _run_hydration_stage(
                 stage_id="credentials_clients",
                 fn=_stage_a_ops,
                 timeout_s=float(_STAGE_A_TIMEOUT_S),
@@ -502,7 +503,7 @@ async def _run_deferred_initialization(app: FastAPI) -> None:
         try:
             _stage_b_result, _stage_b_attempts = await _run_hydration_stage(
                 stage_id="storage",
-                fn=lambda: _stage_b_ops(creds),
+                fn=_stage_b_ops,
                 timeout_s=float(_STAGE_B_TIMEOUT_S),
                 drain_s=float(_STAGE_B_DRAIN_S),
                 max_attempts=int(_STAGE_B_MAX_ATTEMPTS),

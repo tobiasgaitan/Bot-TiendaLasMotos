@@ -82,7 +82,6 @@ async def test_startup_lifespan_timeout_recovers_and_commits_catalog_ready():
     eliminating the zombie state (count>0, ready=False) observed in Cloud Run cold starts.
     """
     with patch("app.main.settings") as mock_settings, \
-         patch("app.main.get_firebase_credentials_object") as mock_creds, \
          patch("app.main.firestore") as mock_firestore, \
          patch("app.main.config_service") as mock_config_service, \
          patch("app.main.ConfigLoader") as mock_config_loader, \
@@ -93,7 +92,6 @@ async def test_startup_lifespan_timeout_recovers_and_commits_catalog_ready():
 
         mock_settings.db_timeout = 0.05
         mock_settings.gcp_project_id = "test-project"
-        mock_creds.return_value = MagicMock()
 
         # [BOT-BUILD-C5-228-229-INIT-RESILIENCE-001] Repin C-2: el presupuesto
         # blando ya no es settings.db_timeout sino el timeout de la etapa C
@@ -122,7 +120,6 @@ async def test_startup_lifespan_init_failure_keeps_catalog_ready_false():
     catalog_ready as False and does not commit partial state.
     """
     with patch("app.main.settings") as mock_settings, \
-         patch("app.main.get_firebase_credentials_object") as mock_creds, \
          patch("app.main.firestore") as mock_firestore, \
          patch("app.main.config_service") as mock_config_service, \
          patch("app.main.ConfigLoader") as mock_config_loader, \
@@ -131,7 +128,6 @@ async def test_startup_lifespan_init_failure_keeps_catalog_ready_false():
 
         mock_settings.db_timeout = 5
         mock_settings.gcp_project_id = "test-project"
-        mock_creds.return_value = MagicMock()
 
         # Simulate a real failure inside the initialization thread.
         mock_config_service.initialize.side_effect = RuntimeError("Firestore unavailable")
@@ -150,7 +146,6 @@ async def test_startup_lifespan_catalog_size_check_fails_in_production():
     fewer items than min_catalog_items when NOT in TEST_MODE, because size validation is decoupled.
     """
     with patch("app.main.settings") as mock_settings, \
-         patch("app.main.get_firebase_credentials_object") as mock_creds, \
          patch("app.main.firestore") as mock_firestore, \
          patch("app.main.ConfigLoader") as mock_config_loader, \
          patch("app.main.config_service") as mock_config_service, \
@@ -174,7 +169,6 @@ async def test_startup_lifespan_successful_initialization_sets_catalog_ready_tru
     Test that a successful background initialization sets catalog_ready to True.
     """
     with patch("app.main.settings") as mock_settings, \
-         patch("app.main.get_firebase_credentials_object") as mock_creds, \
          patch("app.main.firestore") as mock_firestore, \
          patch("app.main.ConfigLoader") as mock_config_loader, \
          patch("app.main.config_service") as mock_config_service, \
@@ -204,7 +198,6 @@ async def test_deferred_init_port_available_before_hydration():
     import app.main as main_module
     
     with patch("app.main.settings") as mock_settings, \
-         patch("app.main.get_firebase_credentials_object") as mock_creds, \
          patch("app.main.firestore") as mock_firestore, \
          patch("app.main.ConfigLoader") as mock_config_loader, \
          patch("app.main.config_service") as mock_config_service, \
@@ -215,7 +208,6 @@ async def test_deferred_init_port_available_before_hydration():
         mock_settings.db_timeout = 5
         mock_settings.gcp_project_id = "test-project"
         mock_settings.min_catalog_items = 60
-        mock_creds.return_value = MagicMock()
         
         # Keep slow_init to simulate network hydration time
         def slow_init(*args, **kwargs):
@@ -261,7 +253,6 @@ async def test_health_returns_starting_immediately_when_catalog_empty_before_hyd
     import app.main as main_module
     
     with patch("app.main.settings") as mock_settings, \
-         patch("app.main.get_firebase_credentials_object") as mock_creds, \
          patch("app.main.firestore") as mock_firestore, \
          patch("app.main.ConfigLoader") as mock_config_loader, \
          patch("app.main.config_service") as mock_config_service, \
@@ -272,7 +263,6 @@ async def test_health_returns_starting_immediately_when_catalog_empty_before_hyd
         mock_settings.db_timeout = 5
         mock_settings.gcp_project_id = "test-project"
         mock_settings.min_catalog_items = 60
-        mock_creds.return_value = MagicMock()
         
         # Keep slow_init to simulate network hydration time
         def slow_init(*args, **kwargs):

@@ -47,7 +47,6 @@ async def test_p10a_genai_warmup_timeout_then_success_no_zombie(caplog):
     mock_client = MagicMock()
 
     with patch("app.main.settings") as mock_settings, \
-         patch("app.main.get_firebase_credentials_object") as mock_creds, \
          patch("app.main.firestore") as mock_firestore, \
          patch("app.main.ConfigLoader") as mock_config_loader, \
          patch("app.main.config_service") as mock_config_service, \
@@ -62,7 +61,6 @@ async def test_p10a_genai_warmup_timeout_then_success_no_zombie(caplog):
         mock_settings.db_timeout = 5
         mock_settings.gcp_project_id = "test-project"
         mock_settings.min_catalog_items = 60
-        mock_creds.return_value = MagicMock()
 
         async with lifespan(app):
             await app.state.startup_task
@@ -85,7 +83,6 @@ async def test_p10b_genai_warmup_timeout_then_failure_fail_closed(caplog):
     genai_client_failed=True.
     """
     with patch("app.main.settings") as mock_settings, \
-         patch("app.main.get_firebase_credentials_object") as mock_creds, \
          patch("app.main.firestore") as mock_firestore, \
          patch("app.main.ConfigLoader") as mock_config_loader, \
          patch("app.main.config_service") as mock_config_service, \
@@ -100,7 +97,6 @@ async def test_p10b_genai_warmup_timeout_then_failure_fail_closed(caplog):
         mock_settings.db_timeout = 5
         mock_settings.gcp_project_id = "test-project"
         mock_settings.min_catalog_items = 60
-        mock_creds.return_value = MagicMock()
 
         async with lifespan(app):
             await app.state.startup_task

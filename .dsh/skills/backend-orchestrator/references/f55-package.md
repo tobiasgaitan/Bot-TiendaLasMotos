@@ -11,9 +11,9 @@
   "implicacion_positiva": "Beneficio concreto, destinatarios, qué mejora; solo evidencia; trade-offs positivos.",
   "implicacion_negativa": "Riesgos, regresiones, costos, deuda, efectos secundarios, irreversibilidad; mitigaciones.",
   "evidencia": {
-    "f5": "CERTIFIED_SHA; eval + pytest ×2 + sync + tag; F4.5/F3.5; push beta; sha_beta.",
+    "f5": "CERTIFIED_SHA; eval + pytest ×2 + sync + tag; F3 + F4.5; push beta; sha_beta.",
     "beta_live": "Escenarios, PASS/FAIL, timestamps, logs, correlation IDs, responsable, known issues.",
-    "review": "F3.5 + F4.5 + críticos=0 + condiciones satisfechas.",
+    "review": "F3 + F4.5 + críticos=0 + condiciones satisfechas.",
     "ci": "Checks requeridos, diff, tests y migrations/config para el SHA propuesto.",
     "rollback": "Revert SHA; feature flag; restore; owner; monitoring.",
     "c6": "STATE + ROADMAP + DOCUMENTO_MAESTRO cuando aplique; versión/tag; sin reescribir historia.",

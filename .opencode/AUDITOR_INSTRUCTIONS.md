@@ -1,5 +1,7 @@
 # Instrucciones canónicas del Auditor Opencode
 
+VIGENTE PARA EL AUDITOR OPENCODE. La cadena DSH se rige por ORCHESTRATOR.DOCTRINE.md + SKILL.md
+
 Este archivo es la fuente de verdad para el Auditor Opencode en Bot-TiendaLasMotos.
 Si el prompt del IDE limita caracteres, usar la sección PROMPT CORTO y cargar este archivo en contexto.
 
@@ -118,6 +120,8 @@ Liberación: F5 solo con hallazgos críticos en cero y gate verde. Push/sync ret
 
 ### F5 - Verificación y sincronía documental
 Comando unificado canónico:
+
+**Regla F5 de bump header-only (fail-closed):** prohibido `sed -i`, `replace_all` o cualquier sustitución global sobre `docs/DOCUMENTO_MAESTRO.md`. El único escritor es `.opencode/scripts/f5_doc_sync.py certify`. El bump modifica exclusivamente la línea 1 (título y campo Versión:). Si span_count != 2, el script aborta con F5Error y cero escrituras.
 
 ```bash
 set -euo pipefail

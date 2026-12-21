@@ -23,7 +23,6 @@ CERTIFICACIÓN REQUERIDA:
 import argparse
 import json
 import logging
-import os
 import sys
 from typing import Any, Optional
 
@@ -98,21 +97,14 @@ def normalize_catalog(dry_run: bool = True) -> dict:
         dict: Reporte de certificación con contadores y lista de fallos.
     """
     # ─── Inicialización del cliente de Firestore
-    # Orden de prioridad: KEY_FILE env var > key.json en raíz del proyecto
-    key_file = os.environ.get(
-        "GOOGLE_APPLICATION_CREDENTIALS",
-        os.path.join(os.path.dirname(__file__), "..", "key.json"),
-    )
-
-    if not os.path.exists(key_file):
-        logger.error(
-            f"❌ CREDENCIALES NO ENCONTRADAS: {key_file}\n"
-            "   Solución: Establece GOOGLE_APPLICATION_CREDENTIALS o coloca key.json en la raíz."
-        )
-        sys.exit(1)
-
-    os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = key_file
-    logger.info(f"🔑 Usando credenciales: {key_file}")
+    # [BOT-IAM-ADC-MIGRATION-001] Solo ADC: sin key.json ni fallback silencioso.
+    # En local se requiere ADC (`gcloud auth application-default login`); en
+    # Cloud Run, la identidad del entorno. Si GOOGLE_APPLICATION_CREDENTIALS
+    # está definido por el operador, las librerías de Google lo honran de
+    # forma nativa, pero este script nunca lo exige, lo fija ni busca key.json.
+    # Sin ADC válido, firestore.Client() falla ruidosamente
+    # (DefaultCredentialsError) en vez de caer a un archivo local.
+    logger.info("🔑 Usando Application Default Credentials (ADC)")
 
     from google.cloud import firestore
 

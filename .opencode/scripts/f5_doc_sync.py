@@ -72,6 +72,13 @@ DEFAULT_RESULT_ENV_REL = Path(".planning/.f5_result.env")
 DEFAULT_EVAL_MAX_AGE_S = 300
 DEFAULT_EVAL_TIMEOUT_S = 900
 EVAL_COMMAND = ("npx", "agent-cli", "eval")
+# [BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001] Marca explícita de skip por falta de
+# credenciales (doctrina M4-003). Solo cuenta como PREFIJO de la razón emitida
+# por pytest con `-rs`; nunca como subcadena.
+SKIP_MARKER = "integration-sin-credenciales"
+SKIPPED_SUMMARY_RE = re.compile(
+    r"^SKIPPED\s+(?:\[(\d+)\]\s+)?(.+?):\d+:\s?(.*)$"
+)
 
 
 class F5Error(RuntimeError):
@@ -92,6 +99,10 @@ class DirtyWorktreeError(F5Error):
 
 class DenominatorError(F5Error):
     """The M4-003 denominator is malformed or inconsistent."""
+
+
+class LedgerDesyncError(F5Error):
+    """El ledger C5 de STATE no está propagado a Maestro/ROADMAP."""
 
 
 # ---------------------------------------------------------------------------
@@ -217,6 +228,10 @@ class EvalMetrics:
     failed: int
     skipped: int
     score: str
+    # [BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001] Evidencia de la razón de cada skip.
+    # Default 0: un skip sin evidencia nunca se acepta (fail-closed).
+    skipped_marked: int = 0
+    skipped_unmarked: int = 0
 
 
 @dataclass
@@ -418,6 +433,538 @@ def validate_versions(doc: DocModel, state: StateModel, roadmap: RoadmapModel) -
         )
 
 
+@dataclass
+class LedgerSyncReport:
+    active: bool
+    failed: bool
+    governed: list[int]
+    threshold: int | None
+    windows: list[tuple[str, int, int]]
+    warnings: list[str]
+    missing_ids: list[int]
+    exempt: list[int]
+    lines: list[str]
+
+
+# H-5: exención exige solo razón no vacía; calidad de razón se controla en F4.5, no en código.
+_LEDGER_NUM_RE = re.compile(r"C5-(\d{2,4})(?![0-9A-Za-z])")
+_LEDGER_NONNUM_RE = re.compile(
+    r"C5-(?!\d{2,4}(?![0-9A-Za-z]))([0-9A-Za-z][0-9A-Za-z-]*)"
+)
+_LEDGER_HEADER_RE = re.compile(r"^###\s+Colaterales\b")
+_LEDGER_END_RE = re.compile(r"^#{3,6}\s")
+_LEDGER_WINDOW_RE = re.compile(
+    r"^###\s+C5\s+nuevos\s*\(\s*(\d+)\s*[-–—]\s*(\d+)\s*\)"
+)
+_C5NUEVOS_HEADING_RE = re.compile(r"^###\s+C5\s+nuevos\b")
+_LEDGER_EXEMPT_RE = re.compile(r"\[SIN-PROPAGACION:\s*([^\]]*)\]")
+
+
+def _ledger_header_segment(line: str, tok_start: int) -> str:
+    colon_idx = line.find(":", tok_start)
+    if colon_idx != -1:
+        return line[tok_start:colon_idx]
+    bold_idx = line.find("**", tok_start)
+    if bold_idx != -1:
+        return line[tok_start:bold_idx]
+    return line[tok_start:]
+
+
+def _classify_ledger_status(segment: str) -> str:
+    h = segment.upper()
+    # H-7: alias conservados: RESUELTO→CERRADO, PENDIENTE/PARKED→DIFERIDO, REFUTADA→DESCARTADO (ver precedencia).
+    if "PARCIAL" in h:
+        return "PARCIAL"
+    if "CLOSED" in h or "CERRADO" in h or "RESUELTO" in h:
+        return "CERRADO"
+    if "DESCARTADO" in h or "REFUTADO" in h or "REFUTADA" in h:
+        return "DESCARTADO"
+    if "DIFERIDO" in h or "PENDIENTE" in h or "PARKED" in h:
+        return "DIFERIDO"
+    if "ABIERTO" in h:
+        return "ABIERTO"
+    return "DESCONOCIDO"
+
+
+def _resolve_ledger_status(statuses: Sequence[str]) -> str:
+    for status in statuses:
+        if status != "DESCONOCIDO":
+            return status
+    return "DESCONOCIDO"
+
+
+def _struck_intervals(line: str) -> list[tuple[int, int]]:
+    marks = [match.start() for match in re.finditer(r"~~", line)]
+    return [(marks[i] + 2, marks[i + 1]) for i in range(0, len(marks) - 1, 2)]
+
+
+def _token_is_struck(line: str, start: int, end: int) -> bool:
+    for low, high in _struck_intervals(line):
+        if start >= low and end <= high:
+            return True
+    return False
+
+
+def _parse_ledger_windows(text: str, doc_label: str) -> list[tuple[str, int, int]]:
+    found: list[tuple[str, int, int]] = []
+    for line in text.splitlines():
+        match = _LEDGER_WINDOW_RE.match(line.strip())
+        if match:
+            found.append((doc_label, int(match.group(1)), int(match.group(2))))
+    return found
+
+
+def _maestro_bullet_statuses(
+    doc_text: str,
+) -> tuple[dict[int, list[str]], dict[int, list[str]]]:
+    c5_result: dict[int, list[str]] = {}
+    proximos_result: dict[int, list[str]] = {}
+    section: str | None = None
+    for line in doc_text.splitlines():
+        stripped = line.strip()
+        if _C5NUEVOS_HEADING_RE.match(stripped):
+            section = "c5"
+            continue
+        if "Próximos Pasos" in stripped and stripped.startswith("🎯"):
+            section = "proximos"
+            continue
+        if stripped.startswith("#"):
+            section = None
+            continue
+        if section in ("c5", "proximos") and stripped[:1] in ("-", "•"):
+            target = c5_result if section == "c5" else proximos_result
+            # Política tachado docs: id tachado en un doc no cuenta como presencia; tachar ambos equivale a borrar (visible en diff); un lado ⇒ faltante.
+            for match in _LEDGER_NUM_RE.finditer(line):
+                if _token_is_struck(line, match.start(), match.end()):
+                    continue
+                nid = int(match.group(1))
+                segment = _ledger_header_segment(line, match.start())
+                target.setdefault(nid, []).append(
+                    _classify_ledger_status(segment)
+                )
+    return c5_result, proximos_result
+
+
+def _roadmap_bullet_statuses(
+    roadmap_text: str,
+) -> tuple[dict[int, list[str]], dict[int, list[str]]]:
+    c5_result: dict[int, list[str]] = {}
+    proximos_result: dict[int, list[str]] = {}
+    section: str | None = None
+    for line in roadmap_text.splitlines():
+        stripped = line.strip()
+        if _C5NUEVOS_HEADING_RE.match(stripped):
+            section = "c5"
+            continue
+        if stripped.startswith("## Próximos Pasos"):
+            section = "proximos"
+            continue
+        if stripped.startswith("#"):
+            section = None
+            continue
+        if section in ("c5", "proximos") and stripped[:1] in ("-", "•"):
+            target = c5_result if section == "c5" else proximos_result
+            for match in _LEDGER_NUM_RE.finditer(line):
+                if _token_is_struck(line, match.start(), match.end()):
+                    continue
+                nid = int(match.group(1))
+                segment = _ledger_header_segment(line, match.start())
+                target.setdefault(nid, []).append(
+                    _classify_ledger_status(segment)
+                )
+    return c5_result, proximos_result
+
+
+def validate_ledger_sync(
+    doc_text: str, state_text: str, roadmap_text: str
+) -> LedgerSyncReport:
+    warnings: list[str] = []
+    state_lines = state_text.splitlines()
+    windows = _parse_ledger_windows(
+        doc_text, "DOCUMENTO_MAESTRO.md"
+    ) + _parse_ledger_windows(roadmap_text, "ROADMAP.md")
+    windows_sorted = sorted(windows, key=lambda item: (item[0], item[1], item[2]))
+    header_idx: int | None = None
+    for index, line in enumerate(state_lines):
+        if _LEDGER_HEADER_RE.match(line.strip()):
+            header_idx = index
+            break
+    if header_idx is None:
+        if not windows_sorted:
+            return LedgerSyncReport(
+                active=False,
+                failed=False,
+                governed=[],
+                threshold=None,
+                windows=[],
+                warnings=[],
+                missing_ids=[],
+                exempt=[],
+                lines=["Ledger C5: no detectado (gate inactivo)"],
+            )
+        threshold = min(item[1] for item in windows_sorted)
+        domain_line = (
+            f"Dominio: C5-NNN >= {threshold} (ventanas declaradas: "
+            + ", ".join(
+                f"{doc} {win_a}–{win_b}" for doc, win_a, win_b in windows_sorted
+            )
+            + ")"
+        )
+        summary = (
+            "Ledger C5: 0 gobernados, 0 sincronizados, "
+            "0 faltantes, 0 exentos, 0 avisos."
+        )
+        lines = [
+            "LEDGER-C5 DESYNC: ventanas declaradas pero no se encontró la "
+            "sección de ledger en STATE.md (¿encabezado renombrado?)",
+            domain_line,
+            summary,
+        ]
+        return LedgerSyncReport(
+            active=True,
+            failed=True,
+            governed=[],
+            threshold=threshold,
+            windows=windows_sorted,
+            warnings=[],
+            missing_ids=[],
+            exempt=[],
+            lines=lines,
+        )
+    end_idx = len(state_lines)
+    for index in range(header_idx + 1, len(state_lines)):
+        if _LEDGER_END_RE.match(state_lines[index].lstrip()):
+            end_idx = index
+            break
+    per_id_statuses: dict[int, list[str]] = {}
+    per_id_exempt: dict[int, list[bool]] = {}
+    per_id_literal: dict[int, str] = {}
+    has_numeric = False
+    has_textual_numeric = False
+    for index in range(header_idx + 1, end_idx):
+        lineno = index + 1
+        raw = state_lines[index]
+        if "C5-" not in raw:
+            continue
+        if _LEDGER_NUM_RE.search(raw):
+            has_textual_numeric = True
+        numeric = [
+            match
+            for match in _LEDGER_NUM_RE.finditer(raw)
+            if not _token_is_struck(raw, match.start(), match.end())
+        ]
+        nonnum = [
+            match
+            for match in _LEDGER_NONNUM_RE.finditer(raw)
+            if not _token_is_struck(raw, match.start(), match.end())
+        ]
+        any_token = bool(list(_LEDGER_NUM_RE.finditer(raw)) or list(_LEDGER_NONNUM_RE.finditer(raw)))
+        exempt_valid = False
+        if "[SIN-PROPAGACION" in raw:
+            exempt_match = _LEDGER_EXEMPT_RE.search(raw)
+            if exempt_match and exempt_match.group(1).strip():
+                exempt_valid = True
+            else:
+                warnings.append(
+                    f"AVISO: línea {lineno} marcador [SIN-PROPAGACION] "
+                    "malformado o sin razón; id vuelve al dominio."
+                )
+        if numeric:
+            has_numeric = True
+            for match in numeric:
+                nid = int(match.group(1))
+                if nid not in per_id_literal:
+                    per_id_literal[nid] = match.group(0)
+                segment = _ledger_header_segment(raw, match.start())
+                per_id_statuses.setdefault(nid, []).append(
+                    _classify_ledger_status(segment)
+                )
+                per_id_exempt.setdefault(nid, []).append(exempt_valid)
+            if nonnum:
+                tokens = ", ".join(match.group(0) for match in nonnum)
+                warnings.append(
+                    f"AVISO: línea {lineno} familia no numérica {tokens} "
+                    "fuera del dominio."
+                )
+        else:
+            if nonnum:
+                tokens = ", ".join(match.group(0) for match in nonnum)
+                warnings.append(
+                    f"AVISO: línea {lineno} familia no numérica {tokens} "
+                    "fuera del dominio."
+                )
+            elif any_token:
+                # Todos los tokens C5- de la línea estaban tachados: exclusión silenciosa.
+                continue
+            else:
+                warnings.append(
+                    f"AVISO: línea {lineno} contiene 'C5-' sin id parseable."
+                )
+    if not has_numeric:
+        if windows_sorted and not has_textual_numeric:
+            threshold_empty = min(item[1] for item in windows_sorted)
+            domain_empty = (
+                f"Dominio: C5-NNN >= {threshold_empty} (ventanas declaradas: "
+                + ", ".join(
+                    f"{doc} {win_a}–{win_b}"
+                    for doc, win_a, win_b in windows_sorted
+                )
+                + ")"
+            )
+            summary_empty = (
+                "Ledger C5: 0 gobernados, 0 sincronizados, "
+                f"0 faltantes, 0 exentos, {len(warnings)} avisos."
+            )
+            lines_empty = [
+                "LEDGER-C5 DESYNC: sección de ledger presente pero sin ids "
+                "numéricos en STATE.md (¿bullets borrados o movidos?)",
+                domain_empty,
+            ] + list(warnings) + [summary_empty]
+            return LedgerSyncReport(
+                active=True,
+                failed=True,
+                governed=[],
+                threshold=threshold_empty,
+                windows=windows_sorted,
+                warnings=list(warnings),
+                missing_ids=[],
+                exempt=[],
+                lines=lines_empty,
+            )
+        lines = list(warnings) + ["Ledger C5: no detectado (gate inactivo)"]
+        return LedgerSyncReport(
+            active=False,
+            failed=False,
+            governed=[],
+            threshold=None,
+            windows=[],
+            warnings=list(warnings),
+            missing_ids=[],
+            exempt=[],
+            lines=lines,
+        )
+    windows = _parse_ledger_windows(
+        doc_text, "DOCUMENTO_MAESTRO.md"
+    ) + _parse_ledger_windows(roadmap_text, "ROADMAP.md")
+    windows_sorted = sorted(windows, key=lambda item: (item[0], item[1], item[2]))
+    if not windows_sorted:
+        exempt_ids = sorted(
+            nid for nid, flags in per_id_exempt.items() if all(flags)
+        )
+        candidates = sorted(
+            nid
+            for nid in per_id_statuses
+            if nid not in set(exempt_ids)
+            and _resolve_ledger_status(per_id_statuses[nid]) != "DESCARTADO"
+        )
+        summary = (
+            f"Ledger C5: {len(candidates)} gobernados, 0 sincronizados, "
+            f"{len(candidates)} faltantes, {len(exempt_ids)} exentos, "
+            f"{len(warnings)} avisos."
+        )
+        lines = [
+            "LEDGER-C5 WINDOW-SUSPECT: no hay ventana declarada en "
+            "DOCUMENTO_MAESTRO.md ni ROADMAP.md; corrige el encabezado."
+        ] + list(warnings) + [summary]
+        return LedgerSyncReport(
+            active=True,
+            failed=True,
+            governed=candidates,
+            threshold=None,
+            windows=[],
+            warnings=list(warnings),
+            missing_ids=candidates,
+            exempt=exempt_ids,
+            lines=lines,
+        )
+    # H-2: umbral = menor A; con R7 ya no es vía de evasión (presencia exige sección c5).
+    threshold = min(item[1] for item in windows_sorted)
+    governed: list[int] = []
+    exempt: list[int] = []
+    for nid in sorted(per_id_statuses):
+        if all(per_id_exempt[nid]):
+            exempt.append(nid)
+            continue
+        status = _resolve_ledger_status(per_id_statuses[nid])
+        if status == "DESCARTADO":
+            continue
+        if nid < threshold:
+            continue
+        governed.append(nid)
+    suspect_windows: list[tuple[str, int, int]] = []
+    for doc_label, win_a, win_b in windows_sorted:
+        if win_a > win_b or win_a < 200:
+            suspect_windows.append((doc_label, win_a, win_b))
+    domain_too_large = len(governed) > 80
+    if suspect_windows or domain_too_large:
+        if suspect_windows:
+            details = []
+            for doc_label, win_a, win_b in suspect_windows:
+                if win_a > win_b:
+                    details.append(
+                        f"ventana {doc_label} {win_a}–{win_b} con A > B"
+                    )
+                else:
+                    details.append(
+                        f"ventana {doc_label} {win_a}–{win_b} con A < 200"
+                    )
+            suspect_line = (
+                f"LEDGER-C5 WINDOW-SUSPECT: {'; '.join(details)}; "
+                "corrige el encabezado."
+            )
+        else:
+            responsible = next(
+                (item for item in windows_sorted if item[1] == threshold),
+                windows_sorted[0],
+            )
+            suspect_line = (
+                f"LEDGER-C5 WINDOW-SUSPECT: dominio con {len(governed)} ids "
+                f"supera 80 desde ventana {responsible[0]} "
+                f"{responsible[1]}–{responsible[2]}; corrige el encabezado."
+            )
+        domain_line = (
+            f"Dominio: C5-NNN >= {threshold} (ventanas declaradas: "
+            + ", ".join(
+                f"{doc} {win_a}–{win_b}" for doc, win_a, win_b in windows_sorted
+            )
+            + ")"
+        )
+        summary = (
+            f"Ledger C5: {len(governed)} gobernados, 0 sincronizados, "
+            f"{len(governed)} faltantes, {len(exempt)} exentos, "
+            f"{len(warnings)} avisos."
+        )
+        lines = [suspect_line, domain_line] + list(warnings) + [summary]
+        return LedgerSyncReport(
+            active=True,
+            failed=True,
+            governed=governed,
+            threshold=threshold,
+            windows=windows_sorted,
+            warnings=list(warnings),
+            missing_ids=list(governed),
+            exempt=exempt,
+            lines=lines,
+        )
+    maestro_c5, maestro_proximos = _maestro_bullet_statuses(doc_text)
+    roadmap_c5, roadmap_proximos = _roadmap_bullet_statuses(roadmap_text)
+    failing: list[tuple[int, str]] = []
+    for nid in governed:
+        cid = per_id_literal.get(nid, f"C5-{nid}")
+        state_status = _resolve_ledger_status(per_id_statuses[nid])
+        if state_status == "CERRADO":
+            maestro_list = list(maestro_c5.get(nid, [])) + list(
+                maestro_proximos.get(nid, [])
+            )
+        else:
+            maestro_list = list(maestro_c5.get(nid, []))
+        maestro_status = (
+            _resolve_ledger_status(maestro_list) if maestro_list else "DESCONOCIDO"
+        )
+        if state_status == "CERRADO":
+            maestro_present = nid in maestro_c5 or nid in maestro_proximos
+        else:
+            maestro_present = nid in maestro_c5
+        roadmap_present = nid in roadmap_c5
+        # Asimetría deliberada CERRADO: D1 tolera c5/Próximos; D2 exento pero su presencia exige c5 (se fijará en rúbrica v2).
+        missing: list[str] = []
+        if not maestro_present:
+            missing.append("DOCUMENTO_MAESTRO.md")
+        if state_status not in ("CERRADO", "DESCARTADO") and not roadmap_present:
+            missing.append("ROADMAP.md")
+        conflict = (
+            state_status != "DESCONOCIDO"
+            and maestro_status != "DESCONOCIDO"
+            and state_status != maestro_status
+        )
+        if maestro_present and (
+            (state_status != "DESCONOCIDO") != (maestro_status != "DESCONOCIDO")
+        ):
+            if state_status != "DESCONOCIDO":
+                warnings.append(
+                    f"AVISO: {cid} solo STATE declara estado ({state_status}); "
+                    "DOCUMENTO_MAESTRO.md DESCONOCIDO."
+                )
+            else:
+                warnings.append(
+                    f"AVISO: {cid} solo DOCUMENTO_MAESTRO.md declara estado "
+                    f"({maestro_status}); STATE DESCONOCIDO."
+                )
+        if missing or conflict:
+            if missing and conflict:
+                docs_str = " y ".join(missing)
+                line = (
+                    f"  {cid}: falta en {docs_str}; estado "
+                    f"STATE={state_status} difiere de "
+                    f"DOCUMENTO_MAESTRO.md={maestro_status} (estado {state_status})"
+                )
+            elif missing:
+                docs_str = " y ".join(missing)
+                line = f"  {cid}: falta en {docs_str} (estado {state_status})"
+            else:
+                line = (
+                    f"  {cid}: estado STATE={state_status} difiere de "
+                    f"DOCUMENTO_MAESTRO.md={maestro_status} (estado {state_status})"
+                )
+            failing.append((nid, line))
+    domain_line = (
+        f"Dominio: C5-NNN >= {threshold} (ventanas declaradas: "
+        + ", ".join(
+            f"{doc} {win_a}–{win_b}" for doc, win_a, win_b in windows_sorted
+        )
+        + ")"
+    )
+    if failing:
+        header = (
+            f"LEDGER-C5 DESYNC: {len(failing)} colateral(es) del ledger de "
+            "STATE.md sin propagar."
+        )
+        remediation = (
+            "Remediación: añade el bullet en la sección de colaterales del "
+            "Maestro y del ROADMAP (sección ### C5 nuevos). No renumera hitos "
+            "ni reescribas el ledger."
+        )
+        summary = (
+            f"Ledger C5: {len(governed)} gobernados, "
+            f"{len(governed) - len(failing)} sincronizados, {len(failing)} "
+            f"faltantes, {len(exempt)} exentos, {len(warnings)} avisos."
+        )
+        lines = (
+            [header]
+            + [line for _, line in sorted(failing)]
+            + [domain_line, remediation]
+            + list(warnings)
+            + [summary]
+        )
+        return LedgerSyncReport(
+            active=True,
+            failed=True,
+            governed=governed,
+            threshold=threshold,
+            windows=windows_sorted,
+            warnings=list(warnings),
+            missing_ids=sorted(nid for nid, _ in failing),
+            exempt=exempt,
+            lines=lines,
+        )
+    summary = (
+        f"Ledger C5: {len(governed)} gobernados, {len(governed)} sincronizados, "
+        f"0 faltantes, {len(exempt)} exentos, {len(warnings)} avisos."
+    )
+    lines = [domain_line] + list(warnings) + [summary]
+    return LedgerSyncReport(
+        active=True,
+        failed=False,
+        governed=governed,
+        threshold=threshold,
+        windows=windows_sorted,
+        warnings=list(warnings),
+        missing_ids=[],
+        exempt=exempt,
+        lines=lines,
+    )
+
+
 def parse_denominator(text: str) -> tuple[int, int, int]:
     match = DENOMINATOR_RE.match(text.strip())
     if not match:
@@ -448,11 +995,34 @@ def _denominator_parts(text: str | None) -> tuple[int, int, int] | None:
     return parse_denominator(text)
 
 
-def _certification_text(denominator: str | None, score: str, c5: str | None = None) -> str:
+def _eval_counts_text(total: int, passed: int | None, skipped: int) -> str:
+    """Fragmento de conteo para certificaciones.
+
+    Con ``skipped == 0`` devuelve exactamente el texto histórico
+    ``N/N PASSED``. Con skip marcado nunca afirma ``N/N PASSED`` ni
+    ``0 skipped``; exige ``passed`` explícito (Zero-Silent-Failures).
+    """
+    if not skipped:
+        return f"{total}/{total} PASSED"
+    if passed is None:
+        raise F5Error("Renderizado con skipped > 0 exige passed explícito.")
+    return (
+        f"{passed}/{total} PASSED, 0 failed, {skipped} skipped ({SKIP_MARKER})"
+    )
+
+
+def _certification_text(
+    denominator: str | None,
+    score: str,
+    c5: str | None = None,
+    *,
+    passed: int | None = None,
+    skipped: int = 0,
+) -> str:
     if denominator:
         total, _, _ = parse_denominator(denominator)
         return (
-            f"Certificación: {total}/{total} PASSED "
+            f"Certificación: {_eval_counts_text(total, passed, skipped)} "
             f"(denominador M4-003: {denominator}); Score {score}"
         )
     marker = c5 or "C5 pendiente"
@@ -476,13 +1046,19 @@ def render_milestone(
     score: str,
     c4_status: str,
     c5: str | None = None,
+    passed: int | None = None,
+    skipped: int = 0,
 ) -> str:
     parts = []
     if components:
         parts.append(f"Implementación: {components}")
     if evidence:
         parts.append(f"Evidencia: {evidence}")
-    parts.append(_certification_text(denominator, score, c5))
+    parts.append(
+        _certification_text(
+            denominator, score, c5, passed=passed, skipped=skipped
+        )
+    )
     parts.append(c4_status)
     return (
         f"{number}. **{ticket} ({version}): {title}** ["
@@ -500,11 +1076,14 @@ def render_matrix_row(
     denominator: str | None,
     score: str,
     c5: str | None = None,
+    passed: int | None = None,
+    skipped: int = 0,
 ) -> str:
     if denominator:
         total, _, _ = parse_denominator(denominator)
         certification = (
-            f"**Denominador REAL: {denominator}; {total}/{total} PASSED; "
+            f"**Denominador REAL: {denominator}; "
+            f"{_eval_counts_text(total, passed, skipped)}; "
             f"Score {score}.**"
         )
     else:
@@ -519,11 +1098,27 @@ def render_matrix_row(
     )
 
 
-def _replace_coherence(line: str, denominator: str, score: str) -> str:
+def _replace_coherence(
+    line: str,
+    denominator: str,
+    score: str,
+    *,
+    passed: int | None = None,
+    skipped: int = 0,
+) -> str:
     total, tests, scripts = parse_denominator(denominator)
+    if skipped:
+        if passed is None:
+            raise F5Error("Renderizado con skipped > 0 exige passed explícito.")
+        counts = (
+            f"{passed}/{total} items puntuables PASSED, 0 failed, "
+            f"{skipped} skipped ({SKIP_MARKER})"
+        )
+    else:
+        counts = f"{total}/{total} items puntuables PASSED, 0 failed, 0 skipped"
     replacement = (
         f"Coherence Score:  {score} (Certificado vía GSD Framework — "
-        f"{total}/{total} items puntuables PASSED, 0 failed, 0 skipped; "
+        f"{counts}; "
         f"perímetro canónico: repo completo = {total} items recolectados = "
         f"{tests} tests/ + {scripts} scripts/)"
     )
@@ -533,7 +1128,9 @@ def _replace_coherence(line: str, denominator: str, score: str) -> str:
     return new_line
 
 
-def _update_m4_canonical(lines: list[str], version: str, denominator: str) -> None:
+def _update_m4_canonical(
+    lines: list[str], version: str, denominator: str, *, skipped: int = 0
+) -> None:
     """Keep the M4-003 canonical figures aligned with the certified eval."""
     total, tests, scripts = parse_denominator(denominator)
     canonical = (
@@ -556,6 +1153,11 @@ def _update_m4_canonical(lines: list[str], version: str, denominator: str) -> No
             line = re.sub(
                 r"\b\d+ items puntuables\b", f"{total} items puntuables", line
             )
+            if skipped:
+                # La cifra canónica no puede seguir afirmando "0 skipped".
+                line = line.replace(
+                    "0 skipped", f"{skipped} skipped ({SKIP_MARKER})", 1
+                )
             lines[index] = line
             return
     raise F5Error(
@@ -581,16 +1183,23 @@ def _state_current_block(
     denominator: str,
     score: str,
     c4_status: str,
+    passed: int | None = None,
+    skipped: int = 0,
 ) -> list[str]:
     total, _, _ = parse_denominator(denominator)
+    verification = (
+        f"{total}/{total}"
+        if not skipped
+        else f"{passed}/{total} PASSED, {skipped} skipped ({SKIP_MARKER})"
+    )
     return [
         "### Current Position",
         f"**Phase:** {ticket} ({version}) — {title}.",
         f"- **Evidencia:** {evidence}",
         f"- **Componentes:** {components}",
         (
-            f"- **Certificación:** {total}/{total} PASSED "
-            f"(denominador M4-003: {denominator}); Score {score}; {c4_status}"
+            f"- **{_certification_text(denominator, score, passed=passed, skipped=skipped)}; "
+            f"{c4_status}"
         ),
         f"**Status:** CERTIFICADO — F5 COMPLETADO ({version}):",
         (
@@ -600,7 +1209,7 @@ def _state_current_block(
         f"  - **STATE.md / ROADMAP.md:** sincronizados a {version}.",
         (
             "  - **Verificación:** `npx agent-cli eval` → "
-            f"{total}/{total}, Score {score}."
+            f"{verification}, Score {score}."
         ),
     ]
 
@@ -613,6 +1222,8 @@ def _update_state_header(
     denominator: str,
     score: str,
     version_index: int,
+    passed: int | None = None,
+    skipped: int = 0,
 ) -> None:
     line = lines[version_index]
     line, count = STATE_VERSION_RE.subn(rf"\g<1>{version}", line, count=1)
@@ -623,7 +1234,9 @@ def _update_state_header(
     )
     if count == 0:
         raise F5Error("No se pudo actualizar el campo 'Hito:' en STATE.md.")
-    lines[version_index] = _replace_coherence(line, denominator, score)
+    lines[version_index] = _replace_coherence(
+        line, denominator, score, passed=passed, skipped=skipped
+    )
 
 
 def _update_footer(lines: list[str], text: str) -> None:
@@ -690,8 +1303,16 @@ def apply_reconcile(
     state_lines = list(state.lines)
     doc_lines = list(doc.lines)
     if metrics and denominator:
-        doc_lines[0] = _replace_coherence(doc_lines[0], denominator, metrics.score)
-        _update_m4_canonical(doc_lines, target_version, denominator)
+        doc_lines[0] = _replace_coherence(
+            doc_lines[0],
+            denominator,
+            metrics.score,
+            passed=metrics.passed,
+            skipped=metrics.skipped,
+        )
+        _update_m4_canonical(
+            doc_lines, target_version, denominator, skipped=metrics.skipped
+        )
         _update_state_header(
             state_lines,
             version=target_version,
@@ -699,6 +1320,8 @@ def apply_reconcile(
             denominator=denominator,
             score=metrics.score,
             version_index=state.version_index,
+            passed=metrics.passed,
+            skipped=metrics.skipped,
         )
     else:
         line = state_lines[state.version_index]
@@ -831,6 +1454,9 @@ def apply_certify(
     state = parse_state(state_text)
     roadmap = parse_roadmap(roadmap_text)
     validate_versions(doc, state, roadmap)
+    ledger_report = validate_ledger_sync(doc_text, state_text, roadmap_text)
+    if ledger_report.failed:
+        raise LedgerDesyncError("\n".join(ledger_report.lines))
 
     if commit.ticket in doc.tickets:
         raise AlreadyDocumented(
@@ -838,19 +1464,7 @@ def apply_certify(
             f"{next((m.number for m in doc.milestones if m.ticket == commit.ticket), '?')}."
         )
 
-    total, _, _ = parse_denominator(denominator)
-    if metrics.passed != total:
-        raise DenominatorError(
-            f"El eval reporta {metrics.passed} passed, pero el denominador es {total}."
-        )
-    if metrics.failed or metrics.skipped:
-        raise DenominatorError(
-            f"Certificación no limpia: failed={metrics.failed}, skipped={metrics.skipped}."
-        )
-    if metrics.score != "1.000":
-        raise DenominatorError(
-            f"Coherence Score {metrics.score} < 1.000; no se certifica."
-        )
+    _check_eval_policy(metrics, denominator, DenominatorError)
 
     previous_version = doc.header_version
     version = next_patch(previous_version)
@@ -870,6 +1484,8 @@ def apply_certify(
         denominator=denominator,
         score=metrics.score,
         c4_status=c4,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
     matrix_row = render_matrix_row(
         ticket=commit.ticket,
@@ -878,6 +1494,8 @@ def apply_certify(
         description=commit.title,
         denominator=denominator,
         score=metrics.score,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
 
     # Matrix first: inserting the milestone above the table would shift its anchors.
@@ -891,8 +1509,14 @@ def apply_certify(
     # touch historical milestones, PUSH evidence, or any other line.
     header = doc_lines[0]
     doc_lines[0] = _replace_header_version_spans(header, previous_version, version)
-    doc_lines[0] = _replace_coherence(doc_lines[0], denominator, metrics.score)
-    _update_m4_canonical(doc_lines, version, denominator)
+    doc_lines[0] = _replace_coherence(
+        doc_lines[0],
+        denominator,
+        metrics.score,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
+    )
+    _update_m4_canonical(doc_lines, version, denominator, skipped=metrics.skipped)
 
     state_lines = list(state.lines)
     previous_phase = (
@@ -908,6 +1532,8 @@ def apply_certify(
         denominator=denominator,
         score=metrics.score,
         version_index=state.version_index,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
 
     old_current = ""
@@ -932,6 +1558,8 @@ def apply_certify(
         denominator=denominator,
         score=metrics.score,
         c4_status=c4,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
     cp = state.current_position_index
     state_lines[cp] = f"### Posición anterior ({previous_ticket})"
@@ -945,7 +1573,8 @@ def apply_certify(
     roadmap_bullet = (
         f"- [x] **{commit.ticket} ({version}): {commit.title}** "
         f"[{commit.evidence}; componentes: {commit.components}. "
-        f"{_certification_text(denominator, metrics.score)}; {c4}]"
+        f"{_certification_text(denominator, metrics.score, passed=metrics.passed, skipped=metrics.skipped)}; "
+        f"{c4}]"
     )
     roadmap_lines.insert(roadmap.tasks_heading + 1, roadmap_bullet)
     _update_footer(
@@ -1138,8 +1767,16 @@ def apply_backfill(
         current_header = format_version(parse_version(doc_lines[0]))
         if current_header != target_version:
             doc_lines[0] = doc_lines[0].replace(current_header, target_version)
-        doc_lines[0] = _replace_coherence(doc_lines[0], denominator, metrics.score)
-        _update_m4_canonical(doc_lines, target_version, denominator)
+        doc_lines[0] = _replace_coherence(
+            doc_lines[0],
+            denominator,
+            metrics.score,
+            passed=metrics.passed,
+            skipped=metrics.skipped,
+        )
+        _update_m4_canonical(
+            doc_lines, target_version, denominator, skipped=metrics.skipped
+        )
 
     state_lines = list(state.lines)
     if metrics and denominator:
@@ -1150,6 +1787,8 @@ def apply_backfill(
             denominator=denominator,
             score=metrics.score,
             version_index=state.version_index,
+            passed=metrics.passed,
+            skipped=metrics.skipped,
         )
     else:
         state_lines[state.version_index] = STATE_VERSION_RE.sub(
@@ -1284,13 +1923,14 @@ def _render_roadmap_bullet(
     denominator: str,
     score: str,
     c4_status: str,
+    passed: int | None = None,
+    skipped: int = 0,
 ) -> str:
-    total, _, _ = parse_denominator(denominator)
     return (
         f"- [x] **{ticket} ({version}): {title}** "
         f"[{evidence}; componentes: {components}. "
-        f"Certificación: {total}/{total} PASSED "
-        f"(denominador M4-003: {denominator}); Score {score}; {c4_status}]"
+        f"{_certification_text(denominator, score, passed=passed, skipped=skipped)}; "
+        f"{c4_status}]"
     )
 
 
@@ -1369,15 +2009,16 @@ def _expected_state_lines(
     denominator: str,
     score: str,
     c4_status: str,
+    passed: int | None = None,
+    skipped: int = 0,
 ) -> list[str]:
-    total, _, _ = parse_denominator(denominator)
     return [
         f"**Phase:** {ticket} ({version}) — {title}.",
         f"- **Evidencia:** {evidence}",
         f"- **Componentes:** {components}",
         (
-            f"- **Certificación:** {total}/{total} PASSED "
-            f"(denominador M4-003: {denominator}); Score {score}; {c4_status}"
+            f"- **{_certification_text(denominator, score, passed=passed, skipped=skipped)}; "
+            f"{c4_status}"
         ),
     ]
 
@@ -1394,6 +2035,8 @@ def _classify_milestone_artifacts(
     score: str,
     c4_status: str,
     next_text: str = "",
+    passed: int | None = None,
+    skipped: int = 0,
 ) -> dict[str, bool]:
     """Detecta qué artefactos del hito existen. No ejecuta eval."""
     doc = parse_doc(_read(paths.doc))
@@ -1410,6 +2053,8 @@ def _classify_milestone_artifacts(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
+        passed=passed,
+        skipped=skipped,
     )
     # El número puede diferir si el hito ya existe; se compara por contenido
     # salvo el prefijo numérico.
@@ -1421,6 +2066,8 @@ def _classify_milestone_artifacts(
         description=title,
         denominator=denominator,
         score=score,
+        passed=passed,
+        skipped=skipped,
     )
     expected_roadmap = _render_roadmap_bullet(
         ticket=ticket,
@@ -1431,6 +2078,8 @@ def _classify_milestone_artifacts(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
+        passed=passed,
+        skipped=skipped,
     )
     expected_state = _expected_state_lines(
         ticket=ticket,
@@ -1441,6 +2090,8 @@ def _classify_milestone_artifacts(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
+        passed=passed,
+        skipped=skipped,
     )
 
     milestone_lines = [m.line for m in doc.milestones if m.ticket == ticket]
@@ -1635,6 +2286,8 @@ def _verify_append_only(
     allowed_doc_indices: set[int] | None = None,
     allowed_state_indices: set[int] | None = None,
     expected_new_roadmap: str,
+    passed: int | None = None,
+    skipped: int = 0,
 ) -> None:
     """Fail-closed: solo se permite lo append-only declarado."""
     old_doc_model = parse_doc(_join_lines(old_doc))
@@ -1712,7 +2365,14 @@ def _verify_append_only(
         raise F5Error("Postcheck: cambió el span 'Versión:' del header.")
     if _header_estado(old_header) != _header_estado(new_header):
         raise F5Error("Postcheck: cambió la evidencia 'Estado: ... PUSH'.")
-    if f"{total}/{total} items puntuables" not in new_header:
+    if skipped:
+        expected_coherence = (
+            f"{passed}/{total} items puntuables PASSED, 0 failed, "
+            f"{skipped} skipped ({SKIP_MARKER})"
+        )
+    else:
+        expected_coherence = f"{total}/{total} items puntuables"
+    if expected_coherence not in new_header:
         raise F5Error("Postcheck: Coherence no refleja el denominador.")
     if not any(
         line.startswith("Cifras canónicas (M4-003")
@@ -1809,6 +2469,8 @@ def apply_append_milestone(
         score=score,
         c4_status=c4_status,
         next_text=next_text,
+        passed=metrics.passed if metrics else None,
+        skipped=metrics.skipped if metrics else 0,
     )
     if _all_artifacts_present(present):
         return AppendMilestoneResult(
@@ -1854,6 +2516,8 @@ def apply_append_milestone(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
     matrix_row = render_matrix_row(
         ticket=ticket,
@@ -1862,6 +2526,8 @@ def apply_append_milestone(
         description=title,
         denominator=denominator,
         score=score,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
     roadmap_bullet = _render_roadmap_bullet(
         ticket=ticket,
@@ -1872,6 +2538,8 @@ def apply_append_milestone(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
 
     doc_lines = list(doc.lines)
@@ -1882,8 +2550,14 @@ def apply_append_milestone(
         raise F5Error("No se pudo actualizar el rango de la Matriz Histórica.")
     doc_lines[doc.matrix_insert:doc.matrix_insert] = [matrix_row]
     doc_lines[doc.milestone_insert:doc.milestone_insert] = [milestone]
-    doc_lines[0] = _replace_coherence(doc_lines[0], denominator, score)
-    _update_m4_canonical(doc_lines, version, denominator)
+    doc_lines[0] = _replace_coherence(
+        doc_lines[0],
+        denominator,
+        score,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
+    )
+    _update_m4_canonical(doc_lines, version, denominator, skipped=metrics.skipped)
 
     state_lines = list(state.lines)
     _update_state_header(
@@ -1893,6 +2567,8 @@ def apply_append_milestone(
         denominator=denominator,
         score=score,
         version_index=state.version_index,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
     old_current = ""
     if state.current_index is not None:
@@ -1913,6 +2589,8 @@ def apply_append_milestone(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
     cp = state.current_position_index
     previous_phase = state_lines[state.phase_index] if state.phase_index is not None else "**Phase:** BOT-BUILD-ANTERIOR"
@@ -1943,6 +2621,8 @@ def apply_append_milestone(
         next_text=next_text,
         denominator=denominator,
         expected_new_roadmap=roadmap_bullet,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
 
     changes = {
@@ -1969,6 +2649,8 @@ def apply_append_milestone(
                 next_text=next_text,
                 denominator=denominator,
                 expected_new_roadmap=roadmap_bullet,
+                passed=metrics.passed,
+                skipped=metrics.skipped,
             )
 
         _transactional_write(
@@ -2043,6 +2725,8 @@ def apply_reconcile_hito(
         score=score,
         c4_status=c4_status,
         next_text=next_text,
+        passed=metrics.passed if metrics else None,
+        skipped=metrics.skipped if metrics else 0,
     )
     if _all_artifacts_present(present) and not repaired_indices:
         return AppendMilestoneResult(
@@ -2091,6 +2775,8 @@ def apply_reconcile_hito(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
     matrix_row = render_matrix_row(
         ticket=ticket,
@@ -2099,6 +2785,8 @@ def apply_reconcile_hito(
         description=title,
         denominator=denominator,
         score=score,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
     roadmap_bullet = _render_roadmap_bullet(
         ticket=ticket,
@@ -2109,6 +2797,8 @@ def apply_reconcile_hito(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
 
     doc_lines = list(repaired_doc_lines)
@@ -2122,8 +2812,14 @@ def apply_reconcile_hito(
         doc_lines[doc.matrix_insert:doc.matrix_insert] = [matrix_row]
     if not present["milestone"]:
         doc_lines[doc.milestone_insert:doc.milestone_insert] = [milestone]
-    doc_lines[0] = _replace_coherence(doc_lines[0], denominator, score)
-    _update_m4_canonical(doc_lines, version, denominator)
+    doc_lines[0] = _replace_coherence(
+        doc_lines[0],
+        denominator,
+        score,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
+    )
+    _update_m4_canonical(doc_lines, version, denominator, skipped=metrics.skipped)
 
     state_lines = list(state.lines)
     _update_state_header(
@@ -2133,6 +2829,8 @@ def apply_reconcile_hito(
         denominator=denominator,
         score=score,
         version_index=state.version_index,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
     if not present["state"]:
         old_current = ""
@@ -2154,6 +2852,8 @@ def apply_reconcile_hito(
             denominator=denominator,
             score=score,
             c4_status=c4_status,
+            passed=metrics.passed,
+            skipped=metrics.skipped,
         )
         cp = state.current_position_index
         previous_phase = (
@@ -2191,6 +2891,8 @@ def apply_reconcile_hito(
         next_text=next_text,
         denominator=denominator,
         expected_new_roadmap=roadmap_bullet,
+        passed=metrics.passed,
+        skipped=metrics.skipped,
     )
 
     changes = {
@@ -2215,6 +2917,8 @@ def apply_reconcile_hito(
                 next_text=next_text,
                 denominator=denominator,
                 expected_new_roadmap=roadmap_bullet,
+                passed=metrics.passed,
+                skipped=metrics.skipped,
             )
 
         _transactional_write(
@@ -2628,13 +3332,26 @@ def collect_denominator_for_commit(
 # ---------------------------------------------------------------------------
 
 
+def _is_marked_skip_reason(reason: str) -> bool:
+    """Marca explícita SOLO como prefijo exacto de la razón del skip.
+
+    Case-sensitive. `integration-sin-credenciales-extra`, `no-integration-...`
+    o la marca al final de la razón NO cuentan.
+    """
+    reason = reason.strip()
+    if not reason.startswith(SKIP_MARKER):
+        return False
+    rest = reason[len(SKIP_MARKER):]
+    return rest == "" or rest[0] in {" ", ":"}
+
+
 def parse_eval_metrics(text: str) -> EvalMetrics:
     """Extrae métricas de eval de un texto crudo (puro, sin I/O).
 
     Acepta el reporte de `npx agent-cli eval` (`Tests passed : N`,
     `Tests failed`, `Score :`) y la salida cruda de pytest (`N passed`,
-    `M failed`, `K skipped`, `x.yyy`). Quita códigos ANSI. Fail-closed:
-    si no hay `passed` ni `score`, `F5Error`.
+    `M failed`, `K skipped`, `x.yyy`, resumen `SKIPPED [N] ...: razón`).
+    Quita códigos ANSI. Fail-closed: si no hay `passed` ni `score`, `F5Error`.
     """
     text = ANSI_RE.sub("", text)
 
@@ -2651,6 +3368,20 @@ def parse_eval_metrics(text: str) -> EvalMetrics:
     if failed is None:
         failed = _first(r"(\d+)\s+failed", 0)
     skipped = _first(r"(\d+)\s+skipped", 0)
+    # [BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001] Evidencia de la razón de cada skip
+    # desde el resumen `SKIPPED [N] path:line: razón` (pytest -rs). El conteo
+    # agregado `skipped` sigue siendo el del resumen de pytest.
+    skipped_marked = 0
+    skipped_unmarked = 0
+    for line in text.splitlines():
+        summary = SKIPPED_SUMMARY_RE.match(line.strip())
+        if summary is None:
+            continue
+        count = int(summary.group(1) or 1)
+        if _is_marked_skip_reason(summary.group(3)):
+            skipped_marked += count
+        else:
+            skipped_unmarked += count
     # [BOT-BUILD-C5-196-HARDENING H1] exigir etiqueta `Score` (`Score\s*:?`) y,
     # si no hay etiqueta, anclar el fallback a una línea propia con solo `x.yyy`.
     # No aceptar un `1.000s`/`0.999` suelto dentro de otro texto (e.g. duración).
@@ -2664,6 +3395,8 @@ def parse_eval_metrics(text: str) -> EvalMetrics:
         failed=int(failed or 0),
         skipped=int(skipped or 0),
         score=score_match.group(1),
+        skipped_marked=skipped_marked,
+        skipped_unmarked=skipped_unmarked,
     )
 
 
@@ -2822,18 +3555,65 @@ def obtain_eval_metrics(
     return metrics
 
 
-def validate_eval(metrics: EvalMetrics, denominator: str) -> None:
+def _check_eval_policy(
+    metrics: EvalMetrics,
+    denominator: str,
+    error_cls: type[F5Error] = F5Error,
+) -> None:
+    """Política única de certificación (fail-closed), compartida por F5.
+
+    Invariantes:
+    1. `failed > 0` → rechazo siempre.
+    2. `score != "1.000"` → rechazo siempre.
+    3. `skipped == 0` → sin líneas SKIPPED y `passed == total`.
+    4. `skipped > 0` → todo skip con marca explícita, evidencia presente y
+       `passed + skipped == total` (el denominador incluye los omitidos).
+    """
     total, _, _ = parse_denominator(denominator)
-    if metrics.failed or metrics.skipped:
-        raise F5Error(
-            f"Certificación no limpia: failed={metrics.failed}, skipped={metrics.skipped}."
-        )
-    if metrics.passed != total:
-        raise F5Error(
-            f"El eval reporta {metrics.passed} passed, pero el denominador es {total}."
-        )
+    if metrics.failed:
+        raise error_cls(f"Certificación no limpia: failed={metrics.failed}.")
     if metrics.score != "1.000":
-        raise F5Error(f"Coherence Score {metrics.score} < 1.000.")
+        raise error_cls(
+            f"Coherence Score {metrics.score} != 1.000; no se certifica."
+        )
+    if metrics.skipped == 0:
+        if metrics.skipped_marked or metrics.skipped_unmarked:
+            raise error_cls(
+                "Certificación inconsistente: el log reporta 0 skipped, pero hay "
+                f"líneas SKIPPED (marcadas={metrics.skipped_marked}, "
+                f"no marcadas={metrics.skipped_unmarked})."
+            )
+        if metrics.passed != total:
+            raise error_cls(
+                f"El eval reporta {metrics.passed} passed, pero el denominador es {total}."
+            )
+        return
+    if metrics.skipped_unmarked:
+        raise error_cls(
+            f"Skip sin marca explícita: {metrics.skipped_unmarked} de "
+            f"{metrics.skipped} omitidos no llevan '{SKIP_MARKER}' al inicio de la razón."
+        )
+    if metrics.skipped_marked + metrics.skipped_unmarked == 0:
+        raise error_cls(
+            f"{metrics.skipped} skipped sin evidencia de razón en el log: no se "
+            "puede certificar. Ejecuta el eval con '-rs' "
+            "(`npx agent-cli eval`) para emitir las razones."
+        )
+    if metrics.skipped_marked != metrics.skipped:
+        raise error_cls(
+            "Conteo de skips inconsistente: "
+            f"resumen={metrics.skipped}, marcados={metrics.skipped_marked}, "
+            f"no marcados={metrics.skipped_unmarked}."
+        )
+    if metrics.passed + metrics.skipped != total:
+        raise error_cls(
+            f"El eval reporta {metrics.passed} passed + {metrics.skipped} skipped, "
+            f"pero el denominador es {total}."
+        )
+
+
+def validate_eval(metrics: EvalMetrics, denominator: str) -> None:
+    _check_eval_policy(metrics, denominator, F5Error)
 
 
 # ---------------------------------------------------------------------------
@@ -2898,9 +3678,12 @@ def collect_backfill_denominators(root: Path, manifest_path: Path) -> dict[str, 
 def cmd_check(args: argparse.Namespace) -> int:
     paths = RepoPaths.from_root(Path(args.root), manifest=Path(args.manifest))
     recover_pending_transaction(paths.root / TRANSACTION_JOURNAL_REL)
-    doc = parse_doc(_read(paths.doc))
-    state = parse_state(_read(paths.state))
-    roadmap = parse_roadmap(_read(paths.roadmap))
+    doc_text = _read(paths.doc)
+    state_text = _read(paths.state)
+    roadmap_text = _read(paths.roadmap)
+    doc = parse_doc(doc_text)
+    state = parse_state(state_text)
+    roadmap = parse_roadmap(roadmap_text)
     print(f"Documento Maestro: {doc.header_version}, último hito {doc.last_hito}")
     if doc.missing_numbers or doc.duplicated_numbers:
         print(
@@ -2914,6 +3697,11 @@ def cmd_check(args: argparse.Namespace) -> int:
         print("Versiones sincronizadas: OK")
     except DesyncError as exc:
         print(f"DESYNC: {exc}")
+        return 2
+    ledger_report = validate_ledger_sync(doc_text, state_text, roadmap_text)
+    for line in ledger_report.lines:
+        print(line)
+    if ledger_report.failed:
         return 2
     if paths.manifest.exists():
         manifest = load_manifest(paths.manifest)
