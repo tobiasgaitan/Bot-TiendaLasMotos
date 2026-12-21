@@ -311,6 +311,14 @@ El bot escribe en `prospectos/{phone}` únicamente los campos de su contrato can
 **Mapping O5:** la tarea superior de ROADMAP usa el alias `BOT-BUILD-CREDENCIALES-DOCSYNC-003` para no incluir ids C5 en su texto; el id real es `BOT-BUILD-C5-260-271-DOCSYNC-003` (commit `186dd48`, bloque C6 de STATE/Maestro/ROADMAP). El alias es solo una etiqueta de la tarea superior; el id real es canónico en el ledger y en el commit. Interpretación ratificada: O5 se cumple con alias + mapping explícito; no exige el id literal en la tarea superior.
 **Graphify (C5-280):** ticket `BOT-PLAN-C5-280-GRAPHIFY-001` (LOW herramienta/infra, REGRESSION_ANALYSIS). Evidencia física: graphify 0.9.111 no parsea `.dsh/presets/tienda-agent-presets/cordis.patch.yml` (tracked; último cambio `ae47c2f50ad9707ca5d272bd51820589b9497f65`, 2026-12-14, ancestro de `186dd48` y `1a354b4`); el hook no versionado `.git/hooks/post-commit`: _rebuild_code devuelve True/False (no None); la inconsistencia está en el hook al reutilizar **_summary en el segundo emit: GRAPHIFY_REBUILD_FAILED sale con ok:true si _ok fue True. Output físico del hook **NO VERIFICADO** (no persistido; consta en transcript). Arreglo (a): patrón exacto en `.graphifyignore` (config, cero código; efecto en el grafo **NO VERIFICADO** hasta ejecución autorizada). Señal (b): queda ABIERTO, parked `BOT-PLAN-C5-280-SIGNAL-002` (HIGH, herramienta/infra): semántica `ok:false`/evento coherente + persistencia del output físico; requiere plan F2/F3/F4 separado; hook intacto. Aritmética del pin: 51 gobernados + 1 alta gobernada − 0 exclusiones = 52; protocolo C5-279 aplicado en el mismo commit (líneas 402/406 de `tests/test_f5_ledger_sync.py`).
 
+### C6 — IAM/ADC/docs/rules (2026-12-21)
+**Ticket:** BOT-DOCS-C6-IAM-001 (MEDIUM, DOC_SYNC). Solo documentación: sin bump de versión, sin hito nuevo, sin tag; `v10.78.41` / hito 86 intactos. Base `beta = 1f3c435`; `fix/bot-sec-docs-priv-impl-001` no se usa ni se mergea; sin push a `main` ni deploy de prod.
+**INCIDENTE (credenciales):** la clave `35023c6a…` de `bot-admin@` viajó en el zip fuente del `2026-05-10` y quedó expuesta 218 días; revocada el `2026-12-15T01:46:54Z` (`insertId=h7x8y3d6cxb`, `from-script/True`; C5-271). Los 145 zips con `gha-creds-*` son todos de `aaea7ffe…` (revocada el `2026-12-14T04:14:29Z`). Uso de la clave **NO VERIFICABLE** por Data Access logs apagados. Mitigación: guard `766f0de` (BOT-SEC-IGNORE-GUARD-001) y 8 patrones en `.gcloudignore`/`.dockerignore`. Conteo de zips y días de exposición **NO VERIFICADOS** en esta sesión (dato del ticket).
+**IAM:** plan `BOT-IAM-LEAST-PRIV-001`; SAs `bot-runtime-prod@` y `bot-runtime-beta@`; custom roles `botVertexInvoke`, `botFirestoreData`, `botAuditWriter`, `botStorageDocuments` (verificados con `gcloud iam roles describe`); `secretAccessor` acotado a 6 secretos (`FIREBASE_CREDENTIALS`, `OPENROUTER_API_KEY`, `QWEN_BASE_URL`, `QWEN_OMNI_API_KEY`, `QWEN_TURBO_API_KEY`, `WHATSAPP_TOKEN`; verificado por recurso); binding `botAuditWriter` al dataset `audit_logs` (verificado) y `botStorageDocuments` al bucket `tiendalasmotos-documents` (verificado); `serviceAccountUser` acotado para CI (`github-actions-deploy@`, `bot-deployer@`, `firebase-adminsdk-xsbbd@`; verificado); beta migrada y prod migrada (revisión `00495-qpg`, merge `9159204`); Audit Logs de Secret Manager y GCS habilitados.
+**ADC:** commit `1f3c435` (Fase 4); beta rev `00573-x9h`; prod rev `00495-qpg` (merge `9159204`, 100 % tráfico, SA `bot-runtime-prod@`); cero lecturas de `FIREBASE_CREDENTIALS` por `bot-runtime-prod@` tras el deploy (Data Access); soak prod 72 h hasta `2026-12-24T15:22Z` (`aut_29932b180001ZPhVbdBg4IPDUL` health 30 m, `aut_29932b184001SB5IH87pmAyA3w` logs 2 h); rollback pin a `00494-d4p`; `de7dfcda…`/`FIREBASE_CREDENTIALS` vivos hasta el soak; `bot-admin@` conserva 4 roles y ACL como respaldo (sin revocar claves ni roles).
+**DOCS PRIVADOS:** hallazgo 0 objetos/0 URLs; rama bot `4d64bf1` (upload privado, `documentos/{uuid}`, registro en Firestore, `doc_cedula_id`/`doc_recibo_gas_id`); panel local (gateway streaming, auditoría fail-closed, denies); pendiente release coordinado.
+**REGLAS:** panel `9e2162f` desplegado; ruleset `84be8566-2de4-4ea8-8f08-5771be549379`; Hosting release `1797647348803000`; SSR `ssrtiendalasmotos-00580-fin` (revisión verificada); `prospectos` con `create=false` y permisos por rol activo; `submitLead` con allowlist; preflight 3 admins activos; modal UI **NO VERIFICADO** por rate-limit de Auth. IDs de panel/ruleset/Hosting **NO VERIFICADOS** en esta sesión (dato del ticket).
+
 ### C5 nuevos (253–264)
 - **C5-253 (LOW documental, PARCIAL):** título/versión del header actualizados a `v10.78.41` por el hito 86; la narrativa parentética con `v10.78.34` y la línea `Estado: … v10.78.23 PUSH 2026-08-25` siguen stale; versión vigente `v10.78.41`. Pendiente decidir si se corrige ese bloque (sin bump en este ticket).
 - **C5-254 (LOW):** refs `origin/*` stale y uso de `ls-remote`; verificar antes de comparar ramas.
@@ -381,6 +389,20 @@ El bot escribe en `prospectos/{phone}` únicamente los campos de su contrato can
 
 ### C5 nuevos (280–280)
 - **C5-280 (LOW herramienta/infra, ABIERTO):** graphify 0.9.111 no parsea `.dsh/presets/tienda-agent-presets/cordis.patch.yml` (`failed_source` preexistente desde `ae47c2f`, anterior a `186dd48`/`1a354b4`); el hook post-commit emite `GRAPHIFY_REBUILD_FAILED` con `ok:true` (inconsistencia de señal). Arreglo (a): patrón en `.graphifyignore` (config, sin código); señal (b) queda ABIERTO parked en ticket HIGH de herramienta/infra (plan F2/F3/F4 separado). Output físico **NO VERIFICADO** (no persistido; consta en transcript).
+
+### C5 nuevos (281–292)
+- **C5-281 (HIGH, ABIERTO):** docs de identidad subidos con `make_public`; implementado en ramas locales, pendiente release.
+- **C5-282 (HIGH, CERRADO):** `firestore.rules` de `prospectos` permisivas; corregido y desplegado (`9e2162f`).
+- **C5-283 (HIGH, ABIERTO):** resto de reglas Firestore permisivas y `rolActual` sin `active`.
+- **C5-284 (HIGH, CERRADO):** `submitLead` con passthrough y `set merge`; corregido y desplegado (`9e2162f`).
+- **C5-285 (MEDIUM, ABIERTO):** SA del panel `compute default` con `editor`/`firebase.admin`/`tokenCreator`/`secretAccessor`.
+- **C5-286 (MEDIUM, ABIERTO):** bucket de documentos compartido beta/prod.
+- **C5-287 (LOW, ABIERTO):** objeto huérfano si falla el registro de metadata.
+- **C5-288 (MEDIUM, ABIERTO):** `AuditService.log_interaction` no cableado.
+- **C5-289 (MEDIUM, ABIERTO):** secretos inyectados en env plano.
+- **C5-290 (LOW, ABIERTO):** `/health` expone nombre del bucket.
+- **C5-291 (LOW, ABIERTO):** Antigravity falla Gitleaks por `GITLEAKS_LICENSE` ausente (run `50831635851`, 2026-12-21).
+- **C5-292 (LOW, ABIERTO):** `deploy.sh:52` apunta a `deploy-key.json` inexistente.
 
 🎯   Próximos Pasos
 •  Flip `llm_runtime/global.hybrid_routing_enabled=true` en beta (F5) + monitoreo 48h de costo y backstops.
