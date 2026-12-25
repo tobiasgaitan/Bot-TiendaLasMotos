@@ -105,8 +105,10 @@ jobs:
       # creación de la revisión; cero lectura de metadata de secretos desde CI.
       - name: Deploy to Cloud Run
         run: |
+          # [BOT-IAM-BUILD-SA-001] Build dedicada sin privilegios de deploy.
           gcloud run deploy bot-tiendalasmotos \
             --source . \
+            --build-service-account=projects/tiendalasmotos/serviceAccounts/bot-build@tiendalasmotos.iam.gserviceaccount.com \
             --region us-central1 \
             --project tiendalasmotos \
             --set-env-vars="PHONE_NUMBER_ID=${{ secrets.PHONE_NUMBER_ID }},FIRESTORE_COLLECTION=prospectos,WEBHOOK_VERIFY_TOKEN=${{ secrets.WEBHOOK_VERIFY_TOKEN }},ADMIN_API_KEY=${{ secrets.ADMIN_API_KEY }},WHATSAPP_APP_SECRET=${{ secrets.WHATSAPP_APP_SECRET }},LANGFUSE_PUBLIC_KEY=${{ secrets.LANGFUSE_PUBLIC_KEY }},LANGFUSE_SECRET_KEY=${{ secrets.LANGFUSE_SECRET_KEY }},LANGFUSE_HOST=https://cloud.langfuse.com,GEMINI_COLD_CALL_TIMEOUT_S=30,STORAGE_BUCKET=tiendalasmotos-documents" \
