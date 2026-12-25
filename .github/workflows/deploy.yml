@@ -105,8 +105,10 @@ jobs:
       # creación de la revisión; cero lectura de metadata de secretos desde CI.
       - name: Deploy to Cloud Run
         run: |
+          # [BOT-IAM-BUILD-SA-001] Build dedicada sin privilegios de deploy.
           gcloud run deploy bot-tiendalasmotos \
             --source . \
+            --build-service-account=projects/tiendalasmotos/serviceAccounts/bot-build@tiendalasmotos.iam.gserviceaccount.com \
             --region us-central1 \
             --project tiendalasmotos \
             --service-account=bot-runtime-prod@tiendalasmotos.iam.gserviceaccount.com \
