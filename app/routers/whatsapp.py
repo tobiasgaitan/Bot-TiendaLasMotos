@@ -1362,24 +1362,37 @@ async def _pipeline_media_vision(
 
                                 logger.info(f"✅ Document quality passed: {tipo}. Uploading to Storage...")
 
-                                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                                filename = f"prospectos/{user_phone}/{tipo.lower()}_{timestamp}.jpg"
-
                                 try:
-                                    public_url = await asyncio.to_thread(
-                                        storage_service.upload_document, 
-                                        image_bytes, 
-                                        filename, 
-                                        mime_type
+                                    # [BOT-SEC-DOCS-PRIV-IMPL-001] Upload privado: clave opaca,
+                                    # referencia privada (sin URL). La metadata se registra ANTES
+                                    # de marcar el flag del expediente (fail-closed).
+                                    uploaded = await asyncio.to_thread(
+                                        storage_service.upload_document,
+                                        image_bytes,
+                                        mime_type,
                                     )
 
                                     if memory_service_module.memory_service:
                                         ms = memory_service_module.memory_service
-                                        field_url = "doc_cedula_url" if tipo == "CEDULA" else "doc_recibo_gas_url"
+                                        field_id = "doc_cedula_id" if tipo == "CEDULA" else "doc_recibo_gas_id"
                                         field_flag = "doc_cedula" if tipo == "CEDULA" else "doc_recibo_gas"
 
+                                        doc_id = await ms.register_document({
+                                            "doc_id": uploaded["doc_id"],
+                                            "prospecto_id": user_phone,
+                                            "tipo": tipo,
+                                            "content_type": uploaded["content_type"],
+                                            "size": uploaded["size"],
+                                            "sha256": uploaded["sha256"],
+                                            "bucket": uploaded["bucket"],
+                                            "object_key": uploaded["object_key"],
+                                            "generation": uploaded.get("generation"),
+                                            "uploaded_by": "whatsapp-bot",
+                                            "estado": "stored",
+                                        })
+
                                         await ms.update_prospect_summary(user_phone, "", {
-                                            field_url: public_url,
+                                            field_id: doc_id,
                                             field_flag: True
                                         })
 
@@ -1390,9 +1403,11 @@ async def _pipeline_media_vision(
                                             faltante = "el recibo de gas" if tipo == "CEDULA" else "tu cédula"
                                             nombre_doc = "cédula" if tipo == "CEDULA" else "recibo de gas"
                                             await _send_whatsapp_message(user_phone, f"¡Recibida tu {nombre_doc}! ✅ Ya solo me falta {faltante} para terminar.", phone_number_id=phone_number_id)
+                                    else:
+                                        logger.warning("⚠️ [DOC-PRIV] memory_service no disponible; documento privado sin referencia registrada.")
                                     return
                                 except Exception as e:
-                                    logger.exception(f"❌ Error uploading document: {e}")
+                                    logger.exception(f"❌ Error processing document upload: {e}")
                                     await _send_whatsapp_message(user_phone, "Tuve un problemita guardando tu documento. ¿Podrías intentarlo de nuevo?", phone_number_id=phone_number_id)
                                     return
                         else:
