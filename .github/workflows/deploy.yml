@@ -8,6 +8,9 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -56,10 +59,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v8.3.2
 
+      # [BOT-IAM-CI-WIF-001] WIF: sin clave de SA; el provider exige repo
+      # tobiasgaitan/Bot-TiendaLasMotos y el binding acota a refs/heads/main.
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v3.0.0
         with:
-          credentials_json: '${{ secrets.GCP_CREDENTIALS }}'
+          workload_identity_provider: 'projects/467812260261/locations/global/workloadIdentityPools/github-actions/providers/github-actions-provider'
+          service_account: 'bot-ci-prod@tiendalasmotos.iam.gserviceaccount.com'
 
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v3.0.1
@@ -74,12 +80,9 @@ jobs:
       #   - runtime prod: bot-runtime-prod@tiendalasmotos.iam.gserviceaccount.com
       #   - runtime beta: bot-runtime-beta@tiendalasmotos.iam.gserviceaccount.com
       # bot-admin@ retirada (deshabilitada 2026-12-24, BOT-IAM-CRED-RETIRE-001).
-      # La SA de deploy (github-actions-deploy@) solo posee secretAccessor a nivel
-      # RECURSO sobre WHATSAPP_TOKEN (bootstrap one-time ejecutado por el owner):
-      #   gcloud secrets add-iam-policy-binding WHATSAPP_TOKEN --project tiendalasmotos \
-      #     --member="serviceAccount:github-actions-deploy@tiendalasmotos.iam.gserviceaccount.com" \
-      #     --role="roles/secretmanager.secretAccessor"
-      # Reaplicar ÚNICAMENTE si el secreto se recrea. El Regression Guard de
+      # [BOT-IAM-CI-WIF-001] La SA de CI (bot-ci-prod@) no posee secretAccessor
+      # sobre WHATSAPP_TOKEN; Cloud Run resuelve el secreto como runtime SA.
+      # El Regression Guard de
       # qa-pipeline.yml bloquea la reintroducción de pasos IAM en workflows.
 
       # [BOT-PLAN-CICD-SECRET-LIST-206] Se ERRADICÓ la resolución manual de versiones:
@@ -89,16 +92,8 @@ jobs:
       # versiones ENABLED). El binding usa el alias 'latest', que Cloud Run resuelve
       # en la creación de la revisión (inmutable → rollback determinista preservado;
       # estado vivo ya probado: secretRef → WHATSAPP_TOKEN:latest).
-      # Pre-flight pasivo con el permiso YA concedido (versions.access, PASO 0 del
-      # ticket 205): falla rápido si el secreto no tuviera payload ENABLED accesible.
-      - name: Pre-flight — WHATSAPP_TOKEN payload accesible (latest)
-        run: |
-          if ! gcloud secrets versions access latest --secret=WHATSAPP_TOKEN --project=tiendalasmotos > /dev/null; then
-            echo "❌ FORENSIC: secreto WHATSAPP_TOKEN sin payload ENABLED accesible (o bootstrap 205 ausente)."
-            echo "   Bootstrap: printf '%s' '<system-user-token>' | gcloud secrets versions add WHATSAPP_TOKEN --data-file=- --project=tiendalasmotos"
-            exit 1
-          fi
-          echo "✅ FORENSIC: payload WHATSAPP_TOKEN accesible vía alias latest (sin lectura de metadata)."
+      # [BOT-IAM-CI-WIF-001] Pre-flight removido: la SA de CI ya no lee el
+      # secreto; Cloud Run lo resuelve como runtime SA en el deploy.
 
       # [BOT-BUILD-CICD-SECRET-REF-204] Patrón atómico unificado (espejo de deploy-beta.yml).
       # WHATSAPP_TOKEN jamás viaja como literal en --set-env-vars: colisión de tipos
@@ -119,11 +114,5 @@ jobs:
             --set-secrets="WHATSAPP_TOKEN=WHATSAPP_TOKEN:latest,QWEN_OMNI_API_KEY=QWEN_OMNI_API_KEY:latest,QWEN_TURBO_API_KEY=QWEN_TURBO_API_KEY:latest,QWEN_BASE_URL=QWEN_BASE_URL:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest" \
             --min-instances=1 \
             --allow-unauthenticated
-
-      - name: Make Service Public
-        run: |
-          gcloud run services add-iam-policy-binding bot-tiendalasmotos \
-            --member="allUsers" \
-            --role="roles/run.invoker" \
-            --region="us-central1" \
-            --project="tiendalasmotos"
+      # [BOT-IAM-CI-WIF-001] Make Service Public removido: el servicio ya se
+      # despliega --allow-unauthenticated y conserva su binding invoker.
