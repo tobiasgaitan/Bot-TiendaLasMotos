@@ -67,10 +67,13 @@ jobs:
       # [BOT-PLAN-CICD-IAM-205] IAM JAMÁS se muta desde este pipeline (403 forense del
       # run 29888880244: la SA de deploy no tiene ni debe tener privilegios de admin IAM;
       # además el paso erradicado apuntaba a la SA compute default mientras prod corre
-      # con SA personalizada). El acceso runtime al secreto está provisionado a NIVEL
-      # PROYECTO (roles/secretmanager.secretAccessor heredado):
-      #   - runtime prod: bot-admin@tiendalasmotos.iam.gserviceaccount.com
-      #   - runtime beta: <PROJECT_NUMBER>-compute@developer.gserviceaccount.com
+      # con SA personalizada).
+      # [BOT-IAM-LEAST-PRIV-EXEC-002] Runtime prod con SA dedicada de mínimo
+      # privilegio (--service-account bot-runtime-prod@ en main). El acceso a
+      # secretos se concede por recurso:
+      #   - runtime prod: bot-runtime-prod@tiendalasmotos.iam.gserviceaccount.com
+      #   - runtime beta: bot-runtime-beta@tiendalasmotos.iam.gserviceaccount.com
+      # bot-admin@ retirada (deshabilitada 2026-12-24, BOT-IAM-CRED-RETIRE-001).
       # La SA de deploy (github-actions-deploy@) solo posee secretAccessor a nivel
       # RECURSO sobre WHATSAPP_TOKEN (bootstrap one-time ejecutado por el owner):
       #   gcloud secrets add-iam-policy-binding WHATSAPP_TOKEN --project tiendalasmotos \
