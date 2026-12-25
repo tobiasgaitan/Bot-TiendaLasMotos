@@ -4,8 +4,10 @@ Manages Google Cloud Storage for document uploads.
 Provides infrastructure for future document handling (Cédula, Facturas).
 """
 
+import hashlib
 import logging
-from typing import Optional
+import uuid
+from typing import Any, Dict, Optional
 
 from google.cloud import storage
 
@@ -90,41 +92,56 @@ class StorageService:
     def upload_document(
         self,
         file_bytes: bytes,
-        filename: str,
         content_type: str = "application/octet-stream"
-    ) -> str:
+    ) -> Dict[str, Any]:
         """
-        Upload a document to Cloud Storage.
-        
+        Upload a document to Cloud Storage as a PRIVATE object.
+
+        [BOT-SEC-DOCS-PRIV-IMPL-001] Los documentos de identidad nunca se
+        publican: no se llama make_public() ni se persiste ninguna URL. El
+        objeto recibe una clave opaca (UUID, sin teléfono, nombre ni tipo) y
+        se devuelve una referencia privada con los metadatos necesarios para
+        registrarla en Firestore; el acceso posterior lo concede un gateway
+        autenticado (fuera de alcance de este cambio).
+
         Args:
             file_bytes: File content as bytes
-            filename: Name for the uploaded file
             content_type: MIME type of the file
-            
+
         Returns:
-            Public URL of the uploaded file
-            
+            Dict con doc_id, bucket, object_key, generation, content_type,
+            size y sha256. Nunca contiene URLs.
+
         Note:
-            This method is prepared for future use when implementing
-            document upload functionality (Cédula, Facturas, etc.)
+            Solo requiere storage.objects.create (upload_from_string ya
+            puebla generation desde la respuesta); ningún permiso ACL.
         """
         try:
-            # Create blob with filename
-            blob = self._bucket.blob(filename)
-            
-            # Upload file
+            doc_id = str(uuid.uuid4())
+            object_key = f"documentos/{doc_id}"
+
+            blob = self._bucket.blob(object_key)
             blob.upload_from_string(
                 file_bytes,
                 content_type=content_type
             )
-            
-            # Make blob publicly accessible (adjust permissions as needed)
-            blob.make_public()
-            
-            logger.info(f"✅ Document uploaded: {filename}")
-            
-            return blob.public_url
-            
+
+            generation = blob.generation
+            if not isinstance(generation, int) or isinstance(generation, bool):
+                generation = None
+
+            logger.info(f"✅ Document uploaded (private): {doc_id} size={len(file_bytes)}")
+
+            return {
+                "doc_id": doc_id,
+                "bucket": self.get_bucket_name(),
+                "object_key": object_key,
+                "generation": generation,
+                "content_type": content_type,
+                "size": len(file_bytes),
+                "sha256": hashlib.sha256(file_bytes).hexdigest(),
+            }
+
         except Exception as e:
             logger.error(f"❌ Error uploading document: {str(e)}")
             raise

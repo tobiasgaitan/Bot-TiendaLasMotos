@@ -103,19 +103,21 @@ async def test_moto_canon_020_ce01_caller_697_no_moto_key():
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_moto_canon_020_ce02_caller_1270_no_moto_key():
-    """Document URL persistence does not write moto_interest."""
+    """Document reference persistence does not write moto_interest."""
     ms = _build_memory_service()
 
     with patch("app.services.catalog_service.catalog_service", _build_fake_catalog()):
         await ms.update_prospect_summary(
             PHONE_E164, "", {
-                "doc_cedula_url": "https://storage/tmp/cedula.jpg",
+                "doc_cedula_id": "11111111-2222-3333-4444-555555555555",
                 "doc_cedula": True,
             }, catalog=None
         )
 
     payload = ms.get_ref.return_value.set.call_args.args[0]
     assert "moto_interest" not in payload
+    assert payload.get("doc_cedula_id") == "11111111-2222-3333-4444-555555555555"
+    assert "doc_cedula_url" not in payload
 
 
 # ---------------------------------------------------------------------------
