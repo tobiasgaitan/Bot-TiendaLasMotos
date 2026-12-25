@@ -1,6 +1,7 @@
 # Roadmap - Bot-TiendaLasMotos
  
 ## Tasks Completadas (v10.47.5+)
+- [x] **BOT-DOCS-C6-IAM-002 (sin hito, sin bump): Registro C6 posterior a v10.78.41 — docs privados, bucket, role shrink, WIF y legacy** [Solo documentación + pin de gobernados; versión v10.78.41 e hito 86 intactos; bot `4d64bf1` integrado (`386c222`, `d0696e6`, `10ee108`), panel `3bcd515`/`a2e6aaa`, revisiones beta `00576-00577` / prod `00496-00497`, 1942 físico / 1941 passed / Score 1.000, sin `doc_*_url`, smoke autenticado del gateway pendiente; buckets con UBLA/PAP `enforced` y `STORAGE_BUCKET` por ambiente (`8790f7c`/`bf380a8`); `botStorageDocuments` solo `storage.buckets.get` + `storage.objects.create` (negativas 403, owner sin `objects.get` tras UBLA); WIF pool `github-actions` / provider `github-actions-provider` con `bot-ci-beta@`/`bot-ci-prod@`, runs `51707625905`/`51708950221` y este push como segundo deploy verde por ambiente, `GCP_CREDENTIALS`/`bb7f6d3c…` vivos; legacy `admin-firestore@`/`bot-deployer@` sin roles y deshabilitadas en cuarentena (2027-01-07 / 2026-12-31), sin borrar claves ni SAs; correcciones: `firebase-adminsdk-xsbbd@` 9 claves user-managed con `f2ae2a53…` del CI del panel, Firestore Data Access no disponible y desviación por force-push previo en beta; pin C5-279: 64 + 5 altas − 0 exclusiones = 69.]
 - [x] **BOT-BUILD-CREDENCIALES-DOCSYNC-003 (v10.78.41): Sincronía documental de credenciales IAM post-push (sin hito, sin bump)** [Solo documentación; versión v10.78.41 e hito 86 intactos; supersesión documental con evidencia de audit log e inventario 2026-12-16; detalle por id en el bloque C6 — Supersesión post-auditoría de este archivo y en STATE.md; gate del ledger verde 49/49 sin faltantes; sin cambios en app/, tests/, workflows ni secretos.]
 - [x] **BOT-BUILD-DOC-LEDGER-SYNC-GATE-001 (v10.78.41): feat(f5): gate fail-closed de consistencia del ledger C5 en check y certify** [Gate fail-closed de consistencia del ledger C5 (D1/D2/D3, umbral por ventanas, K1, exención versionada); 25 pines nuevos; propagación C5-249..252, 265..267 y 268..270 en Maestro/ROADMAP; gate no aplicado a reconcile/backfill/append/reconcile-hito; sin cambios en app/ ni C4.; componentes: `.opencode/scripts/f5_doc_sync.py`, `.planning/ROADMAP.md`, `.planning/STATE.md`, `docs/DOCUMENTO_MAESTRO.md`, `tests/test_f5_ledger_sync.py`. Certificación: 1928/1929 PASSED, 0 failed, 1 skipped (integration-sin-credenciales) (denominador M4-003: 1929 (1868 tests/ + 61 scripts/)); Score 1.000; Gate fail-closed de consistencia del ledger C5 (D1/D2/D3, umbral por ventanas, K1, exención versionada); 25 pines nuevos; propagación C5-249..252, 265..267 y 268..270 en Maestro/ROADMAP; gate no aplicado a reconcile/backfill/append/reconcile-hito; sin cambios en app/ ni C4.]
 - [x] **BOT-DOC-C5-208-CLOSURE (v10.78.40): Certificación F5: cierre deuda C5-208 + regla F5 anti-sed** [[BOT-DOC-C5-208-CLOSURE] Certificación F5: cierre deuda C5-208 + regla F5 anti-sed; componentes: `.planning/ROADMAP.md`, `.planning/STATE.md`, `docs/DOCUMENTO_MAESTRO.md`. Certificación: 1903/1904 PASSED, 0 failed, 1 skipped (integration-sin-credenciales) (denominador M4-003: 1904 (1843 tests/ + 61 scripts/)); Score 1.000; C4 intacto]
@@ -233,6 +234,16 @@
 - **DOCS PRIVADOS:** 0 objetos/0 URLs; rama `4d64bf1` (upload privado, `documentos/{uuid}`, Firestore, `doc_cedula_id`/`doc_recibo_gas_id`); panel local con gateway streaming, auditoría fail-closed y denies; release coordinado pendiente.
 - **REGLAS:** panel `9e2162f`; ruleset `84be8566-2de4-4ea8-8f08-5771be549379`; Hosting `1797647348803000`; SSR `ssrtiendalasmotos-00580-fin`; `prospectos` con `create=false` y permisos por rol activo; `submitLead` con allowlist; preflight 3 admins activos; modal UI **NO VERIFICADO** (rate-limit de Auth); IDs de panel/ruleset/Hosting **NO VERIFICADOS** en esta sesión.
 
+### C6 — Docs privados, bucket, role shrink, WIF y legacy (2026-12-25)
+- **Ticket:** BOT-DOCS-C6-IAM-002 (MEDIUM, DOC_SYNC) — solo documentación + pin de gobernados; sin bump, sin hito, sin tag; `v10.78.41` / hito 86 intactos; sin cambios en `app/`, workflows, buckets, roles, claves, secretos ni C4. Este push beta/main produce el **segundo deploy verde WIF por ambiente**; `GCP_CREDENTIALS` y `bb7f6d3c…` siguen vivos en este ticket.
+- **DOCS PRIVADOS:** bot `4d64bf1` integrado (`386c222`, `d0696e6`, `10ee108`; merge a main `30c5094`); panel `3bcd515`/`a2e6aaa`; revisiones beta `00576-00577`, prod `00496-00497`; eval 1942 físico / 1941 passed / 1 skipped / Score 1.000; sin `doc_*_url`; **smoke autenticado del gateway PENDIENTE** (C5-281 PARCIAL).
+- **BUCKET:** `tiendalasmotos-documents` y `tiendalasmotos-documents-beta` con UBLA y PAP `enforced`; `STORAGE_BUCKET` por ambiente (`8790f7c`/`bf380a8`); 0 cruce entre SAs de runtime (C5-286 CERRADO).
+- **ROLE SHRINK:** `botStorageDocuments` solo `storage.buckets.get` + `storage.objects.create`; negativas 403 y positivas OK; owner sin `storage.objects.get` tras UBLA (break-glass pendiente, C5-297).
+- **WIF:** pool `github-actions`, provider `github-actions-provider`; `bot-ci-beta@` acotado a `refs/heads/beta` y `bot-ci-prod@` a `refs/heads/main`, sin claves y con roles acotados por ambiente; runs `51707625905` (beta) y `51708950221` (prod) verdes.
+- **LEGACY:** `admin-firestore@` sin `roles/owner` y deshabilitada, cuarentena hasta 2027-01-07 (`aut_2ab25fceb0012BgnuesjHemu3H`); `bot-deployer@` sin sus 7 roles y deshabilitada, cuarentena hasta 2026-12-31 (`aut_2ab25fcf0001uXXWopTuTynB6a`); 0 uso en 90 días; sin claves ni SAs borradas.
+- **CORRECCIONES:** `firebase-adminsdk-xsbbd@` tiene 9 claves user-managed (no 10); `f2ae2a53…` activa es la del CI del panel; Firestore Data Access no disponible; desviación por force-push previo en beta (commit de docs) registrada — este ticket no usa force-push.
+- **Forma/pin (C5-279):** probe previo: `CUARENTENA` clasifica `DESCONOCIDO` → se usa `ABIERTO` + «en cuarentena» (C5-293/C5-296), `PARCIAL` (C5-281) y `CERRADO` (C5-286), idénticos en los tres documentos. Aritmética: 64 + 5 altas (C5-293–297) − 0 exclusiones = **69 gobernados**.
+
 ### C5 nuevos (253–264)
 - **C5-253 (LOW documental, PARCIAL):** título/versión del header actualizados a v10.78.41 por el hito 86; la narrativa parentética con v10.78.34 y la línea Estado v10.78.23 PUSH 2026-08-25 siguen stale; versión vigente v10.78.41. Pendiente decidir si se corrige ese bloque (sin bump en este ticket).
 - **C5-254:** refs `origin/*` stale y uso de `ls-remote`.
@@ -288,18 +299,25 @@
 - **C5-280 (LOW herramienta/infra, ABIERTO):** graphify 0.9.111 no parsea `.dsh/presets/tienda-agent-presets/cordis.patch.yml` (`failed_source` preexistente desde `ae47c2f`, anterior a `186dd48`/`1a354b4`); el hook post-commit emite `GRAPHIFY_REBUILD_FAILED` con `ok:true` (inconsistencia de señal). Arreglo (a): patrón en `.graphifyignore` (config, sin código); señal (b) queda ABIERTO parked en ticket HIGH de herramienta/infra (plan F2/F3/F4 separado). Output físico **NO VERIFICADO** (no persistido; consta en transcript).
 
 ### C5 nuevos (281–292)
-- **C5-281 (HIGH, ABIERTO):** docs de identidad subidos con `make_public`; implementado en ramas locales, pendiente release.
+- **C5-281 (HIGH, PARCIAL):** docs privados desplegados (bot `4d64bf1` integrado; panel `3bcd515`/`a2e6aaa`; sin `doc_*_url`); smoke autenticado del gateway pendiente.
 - **C5-282 (HIGH, CERRADO):** `firestore.rules` de `prospectos` permisivas; corregido y desplegado (`9e2162f`).
 - **C5-283 (HIGH, ABIERTO):** resto de reglas Firestore permisivas y `rolActual` sin `active`.
 - **C5-284 (HIGH, CERRADO):** `submitLead` con passthrough y `set merge`; corregido y desplegado (`9e2162f`).
 - **C5-285 (MEDIUM, ABIERTO):** SA del panel `compute default` con `editor`/`firebase.admin`/`tokenCreator`/`secretAccessor`.
-- **C5-286 (MEDIUM, ABIERTO):** bucket de documentos compartido beta/prod.
+- **C5-286 (MEDIUM, CERRADO):** bucket de documentos compartido beta/prod; separado por ambiente (`tiendalasmotos-documents` / `tiendalasmotos-documents-beta`, UBLA + PAP `enforced`, `STORAGE_BUCKET` por ambiente; commits `8790f7c`/`bf380a8`).
 - **C5-287 (LOW, ABIERTO):** objeto huérfano si falla el registro de metadata.
 - **C5-288 (MEDIUM, ABIERTO):** `AuditService.log_interaction` no cableado.
 - **C5-289 (MEDIUM, ABIERTO):** secretos inyectados en env plano.
 - **C5-290 (LOW, ABIERTO):** `/health` expone nombre del bucket.
 - **C5-291 (LOW, ABIERTO):** Antigravity falla Gitleaks por `GITLEAKS_LICENSE` ausente (run `50831635851`, 2026-12-21).
 - **C5-292 (LOW, ABIERTO):** `deploy.sh:52` apunta a `deploy-key.json` inexistente.
+
+### C5 nuevos (293–297)
+- **C5-293 (CRITICAL, ABIERTO):** `admin-firestore@` con `roles/owner` y clave user-managed `78a734a9…`; roles retirados y SA deshabilitada (BOT-IAM-LEGACY-EXEC-001), en cuarentena hasta 2027-01-07; sin borrado de clave ni de SA en este ticket.
+- **C5-294 (HIGH, ABIERTO):** `firebase-adminsdk-xsbbd@` con 9 claves user-managed (no 10), usada por el CI del panel (`f2ae2a53…` activa; `FIREBASE_SERVICE_ACCOUNT_KEY`); pendiente migración del CI del panel a WIF y retiro escalonado.
+- **C5-295 (MEDIUM, ABIERTO):** SA de Cloud Build default con `builds.builder`, `compute.instanceAdmin.v1`, `firebase.admin` y `run.admin`; SA dedicada `bot-build@` + `--build-service-account` pendiente (ticket propio).
+- **C5-296 (LOW, ABIERTO):** `bot-deployer@` sin uso (0 uso en 90 días), clave `c66484f5…` viva; roles retirados y SA deshabilitada (BOT-IAM-LEGACY-EXEC-001), en cuarentena hasta 2026-12-31; sin borrado de clave ni de SA en este ticket.
+- **C5-297 (LOW, ABIERTO):** bindings legacy de bucket (`projectOwner`/`projectEditor`/`projectViewer`) y break-glass del owner sin `storage.objects.get` tras UBLA; rol/binding explícito de emergencia pendiente, sin abrir acceso público.
 
 ## Próximos Pasos
 •  Monitoreo F4.5 ventana 48h iniciada en T0 `matriz-fix-20260825-1054` (~2026-08-25T15:56Z); checkpoints +8h/+24h/+48h.
@@ -336,4 +354,4 @@
 - **Tests:** `tests/test_f5_append_milestone.py`; `tests/test_f5_doc_sync.py` `94 passed`; full eval actual `1591`, **documental denominador permanece 1564**; no hito69; no bump `v10.78.27`; no `f5 certify`; no tag rewrite.
 - **Bash 3.2:** verificado; no shell changes C5-214; safe `"${arr[@]+"${arr[@]}"}"`; no Bash4; no `sed`, no `sed /g`.
 
-*Last updated: 2026-12-21 (BOT-DOCS-C6-IAM-001 completado; sin hito; eval 1928 passed + 1 skipped, Score 1.000)*
+*Last updated: 2026-12-25 (BOT-DOCS-C6-IAM-002 completado; sin hito; v10.78.41; 69 gobernados)*

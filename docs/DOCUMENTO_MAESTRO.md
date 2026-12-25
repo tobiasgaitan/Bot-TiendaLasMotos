@@ -319,6 +319,16 @@ El bot escribe en `prospectos/{phone}` únicamente los campos de su contrato can
 **DOCS PRIVADOS:** hallazgo 0 objetos/0 URLs; rama bot `4d64bf1` (upload privado, `documentos/{uuid}`, registro en Firestore, `doc_cedula_id`/`doc_recibo_gas_id`); panel local (gateway streaming, auditoría fail-closed, denies); pendiente release coordinado.
 **REGLAS:** panel `9e2162f` desplegado; ruleset `84be8566-2de4-4ea8-8f08-5771be549379`; Hosting release `1797647348803000`; SSR `ssrtiendalasmotos-00580-fin` (revisión verificada); `prospectos` con `create=false` y permisos por rol activo; `submitLead` con allowlist; preflight 3 admins activos; modal UI **NO VERIFICADO** por rate-limit de Auth. IDs de panel/ruleset/Hosting **NO VERIFICADOS** en esta sesión (dato del ticket).
 
+### C6 — Docs privados, bucket, role shrink, WIF y legacy (2026-12-25)
+**Ticket:** BOT-DOCS-C6-IAM-002 (MEDIUM, DOC_SYNC). Solo documentación + pin de gobernados: sin bump, sin hito nuevo, sin tag; `v10.78.41` / hito 86 intactos; sin cambios en `app/`, workflows, buckets, roles, claves, secretos ni C4. Este push beta/main produce el **segundo deploy verde WIF por ambiente**; `GCP_CREDENTIALS` y `bb7f6d3c…` siguen vivos en este ticket (sin borrar ni revocar).
+- **DOCS PRIVADOS:** bot `4d64bf1` integrado (`386c222`, `d0696e6`, `10ee108`; merge a main `30c5094`); panel `3bcd515`/`a2e6aaa`; revisiones beta `00576-00577`, prod `00496-00497`; eval 1942 físico / 1941 passed / 1 skipped / Score 1.000; sin `doc_*_url`; **smoke autenticado del gateway PENDIENTE** (C5-281 PARCIAL).
+- **BUCKET:** `tiendalasmotos-documents` y `tiendalasmotos-documents-beta` con UBLA y PAP `enforced`; `STORAGE_BUCKET` fijado por ambiente en workflows (commit `8790f7c` en beta / merge `bf380a8` a main); 0 cruce entre SAs de runtime (C5-286 CERRADO).
+- **ROLE SHRINK:** el custom role `botStorageDocuments` quedó solo en `storage.buckets.get` + `storage.objects.create`; pruebas negativas 403 y positivas OK; owner humano sin `storage.objects.get` tras UBLA (break-glass explícito pendiente, C5-297).
+- **WIF:** pool `github-actions` y provider `github-actions-provider` (issuer GitHub, condición repo `tobiasgaitan/Bot-TiendaLasMotos`); SAs `bot-ci-beta@` (binding acotado a `refs/heads/beta`) y `bot-ci-prod@` (`refs/heads/main`), sin claves; roles acotados por ambiente (`cloudbuild.builds.editor`, `serviceusage.serviceUsageConsumer`, custom `botCISourceList` solo `storage.buckets.list`, `run.developer` solo en su servicio, `iam.serviceAccountUser` solo en su runtime SA, `artifactregistry.writer` en `cloud-run-source-deploy`, `storage.objectAdmin` + `legacyBucketReader` en el bucket de fuentes); runs WIF `51707625905` (beta) y `51708950221` (prod) verdes; eliminados pre-flight de `WHATSAPP_TOKEN` y Make Service Public.
+- **LEGACY (BOT-IAM-LEGACY-EXEC-001):** `admin-firestore@` — `roles/owner` removido y SA deshabilitada, en cuarentena hasta 2027-01-07 (`aut_2ab25fceb0012BgnuesjHemu3H`); `bot-deployer@` — 7 roles de proyecto removidos y SA deshabilitada, en cuarentena hasta 2026-12-31 (`aut_2ab25fcf0001uXXWopTuTynB6a`); 0 uso en 90 días; **sin claves ni SAs borradas**.
+- **CORRECCIONES:** `firebase-adminsdk-xsbbd@` tiene **9 claves user-managed** (no 10; +2 SYSTEM_MANAGED); `f2ae2a53…` activa es la usada por el CI del panel (`FIREBASE_SERVICE_ACCOUNT_KEY`; repo `tobiasgaitan/TiendaLasMotos`); **datos de Firestore Data Access no disponibles** (sin DATA_READ/DATA_WRITE de datastore); **desviación:** force-push previo en beta en un commit de docs — queda registrado; este ticket no usa force-push.
+- **Forma/pin (C5-279):** probe de parseo previo: `CUARENTENA` clasifica `DESCONOCIDO` → se usa `ABIERTO` + «en cuarentena» (C5-293/C5-296), `PARCIAL` (C5-281) y `CERRADO` (C5-286), idénticos en los tres documentos. Aritmética: **64 gobernados previos + 5 altas (C5-293–297) − 0 exclusiones = 69**; pin actualizado en `tests/test_f5_ledger_sync.py` (solo las 2 líneas de conteo/texto).
+
 ### C5 nuevos (253–264)
 - **C5-253 (LOW documental, PARCIAL):** título/versión del header actualizados a `v10.78.41` por el hito 86; la narrativa parentética con `v10.78.34` y la línea `Estado: … v10.78.23 PUSH 2026-08-25` siguen stale; versión vigente `v10.78.41`. Pendiente decidir si se corrige ese bloque (sin bump en este ticket).
 - **C5-254 (LOW):** refs `origin/*` stale y uso de `ls-remote`; verificar antes de comparar ramas.
@@ -391,18 +401,25 @@ El bot escribe en `prospectos/{phone}` únicamente los campos de su contrato can
 - **C5-280 (LOW herramienta/infra, ABIERTO):** graphify 0.9.111 no parsea `.dsh/presets/tienda-agent-presets/cordis.patch.yml` (`failed_source` preexistente desde `ae47c2f`, anterior a `186dd48`/`1a354b4`); el hook post-commit emite `GRAPHIFY_REBUILD_FAILED` con `ok:true` (inconsistencia de señal). Arreglo (a): patrón en `.graphifyignore` (config, sin código); señal (b) queda ABIERTO parked en ticket HIGH de herramienta/infra (plan F2/F3/F4 separado). Output físico **NO VERIFICADO** (no persistido; consta en transcript).
 
 ### C5 nuevos (281–292)
-- **C5-281 (HIGH, ABIERTO):** docs de identidad subidos con `make_public`; implementado en ramas locales, pendiente release.
+- **C5-281 (HIGH, PARCIAL):** docs privados desplegados (bot `4d64bf1` integrado; panel `3bcd515`/`a2e6aaa`; sin `doc_*_url`); smoke autenticado del gateway pendiente.
 - **C5-282 (HIGH, CERRADO):** `firestore.rules` de `prospectos` permisivas; corregido y desplegado (`9e2162f`).
 - **C5-283 (HIGH, ABIERTO):** resto de reglas Firestore permisivas y `rolActual` sin `active`.
 - **C5-284 (HIGH, CERRADO):** `submitLead` con passthrough y `set merge`; corregido y desplegado (`9e2162f`).
 - **C5-285 (MEDIUM, ABIERTO):** SA del panel `compute default` con `editor`/`firebase.admin`/`tokenCreator`/`secretAccessor`.
-- **C5-286 (MEDIUM, ABIERTO):** bucket de documentos compartido beta/prod.
+- **C5-286 (MEDIUM, CERRADO):** bucket de documentos compartido beta/prod; separado por ambiente (`tiendalasmotos-documents` / `tiendalasmotos-documents-beta`, UBLA + PAP `enforced`, `STORAGE_BUCKET` por ambiente; commits `8790f7c`/`bf380a8`).
 - **C5-287 (LOW, ABIERTO):** objeto huérfano si falla el registro de metadata.
 - **C5-288 (MEDIUM, ABIERTO):** `AuditService.log_interaction` no cableado.
 - **C5-289 (MEDIUM, ABIERTO):** secretos inyectados en env plano.
 - **C5-290 (LOW, ABIERTO):** `/health` expone nombre del bucket.
 - **C5-291 (LOW, ABIERTO):** Antigravity falla Gitleaks por `GITLEAKS_LICENSE` ausente (run `50831635851`, 2026-12-21).
 - **C5-292 (LOW, ABIERTO):** `deploy.sh:52` apunta a `deploy-key.json` inexistente.
+
+### C5 nuevos (293–297)
+- **C5-293 (CRITICAL, ABIERTO):** `admin-firestore@` con `roles/owner` y clave user-managed `78a734a9…`; roles retirados y SA deshabilitada (BOT-IAM-LEGACY-EXEC-001), en cuarentena hasta 2027-01-07; sin borrado de clave ni de SA en este ticket.
+- **C5-294 (HIGH, ABIERTO):** `firebase-adminsdk-xsbbd@` con 9 claves user-managed (no 10), usada por el CI del panel (`f2ae2a53…` activa; `FIREBASE_SERVICE_ACCOUNT_KEY`); pendiente migración del CI del panel a WIF y retiro escalonado.
+- **C5-295 (MEDIUM, ABIERTO):** SA de Cloud Build default con `builds.builder`, `compute.instanceAdmin.v1`, `firebase.admin` y `run.admin`; SA dedicada `bot-build@` + `--build-service-account` pendiente (ticket propio).
+- **C5-296 (LOW, ABIERTO):** `bot-deployer@` sin uso (0 uso en 90 días), clave `c66484f5…` viva; roles retirados y SA deshabilitada (BOT-IAM-LEGACY-EXEC-001), en cuarentena hasta 2026-12-31; sin borrado de clave ni de SA en este ticket.
+- **C5-297 (LOW, ABIERTO):** bindings legacy de bucket (`projectOwner`/`projectEditor`/`projectViewer`) y break-glass del owner sin `storage.objects.get` tras UBLA; rol/binding explícito de emergencia pendiente, sin abrir acceso público.
 
 🎯   Próximos Pasos
 •  Flip `llm_runtime/global.hybrid_routing_enabled=true` en beta (F5) + monitoreo 48h de costo y backstops.
