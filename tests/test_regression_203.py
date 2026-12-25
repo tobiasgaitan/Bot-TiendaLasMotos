@@ -8,6 +8,37 @@ from app.services.agentic_loop_service import AgenticOrchestrator
 from app.services.credit_faq_taxonomy import is_abstract_credit_faq
 
 
+def _adc_firestore_client():
+    """Firestore real por ADC (BOT-SEC-DOCS-PRIV-BOT-RELEASE-001).
+
+    Reemplaza la lectura de FIREBASE_CREDENTIALS (clave retirada). Sin ADC
+    disponible (p. ej. CI sin credenciales) el test se salta explícitamente.
+    """
+    import os
+
+    from google.auth import default as google_auth_default
+    from google.auth.exceptions import DefaultCredentialsError
+    from google.cloud import firestore
+    from app.core.config import settings
+
+    old_cred = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+    if old_cred == "/tmp/fake-key.json":
+        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
+    try:
+        credentials, _ = google_auth_default(
+            scopes=[
+                "https://www.googleapis.com/auth/cloud-platform",
+                "https://www.googleapis.com/auth/datastore",
+            ]
+        )
+    except DefaultCredentialsError:
+        pytest.skip("integration-sin-credenciales: ADC no disponible para Firestore real")
+    finally:
+        if old_cred is not None:
+            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = old_cred
+    return firestore.Client(project=settings.gcp_project_id, credentials=credentials)
+
+
 # ── Mock classes for Gemini SDK responses (mirrors test_pcc_ficha_tecnica.py) ──
 class MockFunctionCall:
     def __init__(self, name, args):
@@ -79,21 +110,7 @@ async def test_boxer_competitor_tool_loop_returns_alternative():
     from app.services.ai_brain import CerebroIA
     from app.services.financial_service import financial_service
     from app.core.config_loader import ConfigLoader
-    from app.core.security import get_firebase_credentials_object
-    from app.core.config import settings
-    from google.cloud import firestore
-    import os
-
-    old_cred = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-    if old_cred == "/tmp/fake-key.json":
-        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
-    try:
-        credentials = get_firebase_credentials_object()
-    finally:
-        if old_cred is not None:
-            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = old_cred
-
-    db = firestore.Client(project=settings.gcp_project_id, credentials=credentials)
+    db = _adc_firestore_client()
     config_loader = ConfigLoader(db)
     config_loader.load_all()
     config_service.initialize(db)
@@ -235,21 +252,7 @@ async def test_raider_125_helper_path_414444():
     from app.services.ai_brain import CerebroIA
     from app.services.financial_service import financial_service
     from app.core.config_loader import ConfigLoader
-    from app.core.security import get_firebase_credentials_object
-    from app.core.config import settings
-    from google.cloud import firestore
-    import os
-
-    old_cred = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-    if old_cred == "/tmp/fake-key.json":
-        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
-    try:
-        credentials = get_firebase_credentials_object()
-    finally:
-        if old_cred is not None:
-            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = old_cred
-
-    db = firestore.Client(project=settings.gcp_project_id, credentials=credentials)
+    db = _adc_firestore_client()
     config_loader = ConfigLoader(db)
     config_loader.load_all()
     config_service.initialize(db)

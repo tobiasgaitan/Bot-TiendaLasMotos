@@ -14,6 +14,38 @@ from tests.validators import (
     assert_no_pii_leak,
 )
 
+
+def _adc_firestore_client():
+    """Firestore real por ADC (BOT-SEC-DOCS-PRIV-BOT-RELEASE-001).
+
+    Reemplaza la lectura de FIREBASE_CREDENTIALS (clave retirada). Sin ADC
+    disponible (p. ej. CI sin credenciales) el test se salta explícitamente.
+    """
+    import os
+
+    from google.auth import default as google_auth_default
+    from google.auth.exceptions import DefaultCredentialsError
+    from google.cloud import firestore
+    from app.core.config import settings
+
+    old_cred = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+    if old_cred == "/tmp/fake-key.json":
+        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
+    try:
+        credentials, _ = google_auth_default(
+            scopes=[
+                "https://www.googleapis.com/auth/cloud-platform",
+                "https://www.googleapis.com/auth/datastore",
+            ]
+        )
+    except DefaultCredentialsError:
+        pytest.skip("integration-sin-credenciales: ADC no disponible para Firestore real")
+    finally:
+        if old_cred is not None:
+            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = old_cred
+    return firestore.Client(project=settings.gcp_project_id, credentials=credentials)
+
+
 def test_pcc_ficha_tecnica_no_silent_null():
     """
     Verifica la presencia explícita de 'Ficha Tecnica:' y asegura que
@@ -1194,9 +1226,6 @@ async def test_brilla_gases_real_firestore_cuotas():
     the literal web cascade no longer applies the legacy Brilla price adapter
     (cc<=125) that double-counted registration.
     """
-    from app.core.security import get_firebase_credentials_object
-    from google.cloud import firestore
-    from app.core.config import settings
     from app.core.config_loader import ConfigLoader
     from app.services.config_service import config_service
     from app.services.catalog_service import catalog_service
@@ -1204,19 +1233,7 @@ async def test_brilla_gases_real_firestore_cuotas():
     from app.services.ai_brain import CerebroIA
 
     # Initialize physical Firestore client
-    import os
-    old_cred = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-    if old_cred == "/tmp/fake-key.json":
-        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
-    try:
-        credentials = get_firebase_credentials_object()
-    finally:
-        if old_cred is not None:
-            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = old_cred
-    db = firestore.Client(
-        project=settings.gcp_project_id,
-        credentials=credentials
-    )
+    db = _adc_firestore_client()
     
     # Initialize the services
     config_loader = ConfigLoader(db)
@@ -1293,27 +1310,12 @@ async def test_agility_fusion_exact_parity():
     from app.services.financial_service import financial_service
     from app.services.ai_brain import CerebroIA
     from app.core.config_loader import ConfigLoader
-    from app.core.security import get_firebase_credentials_object
-    from google.cloud import firestore
-    from app.core.config import settings
 
     # Initialize physical configuration
-    import os
-    old_cred = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-    if old_cred == "/tmp/fake-key.json":
-        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
-    try:
-        credentials = get_firebase_credentials_object()
-    finally:
-        if old_cred is not None:
-            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = old_cred
 
     from app.services.catalog_service import catalog_service
 
-    db = firestore.Client(
-        project=settings.gcp_project_id,
-        credentials=credentials
-    )
+    db = _adc_firestore_client()
     config_loader = ConfigLoader(db)
     financial_service._config_service.initialize(db)
     config_loader.load_all()
@@ -1494,24 +1496,9 @@ async def test_apache_160_brilla_golden_parity():
     """
     from app.services.financial_service import financial_service
     from app.core.config_loader import ConfigLoader
-    from app.core.security import get_firebase_credentials_object
-    from google.cloud import firestore
-    from app.core.config import settings
 
-    import os
-    old_cred = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-    if old_cred == "/tmp/fake-key.json":
-        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
-    try:
-        credentials = get_firebase_credentials_object()
-    finally:
-        if old_cred is not None:
-            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = old_cred
 
-    db = firestore.Client(
-        project=settings.gcp_project_id,
-        credentials=credentials
-    )
+    db = _adc_firestore_client()
     config_loader = ConfigLoader(db)
     financial_service._config_service.initialize(db)
     config_loader.load_all()
@@ -1543,24 +1530,9 @@ async def test_cc_zero_does_not_assume_125_cc_regression():
     """
     from app.services.financial_service import financial_service
     from app.core.config_loader import ConfigLoader
-    from app.core.security import get_firebase_credentials_object
-    from google.cloud import firestore
-    from app.core.config import settings
 
-    import os
-    old_cred = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-    if old_cred == "/tmp/fake-key.json":
-        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
-    try:
-        credentials = get_firebase_credentials_object()
-    finally:
-        if old_cred is not None:
-            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = old_cred
 
-    db = firestore.Client(
-        project=settings.gcp_project_id,
-        credentials=credentials
-    )
+    db = _adc_firestore_client()
     config_loader = ConfigLoader(db)
     financial_service._config_service.initialize(db)
     config_loader.load_all()
@@ -1734,24 +1706,9 @@ async def test_raider_125_brilla_post_fix_414444():
     """
     from app.services.financial_service import financial_service
     from app.core.config_loader import ConfigLoader
-    from app.core.security import get_firebase_credentials_object
-    from google.cloud import firestore
-    from app.core.config import settings
 
-    import os
-    old_cred = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-    if old_cred == "/tmp/fake-key.json":
-        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
-    try:
-        credentials = get_firebase_credentials_object()
-    finally:
-        if old_cred is not None:
-            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = old_cred
 
-    db = firestore.Client(
-        project=settings.gcp_project_id,
-        credentials=credentials
-    )
+    db = _adc_firestore_client()
     config_loader = ConfigLoader(db)
     financial_service._config_service.initialize(db)
     config_loader.load_all()
@@ -1794,24 +1751,9 @@ async def test_raider_125_anti_regression_416086():
     """
     from app.services.financial_service import financial_service
     from app.core.config_loader import ConfigLoader
-    from app.core.security import get_firebase_credentials_object
-    from google.cloud import firestore
-    from app.core.config import settings
 
-    import os
-    old_cred = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-    if old_cred == "/tmp/fake-key.json":
-        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
-    try:
-        credentials = get_firebase_credentials_object()
-    finally:
-        if old_cred is not None:
-            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = old_cred
 
-    db = firestore.Client(
-        project=settings.gcp_project_id,
-        credentials=credentials
-    )
+    db = _adc_firestore_client()
     config_loader = ConfigLoader(db)
     financial_service._config_service.initialize(db)
     config_loader.load_all()
