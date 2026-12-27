@@ -639,6 +639,9 @@ async def _record_campaign_attempt(
     wamid: Optional[str] = None,
     detail: str = "",
     revert_to_pending: bool = False,
+    variant: Optional[str] = None,
+    template_name: Optional[str] = None,
+    mark_sent: bool = False,
 ) -> None:
     payload: dict[str, Any] = {
         "metadata.campaign_last_attempt": {
@@ -647,10 +650,18 @@ async def _record_campaign_attempt(
             "meta_code": meta_code,
             "meta_subcode": meta_subcode,
             "wamid": wamid,
+            "variant": variant,
+            "template": template_name,
             "detail": (detail or "")[:500],
             "at": firestore.SERVER_TIMESTAMP,
         }
     }
+    if mark_sent:
+        # [BOT-CAMPAIGN-TARGETS-001 MEDIUM] Compatibilidad con dashboard/legacy:
+        # restaurar campos que escribía el handler anterior tras el 200 de Meta.
+        payload["ab_template_sent"] = f"variante_{variant}"
+        payload["template_timestamp"] = firestore.SERVER_TIMESTAMP
+        payload["updated_at"] = firestore.SERVER_TIMESTAMP
     if revert_to_pending:
         payload["status"] = "PENDING"
     await db.collection(collection_name).document(doc_id).update(payload)
@@ -721,13 +732,16 @@ async def start_campaign(
             if parameters:
                 components = [{"type": "body", "parameters": parameters}]
 
-            # Ghost history before transport (persistencia primero)
+            # Ghost history before transport (persistencia primero).
+            # [BOT-CAMPAIGN-TARGETS-001 HIGH] Usar la referencia EXACTA del doc
+            # reclamado (p. ej. docId 57... sin '+'); save_message normalizaría
+            # a +57... y escribiría la historia en otro documento.
+            doc_ref = db.collection(collection_name).document(doc_id)
             try:
-                await memory_service.save_message(
-                    to_phone,
+                await memory_service.save_message_for_doc(
+                    doc_ref,
                     "model",
                     f"[SISTEMA: Campaña de Reactivación Enviada - Variante {variant.upper()}]",
-                    blocking=True,
                 )
             except Exception as db_err:
                 logger.error(f"❌ Error persisting campaign history for documento {doc_id} (to_phone: {to_phone}): {str(db_err)}")
@@ -737,6 +751,8 @@ async def start_campaign(
                         outcome="ghost_history_failed",
                         detail=str(db_err),
                         revert_to_pending=True,
+                        variant=variant,
+                        template_name=template_to_use,
                     )
                 except Exception as revert_err:
                     logger.critical(f"💥 CRITICAL: no se pudo revertir a PENDING {doc_id}: {revert_err}")
@@ -774,6 +790,8 @@ async def start_campaign(
                         meta_subcode=outcome.meta_subcode,
                         detail=outcome.detail,
                         revert_to_pending=revert,
+                        variant=variant,
+                        template_name=template_to_use,
                     )
                 except Exception as persist_err:
                     logger.critical(f"💥 CRITICAL: no se pudo persistir outcome {doc_id}: {persist_err}")
@@ -800,6 +818,9 @@ async def start_campaign(
                     db, collection_name, doc_id,
                     outcome="sent",
                     wamid=wamid,
+                    variant=variant,
+                    template_name=template_to_use,
+                    mark_sent=True,
                 )
             except Exception as update_err:
                 logger.critical(f"💥 CRITICAL: falló persistencia de intento enviado para {doc_id}: {update_err}")

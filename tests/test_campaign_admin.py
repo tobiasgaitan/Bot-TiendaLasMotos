@@ -38,11 +38,46 @@ class FakeSnapshot:
         return copy.deepcopy(self._data) if self._data is not None else None
 
 
+class FakeSubDocRef:
+    def __init__(self, db: "FakeFirestore", collection: str, doc_id: str, sub: str, sub_id: str):
+        self._db = db
+        self._collection = collection
+        self._doc_id = doc_id
+        self._sub = sub
+        self._sub_id = sub_id
+
+    async def set(self, data: dict):
+        bucket = self._db._substore.setdefault(
+            (self._collection, self._doc_id, self._sub), {}
+        )
+        bucket[self._sub_id] = copy.deepcopy(data)
+
+
+class FakeSubCollection:
+    def __init__(self, db: "FakeFirestore", collection: str, doc_id: str, sub: str):
+        self._db = db
+        self._collection = collection
+        self._doc_id = doc_id
+        self._sub = sub
+
+    def document(self, sub_id: str | None = None) -> FakeSubDocRef:
+        if sub_id is None:
+            self._db._auto_id += 1
+            sub_id = f"auto_{self._db._auto_id}"
+        return FakeSubDocRef(
+            self._db, self._collection, self._doc_id, self._sub, sub_id
+        )
+
+
 class FakeDocRef:
     def __init__(self, db: "FakeFirestore", collection: str, doc_id: str):
         self._db = db
         self._collection = collection
         self._doc_id = doc_id
+
+    @property
+    def id(self) -> str:
+        return self._doc_id
 
     async def get(self, transaction=None):
         data = self._db._store.get(self._collection, {}).get(self._doc_id)
@@ -50,6 +85,9 @@ class FakeDocRef:
 
     async def update(self, payload: dict):
         self._db._apply_update(self._collection, self._doc_id, payload)
+
+    def collection(self, name: str) -> FakeSubCollection:
+        return FakeSubCollection(self._db, self._collection, self._doc_id, name)
 
 
 class FakeCollection:
@@ -100,6 +138,8 @@ class FakeTransaction:
 class FakeFirestore:
     def __init__(self, docs: dict[str, dict[str, dict]] | None = None):
         self._store = copy.deepcopy(docs or {COLLECTION: {}})
+        self._substore: dict[tuple[str, str, str], dict[str, dict]] = {}
+        self._auto_id = 0
         self._txn_lock = asyncio.Lock()
 
     def collection(self, name: str) -> FakeCollection:
@@ -123,6 +163,9 @@ class FakeFirestore:
 
     def doc(self, doc_id: str) -> dict | None:
         return self._store.get(COLLECTION, {}).get(doc_id)
+
+    def subdocs(self, doc_id: str, sub: str = "historial") -> dict[str, dict]:
+        return self._substore.get((COLLECTION, doc_id, sub), {})
 
 
 def _request(celulares: list[str], **overrides) -> admin.CampaignRequest:
@@ -151,19 +194,21 @@ async def _invoke(
     captured: dict | None = None,
 ):
     import app.services.memory_service as memory_module
+    from app.services.memory_service import MemoryService
     from app.services.template_service import template_service
     from app.services.whatsapp_service import whatsapp_service
 
     events: list[str] = []
+    real_memory = MemoryService(db)
+    orig_save_for_doc = real_memory.save_message_for_doc
 
     async def _save(*args, **kwargs):
         events.append("save")
         if save_side_effect is not None:
             result = save_side_effect(*args, **kwargs)
             if asyncio.iscoroutine(result):
-                return await result
-            return result
-        return None
+                await result
+        return await orig_save_for_doc(*args, **kwargs)
 
     async def _send(*args, **kwargs):
         events.append("send")
@@ -176,8 +221,7 @@ async def _invoke(
 
     save_mock = AsyncMock(side_effect=_save)
     send_mock = AsyncMock(side_effect=_send)
-    fake_memory = MagicMock()
-    fake_memory.save_message = save_mock
+    real_memory.save_message_for_doc = save_mock
     if captured is not None:
         captured["send"] = send_mock
         captured["save"] = save_mock
@@ -186,7 +230,7 @@ async def _invoke(
          patch.object(admin.settings, "admin_api_key", API_KEY), \
          patch.object(template_service, "get_template_fields", new=AsyncMock(return_value=list(fields))), \
          patch.object(whatsapp_service, "send_template_message", new=send_mock), \
-         patch.object(memory_module, "memory_service", fake_memory):
+         patch.object(memory_module, "memory_service", real_memory):
         response = await admin.start_campaign(
             request=request, x_admin_api_key=API_KEY
         )
@@ -302,7 +346,10 @@ async def test_ghost_history_failure_reverts_pending_without_send() -> None:
     assert response.processed == 0
     assert response.errors[0]["stage"] == "ghost_history"
     assert send_mock.await_count == 0
-    assert db.doc("573001234567")["status"] == "PENDING"
+    assert db.subdocs("573001234567") == {}
+    doc = db.doc("573001234567")
+    assert doc["status"] == "PENDING"
+    assert doc["metadata"]["campaign_last_attempt"]["outcome"] == "ghost_history_failed"
 
 
 # ── Individual / masiva: targets gobiernan ──────────────────────────────────
@@ -331,8 +378,23 @@ async def test_individual_sends_only_selected_plain_docid_target() -> None:
     assert db.doc("573001111111")["status"] == "PENDING"
     doc = db.doc("573001234567")
     assert doc["status"] == "IN_PROGRESS"
-    assert doc["metadata"]["campaign_last_attempt"]["outcome"] == "sent"
-    assert doc["metadata"]["campaign_last_attempt"]["wamid"] == "wamid.test.ok"
+    asset = doc["metadata"]["campaign_last_attempt"]
+    assert asset["outcome"] == "sent"
+    assert asset["wamid"] == "wamid.test.ok"
+    assert asset["variant"] == "a"
+    assert asset["template"] == "tpl_a"
+    # [MEDIUM] Persistencia legacy A/B restaurada
+    assert doc["ab_template_sent"] == "variante_a"
+    assert "template_timestamp" in doc
+    assert "updated_at" in doc
+    # [HIGH] Ghost history en la subcolección del docId resuelto (sin '+')
+    hist = db.subdocs("573001234567")
+    assert len(hist) == 1
+    entry = next(iter(hist.values()))
+    assert entry["role"] == "model"
+    assert "Variante A" in entry["content"]
+    assert db.subdocs("+573001234567") == {}
+    assert db.subdocs("573001111111") == {}
     # Ghost history antes del transporte
     assert events == ["save", "send"]
     assert save_mock.await_count == 1
@@ -349,7 +411,10 @@ async def test_individual_resolves_plus_docid_candidate() -> None:
     assert response.success is True and response.processed == 1
     assert send_mock.await_args.kwargs["to_phone"] == "+573001234567"
     assert db.doc("+573001234567")["status"] == "IN_PROGRESS"
+    assert db.doc("+573001234567")["ab_template_sent"] == "variante_a"
     assert db.doc("573001234567") is None
+    assert len(db.subdocs("+573001234567")) == 1
+    assert db.subdocs("573001234567") == {}
 
 
 @pytest.mark.asyncio
@@ -378,6 +443,18 @@ async def test_massive_sends_only_to_targets_in_order_with_ab() -> None:
     ]
     assert [c.kwargs["template_name"] for c in calls] == ["tpl_a", "tpl_b", "tpl_a"]
     assert db.doc("573009999999")["status"] == "PENDING"
+    expected = {
+        "573001234561": ("variante_a", "tpl_a"),
+        "+573001234562": ("variante_b", "tpl_b"),
+        "573001234563": ("variante_a", "tpl_a"),
+    }
+    for doc_id, (ab_field, tpl) in expected.items():
+        doc = db.doc(doc_id)
+        assert doc["ab_template_sent"] == ab_field
+        assert "template_timestamp" in doc and "updated_at" in doc
+        assert doc["metadata"]["campaign_last_attempt"]["template"] == tpl
+        assert len(db.subdocs(doc_id)) == 1
+    assert db.subdocs("573009999999") == {}
 
 
 @pytest.mark.asyncio

@@ -399,6 +399,38 @@ class MemoryService:
             logger.exception(f"❌ save_message failed for {phone_number}: {e}")
             raise
 
+    async def save_message_for_doc(
+        self, parent_doc_ref, role: str, content: str
+    ) -> None:
+        """Persist a message using an EXACT resolved parent doc reference.
+
+        [BOT-CAMPAIGN-TARGETS-001 HIGH] No normaliza el docId: el llamador
+        aporta la referencia ya resuelta (p. ej. docId 573... sin '+' de los
+        PENDING legacy). Escribe en parent_doc_ref/collection('historial') sin
+        renombrar a +57..., evitando partir la identidad del documento.
+        """
+        phone_for_log = getattr(parent_doc_ref, "id", "") or ""
+        try:
+            hist_ref = parent_doc_ref.collection("historial").document()
+            await self._firestore_io(
+                hist_ref.set({
+                    "role": role,
+                    "content": content,
+                    "timestamp": firestore.SERVER_TIMESTAMP,
+                }),
+                phone=phone_for_log,
+                label="save_message_for_doc",
+            )
+        except (asyncio.TimeoutError, gcp_exceptions.ServiceUnavailable, gcp_exceptions.DeadlineExceeded) as e:
+            logger.exception(
+                f"🔌 [NETWORK_ERR] Fallo de red/timeout de Firestore en "
+                f"save_message_for_doc para {phone_for_log}: {e}"
+            )
+            raise
+        except Exception as e:
+            logger.exception(f"❌ save_message_for_doc failed for {phone_for_log}: {e}")
+            raise
+
     async def persist_credit_score_result(
         self,
         phone_number: str,
