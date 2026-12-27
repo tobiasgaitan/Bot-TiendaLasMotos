@@ -1,6 +1,7 @@
 # Roadmap - Bot-TiendaLasMotos
  
 ## Tasks Completadas (v10.47.5+)
+- [x] **BOT-CERTIFICACION-VIGENTE-001 (v10.78.42): feat(ci): F3 gate físico de promoción — QA reusable workflow + needs en deploy y deploy-beta** [[BOT-CERTIFICACION-VIGENTE-001] feat(ci): F3 gate físico de promoción — QA reusable workflow + needs en deploy y deploy-beta; componentes: `.github/workflows/deploy-beta.yml`, `.github/workflows/deploy.yml`, `.github/workflows/qa-pipeline.yml`. Certificación: SHA f31319ad1f229143f97bf5ab7935dc6520104ade; pytest 1933 passed / 0 failed / 0 errors / 9 skipped; subtests 2 passed / 0 failed; denominador M4-003: 1942 (1881 tests/ + 61 scripts/); Score 0.995 (skips incluidos); C4 intacto.]
 - [x] **BOT-DOCS-C6-IAM-003 (sin hito, sin bump): Registro C6 post 25-dic — WIF, panel, Lote 1, cuarentenas, guardrails y retiros** [Solo documentación + pin de gobernados; versión v10.78.41 e hito 86 intactos; pin C5-279: 69 + 1 alta (C5-298) − 0 exclusiones = 70; sin cambios en app/, workflows, IAM, claves, buckets ni C4.]
 - [x] **BOT-DOCS-C6-IAM-002 (sin hito, sin bump): Registro C6 posterior a v10.78.41 — docs privados, bucket, role shrink, WIF y legacy** [Solo documentación + pin de gobernados; versión v10.78.41 e hito 86 intactos; bot `4d64bf1` integrado (`386c222`, `d0696e6`, `10ee108`), panel `3bcd515`/`a2e6aaa`, revisiones beta `00576-00577` / prod `00496-00497`, 1942 físico / 1941 passed / Score 1.000, sin `doc_*_url`, smoke autenticado del gateway pendiente; buckets con UBLA/PAP `enforced` y `STORAGE_BUCKET` por ambiente (`8790f7c`/`bf380a8`); `botStorageDocuments` solo `storage.buckets.get` + `storage.objects.create` (negativas 403, owner sin `objects.get` tras UBLA); WIF pool `github-actions` / provider `github-actions-provider` con `bot-ci-beta@`/`bot-ci-prod@`, runs `51707625905`/`51708950221` y este push como segundo deploy verde por ambiente, `GCP_CREDENTIALS`/`bb7f6d3c…` vivos; legacy `admin-firestore@`/`bot-deployer@` sin roles y deshabilitadas en cuarentena (2027-01-07 / 2026-12-31), sin borrar claves ni SAs; correcciones: `firebase-adminsdk-xsbbd@` 9 claves user-managed con `f2ae2a53…` del CI del panel, Firestore Data Access no disponible y desviación por force-push previo en beta; pin C5-279: 64 + 5 altas − 0 exclusiones = 69.]
 - [x] **BOT-BUILD-CREDENCIALES-DOCSYNC-003 (v10.78.41): Sincronía documental de credenciales IAM post-push (sin hito, sin bump)** [Solo documentación; versión v10.78.41 e hito 86 intactos; supersesión documental con evidencia de audit log e inventario 2026-12-16; detalle por id en el bloque C6 — Supersesión post-auditoría de este archivo y en STATE.md; gate del ledger verde 49/49 sin faltantes; sin cambios en app/, tests/, workflows ni secretos.]
@@ -337,6 +338,9 @@
 ### C5 nuevos (298–298)
 - **C5-298 (SEGURIDAD, ABIERTO):** org policy `iam.disableServiceAccountKeyCreation`/`Upload` sin enforce: `roles/owner` no incluye `orgpolicy.policy.set`; `roles/orgpolicy.policyAdmin` no otorgable a nivel proyecto ni elegible para rol custom; sin organización padre visible. Requiere admin de organización. Alerta de clave creada como control compensatorio (`15931436938521329364`).
 
+### C5 nuevos (299–299)
+- **C5-299 (HIGH, ABIERTO):** `MemoryService.transition_to_in_progress` no es atómico (get + `if status == PENDING` + update sin transacción ni precondición; dos requests concurrentes pueden reclamar y enviar ambos) y `_find_prospect_ref`/`get_ref` normaliza a `+57XXXXXXXXXX`, por lo que no encuentra los 17 PENDING vivos con docId `57XXXXXXXXXX` (19 IN_PROGRESS + 1 otro con `+57…`; 0 contrapartes `+` para los PENDING). Afecta el flujo normal del bot (`whatsapp.py:770`). Ticket separado HIGH `BOT-STATE-LATCH-ATOMIC-001`; NO absorbido por BOT-CAMPAIGN-TARGETS-001 (que usa su propio claim transaccional con resolución dual).
+
 ## Próximos Pasos
 •  Monitoreo F4.5 ventana 48h iniciada en T0 `matriz-fix-20260825-1054` (~2026-08-25T15:56Z); checkpoints +8h/+24h/+48h.
 •  Observabilidad: dashboard de métricas de ruteo (`HYBRID ROUTE`) y backstops (`HYBRID BACKSTOP`) en Langfuse.
@@ -372,4 +376,4 @@
 - **Tests:** `tests/test_f5_append_milestone.py`; `tests/test_f5_doc_sync.py` `94 passed`; full eval actual `1591`, **documental denominador permanece 1564**; no hito69; no bump `v10.78.27`; no `f5 certify`; no tag rewrite.
 - **Bash 3.2:** verificado; no shell changes C5-214; safe `"${arr[@]+"${arr[@]}"}"`; no Bash4; no `sed`, no `sed /g`.
 
-*Last updated: 2026-12-25 (BOT-DOCS-C6-IAM-002 completado; sin hito; v10.78.41; 69 gobernados)*
+*Last updated: 2026-12-27 (BOT-CERTIFICACION-VIGENTE-001 completado; denominador 1942 (1881 tests/ + 61 scripts/))*

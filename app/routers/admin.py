@@ -8,14 +8,18 @@ Does NOT rely on global memory_service to avoid 503 errors during startup.
 
 import asyncio
 import hmac
+import json
 import logging
+import re
 import uuid
-from typing import Optional
+from dataclasses import dataclass
+from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Header, Body
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import settings
+from app.core.utils import PhoneNormalizer
 
 # --- LAZY PROXY FOR TEST MOCKING ---
 class LazyProxy:
@@ -71,33 +75,66 @@ class ResetHandoffResponse(BaseModel):
     status: bool
 
 
+_E164_CO_RE = re.compile(r"^\+57\d{10}$")
+
+
+def normalize_campaign_phone(raw: str) -> str:
+    """Normaliza y valida teléfono de campaña al formato E.164 colombiano.
+
+    Formato canónico: +57 + 10 dígitos = 12 caracteres (p. ej. +573001234567).
+    Cualquier otro formato es inválido (fail-closed).
+    """
+    normalized = PhoneNormalizer.normalize(raw)
+    if not _E164_CO_RE.fullmatch(normalized):
+        raise ValueError(
+            f"Teléfono inválido: se espera formato +57 + 10 dígitos (recibido {raw!r})"
+        )
+    return normalized
+
+
+class CampaignTarget(BaseModel):
+    """Target individual de campaña; solo admite `celular`."""
+
+    celular: str
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("celular")
+    @classmethod
+    def _validate_celular(cls, value: str) -> str:
+        return normalize_campaign_phone(value)
+
+
 class CampaignRequest(BaseModel):
-    """Request model for mass campaign start."""
-    template_a: str
-    template_b: str
-    language: str
-    limit: int = 50
-    # WHY: Permite al frontend especificar qué número de teléfono de negocio
-    # (phone_number_id de Meta) realiza el envío. Si no se provee, se usa
-    # el fallback a la variable de entorno PHONE_NUMBER_ID.
-    phone_id: Optional[str] = None
+    """Request model for campaign start (contrato v3 BOT-CAMPAIGN-TARGETS-001).
+
+    - `targets` es obligatorio (1..500) y gobierna ambos modos; no existe
+      consulta de cola legacy ni campo `limit`.
+    - Campos desconocidos se rechazan (422), jamás se ignoran en silencio.
+    """
+    targets: list[CampaignTarget] = Field(min_length=1, max_length=500)
+    template_a: str = Field(min_length=1, max_length=120)
+    template_b: str = Field(min_length=1, max_length=120)
+    language: str = Field(min_length=1, max_length=16)
+    phone_id: Optional[str] = Field(default=None, max_length=64)
 
     model_config = ConfigDict(
+        extra="forbid",
         json_schema_extra={
             "example": {
+                "targets": [{"celular": "573001234567"}],
                 "template_a": "reactivacion_v1_a",
                 "template_b": "reactivacion_v1_b",
                 "language": "es_CO",
-                "limit": 10,
-                "phone_id": "1021779847693778"
+                "phone_id": "1021779847693778",
             }
-        }
+        },
     )
 
 
 class CampaignResponse(BaseModel):
     """Response model for campaign status."""
     success: bool
+    requested: int = 0
     processed: int
     variants: dict
     errors: list = []
@@ -386,14 +423,262 @@ async def refresh_config(
         ) from None
 
 
+_META_ERROR_PREFIX_RE = re.compile(r"^Meta API Error \((\d{3})\):\s*(.*)$", re.DOTALL)
+_META_RETRYABLE_CODES = frozenset({1, 2, 4, 17, 32, 368, 613, 80007, 130429, 131048, 131056})
+_META_CONFIG_CODES = frozenset({10, 190, 200, 131042})
+_META_DEFINITIVE_CODES = frozenset({100, 131047, 131051, 132000, 132001, 132005, 132007, 132012, 132015, 132016, 132068, 132069})
+
+
+@dataclass
+class MetaTransportOutcome:
+    outcome: str  # sent | rejected_definitive | retryable | config_error | uncertain
+    http_status: Optional[int] = None
+    meta_code: Optional[int] = None
+    meta_subcode: Optional[int] = None
+    detail: str = ""
+
+
+@dataclass
+class ClaimOutcome:
+    ok: bool
+    doc_id: Optional[str] = None
+    reason: Optional[str] = None
+    status: Optional[str] = None
+    data: Optional[dict] = None
+
+
+def _safe_int(value: Any) -> Optional[int]:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_meta_error_payload(body_text: str) -> dict:
+    try:
+        payload = json.loads(body_text)
+    except Exception:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    error = payload.get("error")
+    if isinstance(error, dict):
+        return error
+    return payload if "code" in payload else {}
+
+
+def classify_meta_http_error(http_status: int, body_text: str) -> MetaTransportOutcome:
+    """Clasifica un error HTTP de Meta por código/estructura, no solo por clase.
+
+    - 401/403 => config_error (no revierte)
+    - 408/429 => retryable (no revierte)
+    - 5xx => uncertain (no revierte)
+    - 4xx: parsea `error.code`/`is_transient` de Meta; solo un código
+      definitivamente no reintentable revierte a PENDING; el resto queda
+      uncertain (sin revert).
+    """
+    error = _parse_meta_error_payload(body_text)
+    code = _safe_int(error.get("code"))
+    subcode = _safe_int(error.get("error_subcode"))
+    if http_status in (401, 403):
+        return MetaTransportOutcome("config_error", http_status, code, subcode, "config/auth HTTP status")
+    if http_status in (408, 429):
+        return MetaTransportOutcome("retryable", http_status, code, subcode, "retryable HTTP status")
+    if http_status >= 500:
+        return MetaTransportOutcome("uncertain", http_status, code, subcode, "5xx; delivery state unknown")
+    if error.get("is_transient") is True:
+        return MetaTransportOutcome("retryable", http_status, code, subcode, "Meta is_transient=true")
+    if code in _META_CONFIG_CODES:
+        return MetaTransportOutcome("config_error", http_status, code, subcode, "Meta config/auth error code")
+    if code in _META_RETRYABLE_CODES:
+        return MetaTransportOutcome("retryable", http_status, code, subcode, "Meta retryable error code")
+    if code in _META_DEFINITIVE_CODES:
+        return MetaTransportOutcome("rejected_definitive", http_status, code, subcode, "Meta definitive rejection code")
+    return MetaTransportOutcome("uncertain", http_status, code, subcode, "unclassified Meta error; no revert")
+
+
+def classify_send_exception(exc: Exception) -> MetaTransportOutcome:
+    match = _META_ERROR_PREFIX_RE.match(str(exc))
+    if match:
+        return classify_meta_http_error(int(match.group(1)), match.group(2))
+    return MetaTransportOutcome(
+        "uncertain",
+        None,
+        None,
+        None,
+        f"{type(exc).__name__}: {str(exc)[:300]}",
+    )
+
+
+def _docid_candidates(normalized_phone: str) -> tuple[str, str]:
+    """Candidatos de docId en orden fijo: +57... (formato con +) y 57... (sin +)."""
+    return normalized_phone, normalized_phone.lstrip("+")
+
+
+async def _resolve_existing_docs(db: Any, collection_name: str, normalized_phone: str) -> list:
+    plus_id, plain_id = _docid_candidates(normalized_phone)
+    ref_plus = db.collection(collection_name).document(plus_id)
+    ref_plain = db.collection(collection_name).document(plain_id)
+    snap_plus, snap_plain = await asyncio.gather(ref_plus.get(), ref_plain.get())
+    found = []
+    if getattr(snap_plus, "exists", False):
+        found.append((plus_id, ref_plus, snap_plus))
+    if getattr(snap_plain, "exists", False):
+        found.append((plain_id, ref_plain, snap_plain))
+    return found
+
+
+async def _preflight_targets(db: Any, collection_name: str, targets: list) -> list:
+    """Preflight todo-o-nada: formato/duplicados/existencia/PENDING antes de red.
+
+    Cualquier fallo => HTTP 422 con detalle y cero llamadas a Meta. No se
+    consulta metadata.source ni se usa order_by.
+    """
+    invalid = []
+    resolved = []
+    seen: dict[str, int] = {}
+    for index, target in enumerate(targets):
+        phone = target.celular
+        if phone in seen:
+            invalid.append({
+                "index": index,
+                "celular": phone,
+                "reason": "duplicate_target",
+                "duplicate_of": seen[phone],
+            })
+            continue
+        seen[phone] = index
+        found = await _resolve_existing_docs(db, collection_name, phone)
+        if not found:
+            invalid.append({"index": index, "celular": phone, "reason": "not_found"})
+            continue
+        if len(found) > 1:
+            invalid.append({
+                "index": index,
+                "celular": phone,
+                "reason": "dual_docid_candidates",
+                "doc_ids": [doc_id for doc_id, _, _ in found],
+            })
+            continue
+        doc_id, _ref, snap = found[0]
+        data = snap.to_dict() or {}
+        status = data.get("status")
+        if status != "PENDING":
+            invalid.append({
+                "index": index,
+                "celular": phone,
+                "reason": "not_pending",
+                "status": status,
+                "doc_id": doc_id,
+            })
+            continue
+        resolved.append({
+            "index": index,
+            "celular": phone,
+            "doc_id": doc_id,
+            "data": data,
+        })
+    if invalid:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Targets inválidos; preflight fail-closed: no se envió ningún mensaje.",
+                "invalid_targets": invalid,
+            },
+        )
+    return resolved
+
+
+async def _claim_target(db: Any, collection_name: str, normalized_phone: str) -> ClaimOutcome:
+    """Claim atómico PENDING -> IN_PROGRESS con transacción Firestore real.
+
+    Resolución dual (+57... y 57...) y verificación de estado ocurren dentro
+    de la misma transacción; dos requests concurrentes no pueden reclamar el
+    mismo documento.
+    """
+    plus_id, plain_id = _docid_candidates(normalized_phone)
+    ref_plus = db.collection(collection_name).document(plus_id)
+    ref_plain = db.collection(collection_name).document(plain_id)
+    transaction = db.transaction()
+
+    @firestore.async_transactional
+    async def _txn(txn):
+        snap_plus = await ref_plus.get(transaction=txn)
+        snap_plain = await ref_plain.get(transaction=txn)
+        found = []
+        if getattr(snap_plus, "exists", False):
+            found.append((plus_id, ref_plus, snap_plus))
+        if getattr(snap_plain, "exists", False):
+            found.append((plain_id, ref_plain, snap_plain))
+        if not found:
+            return ClaimOutcome(False, reason="not_found")
+        if len(found) > 1:
+            return ClaimOutcome(False, reason="dual_docid_candidates")
+        doc_id, ref, snap = found[0]
+        data = snap.to_dict() or {}
+        status = data.get("status")
+        if status != "PENDING":
+            return ClaimOutcome(False, doc_id=doc_id, reason="not_pending", status=status, data=data)
+        txn.update(ref, {"status": "IN_PROGRESS", "fecha": firestore.SERVER_TIMESTAMP})
+        return ClaimOutcome(True, doc_id=doc_id, data=data)
+
+    return await _txn(transaction)
+
+
+async def _record_campaign_attempt(
+    db: Any,
+    collection_name: str,
+    doc_id: str,
+    *,
+    outcome: str,
+    http_status: Optional[int] = None,
+    meta_code: Optional[int] = None,
+    meta_subcode: Optional[int] = None,
+    wamid: Optional[str] = None,
+    detail: str = "",
+    revert_to_pending: bool = False,
+    variant: Optional[str] = None,
+    template_name: Optional[str] = None,
+    mark_sent: bool = False,
+) -> None:
+    payload: dict[str, Any] = {
+        "metadata.campaign_last_attempt": {
+            "outcome": outcome,
+            "http_status": http_status,
+            "meta_code": meta_code,
+            "meta_subcode": meta_subcode,
+            "wamid": wamid,
+            "variant": variant,
+            "template": template_name,
+            "detail": (detail or "")[:500],
+            "at": firestore.SERVER_TIMESTAMP,
+        }
+    }
+    if mark_sent:
+        # [BOT-CAMPAIGN-TARGETS-001 MEDIUM] Compatibilidad con dashboard/legacy:
+        # restaurar campos que escribía el handler anterior tras el 200 de Meta.
+        payload["ab_template_sent"] = f"variante_{variant}"
+        payload["template_timestamp"] = firestore.SERVER_TIMESTAMP
+        payload["updated_at"] = firestore.SERVER_TIMESTAMP
+    if revert_to_pending:
+        payload["status"] = "PENDING"
+    await db.collection(collection_name).document(doc_id).update(payload)
+
+
 @router.post("/campaign/start", response_model=CampaignResponse)
 async def start_campaign(
     request: CampaignRequest = Body(...),
     x_admin_api_key: Optional[str] = Header(None, alias="X-Admin-API-Key")
 ):
-    """
-    Orchestrator for Meta Template mass sending with A/B testing and 
-    Greeting Bounce mitigation via synchronous ghost history injection.
+    """Orchestrator de campaña por targets explícitos (BOT-CAMPAIGN-TARGETS-001 v3).
+
+    No consulta la cola legacy PENDING/BULK_IMPORT_V2.0 ni acepta `limit`.
+    Preflight todo-o-nada (formato, duplicados, existencia dual y PENDING)
+    antes de cualquier llamada a Meta. Claim atómico por transacción y
+    clasificación de outcomes: solo rechazo definitivo de Meta revierte a
+    PENDING; retryable/config/uncertain retienen el claim (sin revert ciego).
     """
     # 1. AUTHENTICATION
     if not x_admin_api_key or x_admin_api_key != settings.admin_api_key:
@@ -403,124 +688,159 @@ async def start_campaign(
         from app.services.whatsapp_service import whatsapp_service
         from app.services.memory_service import memory_service
         from app.services.template_service import template_service
-        from app.core.utils import PhoneNormalizer
 
-        db = firestore.AsyncClient() # Use AsyncClient for better performance in loops
-        prospectos_ref = db.collection(settings.firestore_collection)
-        
-        # Query prospects with status 'PENDING'
-        logger.info(f"Buscando prospectos en la colección {settings.firestore_collection} con estado PENDING")
-        query = prospectos_ref.where("status", "==", "PENDING").where("metadata.source", "==", "BULK_IMPORT_V2.0").limit(request.limit)
-        
-        try:
-            docs_list = [doc async for doc in query.stream()]
-            logger.info(f"🔎 Documentos crudos encontrados en Firestore: {len(docs_list)}")
-            
-            if not docs_list:
-                logger.critical("⚠️ Alerta: La consulta de campaña no encontró prospectos. Verifica el filtro de metadata.source (Actual: BULK_IMPORT_V2.0)")
-                
-        except Exception as e:
-            logger.error(f"❌ Error en consulta Firestore: {str(e)}", exc_info=True)
-            raise HTTPException(status_code=500, detail=str(e))
-        
-        # [NO-CODE TEMPLATES] Fetch dynamic fields from Firestore cache
+        db = firestore.AsyncClient()
+        collection_name = settings.firestore_collection
+
+        # 2. PREFLIGHT TODO-O-NADA (antes de cualquier llamada a Meta)
+        resolved = await _preflight_targets(db, collection_name, request.targets)
+
         fields_a = await template_service.get_template_fields(request.template_a)
         fields_b = await template_service.get_template_fields(request.template_b)
-        
+
         processed_count = 0
         variants_count = {"a": 0, "b": 0}
-        errors = []
+        errors: list[dict[str, Any]] = []
 
-        for i, doc in enumerate(docs_list):
-            prospect_data = doc.to_dict()
-            raw_phone = prospect_data.get("celular")
-            to_phone = str(raw_phone).strip() if raw_phone else ""
+        for item in resolved:
+            index = item["index"]
+            to_phone = item["celular"]
 
-            if not to_phone:
-                logger.warning(f"⚠️ Saltando doc {doc.id}: No posee campo celular válido.")
+            claim = await _claim_target(db, collection_name, to_phone)
+            if not claim.ok:
+                errors.append({
+                    "index": index,
+                    "celular": to_phone,
+                    "doc_id": claim.doc_id,
+                    "stage": "claim",
+                    "outcome": "claim_lost",
+                    "reason": claim.reason,
+                })
                 continue
-            
-            # A/B Logic (50/50 split)
-            variant = "a" if i % 2 == 0 else "b"
+
+            doc_id = claim.doc_id
+            prospect_data = claim.data or item["data"]
+            variant = "a" if index % 2 == 0 else "b"
             template_to_use = request.template_a if variant == "a" else request.template_b
             fields_to_use = fields_a if variant == "a" else fields_b
-            
-            # [NO-CODE TEMPLATES] Mapping Variables Strict Extraction
+
             parameters = []
-            for field in fields_to_use:
-                # Regla de Negocio: Las celdas nunca vienen vacías, sin fallbacks.
+            for field in fields_to_use or []:
                 val = str(prospect_data.get(field)).strip()
                 parameters.append({"type": "text", "text": val})
-            
-            # Estructura Meta API exacta
             components = []
             if parameters:
-                components = [
-                    {
-                        "type": "body",
-                        "parameters": parameters
-                    }
-                ]
-            
-            try:
-                # [CRITICAL: GREETING BOUNCE FIX & PERSISTENCE FIRST] 
-                # Synchronous injection of ghost history to skip greeting detector in whatsapp.py
-                # This ensures that when the user replies, current_history > 1
-                try:
-                    await memory_service.save_message(
-                        to_phone, 
-                        "model", 
-                        f"[SISTEMA: Campaña de Reactivación Enviada - Variante {variant.upper()}]",
-                        blocking=True
-                    )
-                except Exception as db_err:
-                    logger.error(f"❌ Error persisting campaign history for documento {doc.id} (to_phone: {to_phone}): {str(db_err)}")
-                    errors.append({"doc_id": doc.id, "to_phone": to_phone, "error": f"Firestore Error: {str(db_err)}"})
-                    continue
+                components = [{"type": "body", "parameters": parameters}]
 
-                # [TRANSPORT] Send Meta Template
-                # WHY: `phone_number_id` se propaga desde request.phone_id para
-                # permitir el envío desde un número de negocio específico.
-                # Si es None, whatsapp_service usa el fallback a self.phone_number_id
-                # (var de entorno PHONE_NUMBER_ID). Esto garantiza retrocompatibilidad.
-                await whatsapp_service.send_template_message(
-                    to_phone=to_phone, 
+            # Ghost history before transport (persistencia primero).
+            # [BOT-CAMPAIGN-TARGETS-001 HIGH] Usar la referencia EXACTA del doc
+            # reclamado (p. ej. docId 57... sin '+'); save_message normalizaría
+            # a +57... y escribiría la historia en otro documento.
+            doc_ref = db.collection(collection_name).document(doc_id)
+            try:
+                await memory_service.save_message_for_doc(
+                    doc_ref,
+                    "model",
+                    f"[SISTEMA: Campaña de Reactivación Enviada - Variante {variant.upper()}]",
+                )
+            except Exception as db_err:
+                logger.error(f"❌ Error persisting campaign history for documento {doc_id} (to_phone: {to_phone}): {str(db_err)}")
+                try:
+                    await _record_campaign_attempt(
+                        db, collection_name, doc_id,
+                        outcome="ghost_history_failed",
+                        detail=str(db_err),
+                        revert_to_pending=True,
+                        variant=variant,
+                        template_name=template_to_use,
+                    )
+                except Exception as revert_err:
+                    logger.critical(f"💥 CRITICAL: no se pudo revertir a PENDING {doc_id}: {revert_err}")
+                errors.append({
+                    "index": index,
+                    "celular": to_phone,
+                    "doc_id": doc_id,
+                    "stage": "ghost_history",
+                    "outcome": "local_failure",
+                    "error": f"Firestore Error: {str(db_err)}",
+                })
+                continue
+
+            try:
+                send_result = await whatsapp_service.send_template_message(
+                    to_phone=to_phone,
                     template_name=template_to_use,
                     components=components,
                     language_code=request.language,
-                    phone_number_id=request.phone_id
+                    phone_number_id=request.phone_id,
                 )
-                
-                # [ARCH-BULK-META-010] Update Firestore Document.
-                # Se restaura la lógica para transición INMEDIATA a IN_PROGRESS tras el 200 OK de Meta.
+            except Exception as send_exc:
+                outcome = classify_send_exception(send_exc)
+                revert = outcome.outcome == "rejected_definitive"
+                logger.error(
+                    f"❌ Error transportando campaña a {to_phone} ({doc_id}): "
+                    f"outcome={outcome.outcome} http={outcome.http_status} meta_code={outcome.meta_code}"
+                )
                 try:
-                    await doc.reference.update({
-                        "ab_template_sent": f"variante_{variant}",
-                        "template_timestamp": firestore.SERVER_TIMESTAMP,
-                        "status": "IN_PROGRESS",
-                        "updated_at": firestore.SERVER_TIMESTAMP
-                    })
-                except Exception as update_err:
-                    logger.critical(f"💥 CRITICAL: Falló la actualización de estado a IN_PROGRESS para {doc.id}: {str(update_err)}")
-                
-                processed_count += 1
-                variants_count[variant] += 1
-                
-            except Exception as e:
-                logger.error(f"❌ Error processing prospect {doc.id} (to_phone: {to_phone}): {str(e)}")
-                errors.append({"doc_id": doc.id, "to_phone": to_phone, "error": str(e)})
+                    await _record_campaign_attempt(
+                        db, collection_name, doc_id,
+                        outcome=outcome.outcome,
+                        http_status=outcome.http_status,
+                        meta_code=outcome.meta_code,
+                        meta_subcode=outcome.meta_subcode,
+                        detail=outcome.detail,
+                        revert_to_pending=revert,
+                        variant=variant,
+                        template_name=template_to_use,
+                    )
+                except Exception as persist_err:
+                    logger.critical(f"💥 CRITICAL: no se pudo persistir outcome {doc_id}: {persist_err}")
+                errors.append({
+                    "index": index,
+                    "celular": to_phone,
+                    "doc_id": doc_id,
+                    "stage": "transport",
+                    "outcome": outcome.outcome,
+                    "http_status": outcome.http_status,
+                    "meta_code": outcome.meta_code,
+                    "meta_subcode": outcome.meta_subcode,
+                    "error": str(send_exc),
+                })
+                continue
+
+            wamid = None
+            if isinstance(send_result, dict):
+                messages = send_result.get("messages") or []
+                if messages and isinstance(messages[0], dict):
+                    wamid = messages[0].get("id")
+            try:
+                await _record_campaign_attempt(
+                    db, collection_name, doc_id,
+                    outcome="sent",
+                    wamid=wamid,
+                    variant=variant,
+                    template_name=template_to_use,
+                    mark_sent=True,
+                )
+            except Exception as update_err:
+                logger.critical(f"💥 CRITICAL: falló persistencia de intento enviado para {doc_id}: {update_err}")
+
+            processed_count += 1
+            variants_count[variant] += 1
 
         return CampaignResponse(
-            success=True,
+            success=len(errors) == 0 and processed_count == len(resolved),
+            requested=len(resolved),
             processed=processed_count,
             variants=variants_count,
-            errors=errors
+            errors=errors,
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"💥 Critical error in campaign orchestrator: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
-
 
 
 @router.get("/health")

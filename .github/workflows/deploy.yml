@@ -6,7 +6,13 @@ on:
       - main
 
 jobs:
+  # [BOT-CERTIFICACION-VIGENTE-001 F3] Gate físico de promoción: QA corre en
+  # el mismo SHA antes del deploy; si QA falla, deploy queda skipped.
+  qa:
+    uses: ./.github/workflows/qa-pipeline.yml
+
   deploy:
+    needs: [qa]
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -75,8 +81,8 @@ jobs:
       # además el paso erradicado apuntaba a la SA compute default mientras prod corre
       # con SA personalizada).
       # [BOT-IAM-LEAST-PRIV-EXEC-002] Runtime prod con SA dedicada de mínimo
-      # privilegio (--service-account bot-runtime-prod@ en main). El acceso a
-      # secretos se concede por recurso:
+      # privilegio (--service-account más abajo). El acceso a secretos se
+      # concede por recurso:
       #   - runtime prod: bot-runtime-prod@tiendalasmotos.iam.gserviceaccount.com
       #   - runtime beta: bot-runtime-beta@tiendalasmotos.iam.gserviceaccount.com
       # bot-admin@ retirada (deshabilitada 2026-12-24, BOT-IAM-CRED-RETIRE-001).
@@ -111,6 +117,7 @@ jobs:
             --build-service-account=projects/tiendalasmotos/serviceAccounts/bot-build@tiendalasmotos.iam.gserviceaccount.com \
             --region us-central1 \
             --project tiendalasmotos \
+            --service-account=bot-runtime-prod@tiendalasmotos.iam.gserviceaccount.com \
             --set-env-vars="PHONE_NUMBER_ID=${{ secrets.PHONE_NUMBER_ID }},FIRESTORE_COLLECTION=prospectos,WEBHOOK_VERIFY_TOKEN=${{ secrets.WEBHOOK_VERIFY_TOKEN }},ADMIN_API_KEY=${{ secrets.ADMIN_API_KEY }},WHATSAPP_APP_SECRET=${{ secrets.WHATSAPP_APP_SECRET }},LANGFUSE_PUBLIC_KEY=${{ secrets.LANGFUSE_PUBLIC_KEY }},LANGFUSE_SECRET_KEY=${{ secrets.LANGFUSE_SECRET_KEY }},LANGFUSE_HOST=https://cloud.langfuse.com,GEMINI_COLD_CALL_TIMEOUT_S=30,STORAGE_BUCKET=tiendalasmotos-documents" \
             --set-secrets="WHATSAPP_TOKEN=WHATSAPP_TOKEN:latest,QWEN_OMNI_API_KEY=QWEN_OMNI_API_KEY:latest,QWEN_TURBO_API_KEY=QWEN_TURBO_API_KEY:latest,QWEN_BASE_URL=QWEN_BASE_URL:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest" \
             --min-instances=1 \

@@ -6,7 +6,13 @@ on:
       - beta
 
 jobs:
+  # [BOT-CERTIFICACION-VIGENTE-001 F3] Mismo gate físico que prod: QA
+  # reutilizable en el mismo SHA antes de desplegar a beta.
+  qa:
+    uses: ./.github/workflows/qa-pipeline.yml
+
   deploy:
+    needs: [qa]
     runs-on: ubuntu-latest
     permissions:
       id-token: write

@@ -1,8 +1,12 @@
 name: Antigravity WA Bot CI/CD Pipeline
 
 on:
+  # [BOT-CERTIFICACION-VIGENTE-001 F3] QA reutilizable: deploy.yml y
+  # deploy-beta.yml lo invocan como job `qa` (mismo SHA por construcción) y
+  # el job `deploy` depende de él con `needs: [qa]`.
+  workflow_call:
   push:
-    branches: [ main, dev ]
+    branches: [ dev ]
   pull_request:
     branches: [ main, dev ]
 
@@ -35,6 +39,13 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v5
+        with:
+          # [BOT-CERTIFICACION-VIGENTE-001 F1] Gitleaks calcula el rango
+          # before^..after del push/PR; con checkout shallow (depth 1) el
+          # parent no existe y falla con "unknown revision" antes de pytest.
+          # Historial completo restaura el rango incremental sin escanear
+          # toda la historia en cada run.
+          fetch-depth: 0
 
       # [BOT-BUILD-SECURITY-202] Barrera anti-filtración de secretos (Fase 5).
       # Escanea el rango del push/PR: bloquea cualquier credencial NUEVA con
@@ -43,6 +54,11 @@ jobs:
       # activarlo aquí antes del scrub dejaría el gate rojo por la deuda histórica.
       - name: Secret Leak Gate (Gitleaks)
         uses: gitleaks/gitleaks-action@v3.0.0
+        env:
+          # [BOT-CERTIFICACION-VIGENTE-001 F1] En pull_request gitleaks-action
+          # v3 exige el token para listar los commits del PR (sin él aborta
+          # antes de escanear: "GITHUB_TOKEN is now required to scan pull requests").
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # [BOT-BUILD-CICD-SECRET-REF-204] Guard de regresión: PROHIBIDO reintroducir
       # WHATSAPP_TOKEN como literal en flags de env vars de cualquier workflow
@@ -111,7 +127,10 @@ jobs:
 
       - name: Spin up FastAPI Bot Server
         run: |
-          uv run uvicorn app.main:app --port 8000 &
+          # [BOT-QA-HTTP-HARNESS-001] Arnés con dobles de borde (catálogo 60 +
+          # sin I/O GCP) para que el guard HA-2 estricto no devuelva 503 en QA
+          # sin credenciales. No toca app/ ni debilita aserciones.
+          uv run python tests/integration/qa_http_server.py &
           sleep 5
 
       - name: Execute Playwright Integration Tests
@@ -119,9 +138,13 @@ jobs:
 
       - name: Install Grafana k6
         run: |
-          curl -sL https://dl.k6.io/key.gpg | sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --import
+          # [BOT-CERTIFICACION-VIGENTE-001] La clave de dl.k6.io llega
+          # ASCII-armored; apt exige keyring binario OpenPGP. --import con
+          # --keyring genera formato no soportado (NO_PUBKEY C780D0BDB1A69C86).
+          curl -fsSL https://dl.k6.io/key.gpg | sudo gpg --dearmor --yes -o /usr/share/keyrings/k6-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
-          sudo apt-get update && sudo apt-get install -y k6
+          sudo apt-get update
+          sudo apt-get install -y k6
 
       - name: Execute Performance Test (Grafana k6)
         uses: grafana/run-k6-action@v1
