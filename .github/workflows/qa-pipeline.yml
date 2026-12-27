@@ -35,6 +35,13 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v5
+        with:
+          # [BOT-CERTIFICACION-VIGENTE-001 F1] Gitleaks calcula el rango
+          # before^..after del push/PR; con checkout shallow (depth 1) el
+          # parent no existe y falla con "unknown revision" antes de pytest.
+          # Historial completo restaura el rango incremental sin escanear
+          # toda la historia en cada run.
+          fetch-depth: 0
 
       # [BOT-BUILD-SECURITY-202] Barrera anti-filtración de secretos (Fase 5).
       # Escanea el rango del push/PR: bloquea cualquier credencial NUEVA con
