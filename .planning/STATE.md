@@ -1,6 +1,6 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.41 | Hito: BOT-BUILD-DOC-LEDGER-SYNC-GATE-001 — feat(f5): gate fail-closed de consistencia del ledger C5 en check y certify | Coherence Score:  1.000 (Certificado vía GSD Framework — 1928/1929 items puntuables PASSED, 0 failed, 1 skipped (integration-sin-credenciales); perímetro canónico: repo completo = 1929 items recolectados = 1868 tests/ + 61 scripts/)
+Versión: v10.78.42 | Hito: BOT-CERTIFICACION-VIGENTE-001 — feat(ci): F3 gate físico de promoción — QA reusable workflow + needs en deploy y deploy-beta | Coherence Score:  0.995 (Certificado vía GSD Framework — SHA f31319ad1f229143f97bf5ab7935dc6520104ade; 1933/1942 items puntuables PASSED, 0 failed, 0 errors, 9 skipped (integration-sin-credenciales); subtests 2 passed / 0 failed; perímetro canónico: repo completo = 1942 items recolectados = 1881 tests/ + 61 scripts/; skips incluidos en el Score)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
@@ -12,6 +12,15 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72
 
 ### Current Position
+**Phase:** BOT-CERTIFICACION-VIGENTE-001 (v10.78.42) — feat(ci): F3 gate físico de promoción — QA reusable workflow + needs en deploy y deploy-beta.
+- **Evidencia:** [BOT-CERTIFICACION-VIGENTE-001] feat(ci): F3 gate físico de promoción — QA reusable workflow + needs en deploy y deploy-beta
+- **Componentes:** `.github/workflows/deploy-beta.yml`, `.github/workflows/deploy.yml`, `.github/workflows/qa-pipeline.yml`
+- **Certificación: SHA f31319ad1f229143f97bf5ab7935dc6520104ade; pytest 1933 passed / 0 failed / 0 errors / 9 skipped; subtests 2 passed / 0 failed; denominador M4-003: 1942 (1881 tests/ + 61 scripts/); Score 0.995 (skips incluidos); C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.42):
+  - **Documento Maestro:** hito 87 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.42.
+  - **Verificación:** `npx agent-cli eval` → SHA f31319ad1f229143f97bf5ab7935dc6520104ade; 1933/1942 PASSED, 0 failed, 0 errors, 9 skipped, subtests 2 passed / 0 failed; Score 0.995 (skips incluidos).
+### Posición anterior (BOT-BUILD-DOC-LEDGER-SYNC-GATE-001)
 **Phase:** BOT-BUILD-DOC-LEDGER-SYNC-GATE-001 (v10.78.41) — feat(f5): gate fail-closed de consistencia del ledger C5 en check y certify.
 - **Evidencia:** Gate fail-closed de consistencia del ledger C5 (D1/D2/D3, umbral por ventanas, K1, exención versionada); 25 pines nuevos; propagación C5-249..252, 265..267 y 268..270 en Maestro/ROADMAP; gate no aplicado a reconcile/backfill/append/reconcile-hito; sin cambios en app/ ni C4.
 - **Componentes:** `.opencode/scripts/f5_doc_sync.py`, `.planning/ROADMAP.md`, `.planning/STATE.md`, `docs/DOCUMENTO_MAESTRO.md`, `tests/test_f5_ledger_sync.py`
@@ -635,9 +644,9 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-DOC-C5-208-CLOSURE (v10.78.40) — Certificación F5: cierre deuda C5-208 + regla F5 anti-sed.
-**Current:** BOT-BUILD-DOC-LEDGER-SYNC-GATE-001 (v10.78.41) — feat(f5): gate fail-closed de consistencia del ledger C5 en check y certify.
-**Next:** C5-273/C5-274/C5-277 — higiene de credenciales, pendiente de orden de Tobias.
+**Previous:** BOT-BUILD-DOC-LEDGER-SYNC-GATE-001 (v10.78.41) — feat(f5): gate fail-closed de consistencia del ledger C5 en check y certify.
+**Current:** BOT-CERTIFICACION-VIGENTE-001 (v10.78.42) — feat(ci): F3 gate físico de promoción — QA reusable workflow + needs en deploy y deploy-beta.
+**Next:** BOT-CAMPAIGN-TARGETS-001 — rebase sobre main y PR tras F5
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
@@ -648,4 +657,4 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 - **opencode/deepseek-v4.1-flash:** ID de modelo certificado para planner/orquestador. Display name en UI: 'DeepSeek V4.1 Flash 1017'. No es la herramienta OpenCode ni la app DSH.
 
 ---
-*Last updated: 2026-12-25 (BOT-DOCS-C6-IAM-002 completado; sin hito; v10.78.41)*
+*Last updated: 2026-12-27 (BOT-CERTIFICACION-VIGENTE-001 completado; hito 87; v10.78.42)*
