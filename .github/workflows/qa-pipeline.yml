@@ -134,9 +134,13 @@ jobs:
 
       - name: Install Grafana k6
         run: |
-          curl -sL https://dl.k6.io/key.gpg | sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --import
+          # [BOT-CERTIFICACION-VIGENTE-001] La clave de dl.k6.io llega
+          # ASCII-armored; apt exige keyring binario OpenPGP. --import con
+          # --keyring genera formato no soportado (NO_PUBKEY C780D0BDB1A69C86).
+          curl -fsSL https://dl.k6.io/key.gpg | sudo gpg --dearmor --yes -o /usr/share/keyrings/k6-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
-          sudo apt-get update && sudo apt-get install -y k6
+          sudo apt-get update
+          sudo apt-get install -y k6
 
       - name: Execute Performance Test (Grafana k6)
         uses: grafana/run-k6-action@v1
