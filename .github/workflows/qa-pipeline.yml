@@ -50,6 +50,11 @@ jobs:
       # activarlo aquí antes del scrub dejaría el gate rojo por la deuda histórica.
       - name: Secret Leak Gate (Gitleaks)
         uses: gitleaks/gitleaks-action@v3.0.0
+        env:
+          # [BOT-CERTIFICACION-VIGENTE-001 F1] En pull_request gitleaks-action
+          # v3 exige el token para listar los commits del PR (sin él aborta
+          # antes de escanear: "GITHUB_TOKEN is now required to scan pull requests").
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # [BOT-BUILD-CICD-SECRET-REF-204] Guard de regresión: PROHIBIDO reintroducir
       # WHATSAPP_TOKEN como literal en flags de env vars de cualquier workflow
