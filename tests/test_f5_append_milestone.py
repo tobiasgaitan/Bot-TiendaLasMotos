@@ -100,8 +100,13 @@ def _write_fixture(tmp_path: Path, doc: str = DOC, state: str = STATE, roadmap: 
     return f5.RepoPaths.from_root(tmp_path)
 
 
+TEST_SHA = "b" * 40
+
+
 def _metrics(passed: int = 978, failed: int = 0, skipped: int = 0, score: str = "1.000"):
-    return f5.EvalMetrics(passed=passed, failed=failed, skipped=skipped, score=score)
+    return f5.EvalMetrics(
+        passed=passed, failed=failed, skipped=skipped, score=score, sha=TEST_SHA
+    )
 
 
 def _append(paths, **overrides):

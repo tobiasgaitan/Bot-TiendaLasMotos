@@ -228,6 +228,16 @@ class EvalMetrics:
     failed: int
     skipped: int
     score: str
+    # [BOT-CERTIFICACION-VIGENTE-001 F5] Contabilidad cruda del eval:
+    # errores de colección/ejecución, xfail/xpass, subtests (aparte) y SHA del
+    # árbol que produjo el log. El Score incluye skips en el denominador.
+    errors: int = 0
+    xfailed: int = 0
+    xpassed: int = 0
+    subtests_passed: int = 0
+    subtests_failed: int = 0
+    collected: int | None = None
+    sha: str = ""
     # [BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001] Evidencia de la razón de cada skip.
     # Default 0: un skip sin evidencia nunca se acepta (fail-closed).
     skipped_marked: int = 0
@@ -1011,6 +1021,21 @@ def _eval_counts_text(total: int, passed: int | None, skipped: int) -> str:
     )
 
 
+def _metrics_render_kwargs(metrics: EvalMetrics | None) -> dict[str, Any]:
+    """Campos de conteo crudo para los renderizadores (vacío si no hay metrics)."""
+    if metrics is None:
+        return {}
+    return {
+        "passed": metrics.passed,
+        "skipped": metrics.skipped,
+        "sha": metrics.sha,
+        "failed": metrics.failed,
+        "errors": metrics.errors,
+        "subtests_passed": metrics.subtests_passed,
+        "subtests_failed": metrics.subtests_failed,
+    }
+
+
 def _certification_text(
     denominator: str | None,
     score: str,
@@ -1018,9 +1043,23 @@ def _certification_text(
     *,
     passed: int | None = None,
     skipped: int = 0,
+    sha: str = "",
+    failed: int = 0,
+    errors: int = 0,
+    subtests_passed: int = 0,
+    subtests_failed: int = 0,
 ) -> str:
     if denominator:
         total, _, _ = parse_denominator(denominator)
+        if sha:
+            if passed is None:
+                raise F5Error("Renderizado con SHA exige passed explícito.")
+            return (
+                f"Certificación: SHA {sha}; pytest {passed} passed / {failed} failed / "
+                f"{errors} errors / {skipped} skipped; subtests {subtests_passed} passed / "
+                f"{subtests_failed} failed; denominador M4-003: {denominator}; "
+                f"Score {score} (skips incluidos)"
+            )
         return (
             f"Certificación: {_eval_counts_text(total, passed, skipped)} "
             f"(denominador M4-003: {denominator}); Score {score}"
@@ -1048,6 +1087,11 @@ def render_milestone(
     c5: str | None = None,
     passed: int | None = None,
     skipped: int = 0,
+    sha: str = "",
+    failed: int = 0,
+    errors: int = 0,
+    subtests_passed: int = 0,
+    subtests_failed: int = 0,
 ) -> str:
     parts = []
     if components:
@@ -1056,7 +1100,16 @@ def render_milestone(
         parts.append(f"Evidencia: {evidence}")
     parts.append(
         _certification_text(
-            denominator, score, c5, passed=passed, skipped=skipped
+            denominator,
+            score,
+            c5,
+            passed=passed,
+            skipped=skipped,
+            sha=sha,
+            failed=failed,
+            errors=errors,
+            subtests_passed=subtests_passed,
+            subtests_failed=subtests_failed,
         )
     )
     parts.append(c4_status)
@@ -1078,14 +1131,29 @@ def render_matrix_row(
     c5: str | None = None,
     passed: int | None = None,
     skipped: int = 0,
+    sha: str = "",
+    failed: int = 0,
+    errors: int = 0,
+    subtests_passed: int = 0,
+    subtests_failed: int = 0,
 ) -> str:
     if denominator:
         total, _, _ = parse_denominator(denominator)
-        certification = (
-            f"**Denominador REAL: {denominator}; "
-            f"{_eval_counts_text(total, passed, skipped)}; "
-            f"Score {score}.**"
-        )
+        if sha:
+            if passed is None:
+                raise F5Error("Renderizado con SHA exige passed explícito.")
+            certification = (
+                f"**Denominador REAL: {denominator}; SHA {sha}; "
+                f"pytest {passed} passed / {failed} failed / {errors} errors / "
+                f"{skipped} skipped; subtests {subtests_passed} passed / "
+                f"{subtests_failed} failed; Score {score} (skips incluidos).**"
+            )
+        else:
+            certification = (
+                f"**Denominador REAL: {denominator}; "
+                f"{_eval_counts_text(total, passed, skipped)}; "
+                f"Score {score}.**"
+            )
     else:
         marker = c5 or "C5 pendiente"
         certification = (
@@ -1105,23 +1173,49 @@ def _replace_coherence(
     *,
     passed: int | None = None,
     skipped: int = 0,
+    sha: str = "",
+    failed: int = 0,
+    errors: int = 0,
+    subtests_passed: int = 0,
+    subtests_failed: int = 0,
 ) -> str:
     total, tests, scripts = parse_denominator(denominator)
-    if skipped:
+    if sha:
         if passed is None:
-            raise F5Error("Renderizado con skipped > 0 exige passed explícito.")
-        counts = (
-            f"{passed}/{total} items puntuables PASSED, 0 failed, "
-            f"{skipped} skipped ({SKIP_MARKER})"
+            raise F5Error("Renderizado con SHA exige passed explícito.")
+        if skipped:
+            counts = (
+                f"{passed}/{total} items puntuables PASSED, {failed} failed, "
+                f"{errors} errors, {skipped} skipped ({SKIP_MARKER})"
+            )
+        else:
+            counts = (
+                f"{passed}/{total} items puntuables PASSED, {failed} failed, "
+                f"{errors} errors, 0 skipped"
+            )
+        replacement = (
+            f"Coherence Score:  {score} (Certificado vía GSD Framework — "
+            f"SHA {sha}; {counts}; "
+            f"subtests {subtests_passed} passed / {subtests_failed} failed; "
+            f"perímetro canónico: repo completo = {total} items recolectados = "
+            f"{tests} tests/ + {scripts} scripts/; skips incluidos en el Score)"
         )
     else:
-        counts = f"{total}/{total} items puntuables PASSED, 0 failed, 0 skipped"
-    replacement = (
-        f"Coherence Score:  {score} (Certificado vía GSD Framework — "
-        f"{counts}; "
-        f"perímetro canónico: repo completo = {total} items recolectados = "
-        f"{tests} tests/ + {scripts} scripts/)"
-    )
+        if skipped:
+            if passed is None:
+                raise F5Error("Renderizado con skipped > 0 exige passed explícito.")
+            counts = (
+                f"{passed}/{total} items puntuables PASSED, 0 failed, "
+                f"{skipped} skipped ({SKIP_MARKER})"
+            )
+        else:
+            counts = f"{total}/{total} items puntuables PASSED, 0 failed, 0 skipped"
+        replacement = (
+            f"Coherence Score:  {score} (Certificado vía GSD Framework — "
+            f"{counts}; "
+            f"perímetro canónico: repo completo = {total} items recolectados = "
+            f"{tests} tests/ + {scripts} scripts/)"
+        )
     new_line, count = re.subn(r"Coherence Score:\s+.*$", replacement, line)
     if count == 0:
         raise F5Error("No se encontró el campo 'Coherence Score' en el header.")
@@ -1185,20 +1279,34 @@ def _state_current_block(
     c4_status: str,
     passed: int | None = None,
     skipped: int = 0,
+    sha: str = "",
+    failed: int = 0,
+    errors: int = 0,
+    subtests_passed: int = 0,
+    subtests_failed: int = 0,
 ) -> list[str]:
     total, _, _ = parse_denominator(denominator)
-    verification = (
-        f"{total}/{total}"
-        if not skipped
-        else f"{passed}/{total} PASSED, {skipped} skipped ({SKIP_MARKER})"
-    )
+    if sha:
+        verification = (
+            f"SHA {sha}; {passed}/{total} PASSED, {failed} failed, {errors} errors, "
+            f"{skipped} skipped, subtests {subtests_passed} passed / "
+            f"{subtests_failed} failed; Score {score} (skips incluidos)"
+        )
+        verification_suffix = ""
+    else:
+        verification = (
+            f"{total}/{total}"
+            if not skipped
+            else f"{passed}/{total} PASSED, {skipped} skipped ({SKIP_MARKER})"
+        )
+        verification_suffix = f", Score {score}"
     return [
         "### Current Position",
         f"**Phase:** {ticket} ({version}) — {title}.",
         f"- **Evidencia:** {evidence}",
         f"- **Componentes:** {components}",
         (
-            f"- **{_certification_text(denominator, score, passed=passed, skipped=skipped)}; "
+            f"- **{_certification_text(denominator, score, passed=passed, skipped=skipped, sha=sha, failed=failed, errors=errors, subtests_passed=subtests_passed, subtests_failed=subtests_failed)}; "
             f"{c4_status}"
         ),
         f"**Status:** CERTIFICADO — F5 COMPLETADO ({version}):",
@@ -1209,7 +1317,7 @@ def _state_current_block(
         f"  - **STATE.md / ROADMAP.md:** sincronizados a {version}.",
         (
             "  - **Verificación:** `npx agent-cli eval` → "
-            f"{verification}, Score {score}."
+            f"{verification}{verification_suffix}."
         ),
     ]
 
@@ -1224,6 +1332,11 @@ def _update_state_header(
     version_index: int,
     passed: int | None = None,
     skipped: int = 0,
+    sha: str = "",
+    failed: int = 0,
+    errors: int = 0,
+    subtests_passed: int = 0,
+    subtests_failed: int = 0,
 ) -> None:
     line = lines[version_index]
     line, count = STATE_VERSION_RE.subn(rf"\g<1>{version}", line, count=1)
@@ -1235,7 +1348,16 @@ def _update_state_header(
     if count == 0:
         raise F5Error("No se pudo actualizar el campo 'Hito:' en STATE.md.")
     lines[version_index] = _replace_coherence(
-        line, denominator, score, passed=passed, skipped=skipped
+        line,
+        denominator,
+        score,
+        passed=passed,
+        skipped=skipped,
+        sha=sha,
+        failed=failed,
+        errors=errors,
+        subtests_passed=subtests_passed,
+        subtests_failed=subtests_failed,
     )
 
 
@@ -1307,8 +1429,7 @@ def apply_reconcile(
             doc_lines[0],
             denominator,
             metrics.score,
-            passed=metrics.passed,
-            skipped=metrics.skipped,
+            **_metrics_render_kwargs(metrics),
         )
         _update_m4_canonical(
             doc_lines, target_version, denominator, skipped=metrics.skipped
@@ -1320,8 +1441,7 @@ def apply_reconcile(
             denominator=denominator,
             score=metrics.score,
             version_index=state.version_index,
-            passed=metrics.passed,
-            skipped=metrics.skipped,
+            **_metrics_render_kwargs(metrics),
         )
     else:
         line = state_lines[state.version_index]
@@ -1465,6 +1585,11 @@ def apply_certify(
         )
 
     _check_eval_policy(metrics, denominator, DenominatorError)
+    if metrics.sha != commit.sha:
+        raise DenominatorError(
+            f"SHA del eval {metrics.sha!r} != commit certificado {commit.sha!r}; "
+            "el log no corresponde al árbol que se pretende certificar."
+        )
 
     previous_version = doc.header_version
     version = next_patch(previous_version)
@@ -1484,8 +1609,7 @@ def apply_certify(
         denominator=denominator,
         score=metrics.score,
         c4_status=c4,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
     matrix_row = render_matrix_row(
         ticket=commit.ticket,
@@ -1494,8 +1618,7 @@ def apply_certify(
         description=commit.title,
         denominator=denominator,
         score=metrics.score,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
 
     # Matrix first: inserting the milestone above the table would shift its anchors.
@@ -1513,8 +1636,7 @@ def apply_certify(
         doc_lines[0],
         denominator,
         metrics.score,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
     _update_m4_canonical(doc_lines, version, denominator, skipped=metrics.skipped)
 
@@ -1532,8 +1654,7 @@ def apply_certify(
         denominator=denominator,
         score=metrics.score,
         version_index=state.version_index,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
 
     old_current = ""
@@ -1558,8 +1679,7 @@ def apply_certify(
         denominator=denominator,
         score=metrics.score,
         c4_status=c4,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
     cp = state.current_position_index
     state_lines[cp] = f"### Posición anterior ({previous_ticket})"
@@ -1573,7 +1693,7 @@ def apply_certify(
     roadmap_bullet = (
         f"- [x] **{commit.ticket} ({version}): {commit.title}** "
         f"[{commit.evidence}; componentes: {commit.components}. "
-        f"{_certification_text(denominator, metrics.score, passed=metrics.passed, skipped=metrics.skipped)}; "
+        f"{_certification_text(denominator, metrics.score, **_metrics_render_kwargs(metrics))}; "
         f"{c4}]"
     )
     roadmap_lines.insert(roadmap.tasks_heading + 1, roadmap_bullet)
@@ -1771,8 +1891,7 @@ def apply_backfill(
             doc_lines[0],
             denominator,
             metrics.score,
-            passed=metrics.passed,
-            skipped=metrics.skipped,
+            **_metrics_render_kwargs(metrics),
         )
         _update_m4_canonical(
             doc_lines, target_version, denominator, skipped=metrics.skipped
@@ -1787,8 +1906,7 @@ def apply_backfill(
             denominator=denominator,
             score=metrics.score,
             version_index=state.version_index,
-            passed=metrics.passed,
-            skipped=metrics.skipped,
+            **_metrics_render_kwargs(metrics),
         )
     else:
         state_lines[state.version_index] = STATE_VERSION_RE.sub(
@@ -1925,11 +2043,16 @@ def _render_roadmap_bullet(
     c4_status: str,
     passed: int | None = None,
     skipped: int = 0,
+    sha: str = "",
+    failed: int = 0,
+    errors: int = 0,
+    subtests_passed: int = 0,
+    subtests_failed: int = 0,
 ) -> str:
     return (
         f"- [x] **{ticket} ({version}): {title}** "
         f"[{evidence}; componentes: {components}. "
-        f"{_certification_text(denominator, score, passed=passed, skipped=skipped)}; "
+        f"{_certification_text(denominator, score, passed=passed, skipped=skipped, sha=sha, failed=failed, errors=errors, subtests_passed=subtests_passed, subtests_failed=subtests_failed)}; "
         f"{c4_status}]"
     )
 
@@ -2011,16 +2134,36 @@ def _expected_state_lines(
     c4_status: str,
     passed: int | None = None,
     skipped: int = 0,
+    sha: str = "",
+    failed: int = 0,
+    errors: int = 0,
+    subtests_passed: int = 0,
+    subtests_failed: int = 0,
 ) -> list[str]:
     return [
         f"**Phase:** {ticket} ({version}) — {title}.",
         f"- **Evidencia:** {evidence}",
         f"- **Componentes:** {components}",
         (
-            f"- **{_certification_text(denominator, score, passed=passed, skipped=skipped)}; "
+            f"- **{_certification_text(denominator, score, passed=passed, skipped=skipped, sha=sha, failed=failed, errors=errors, subtests_passed=subtests_passed, subtests_failed=subtests_failed)}; "
             f"{c4_status}"
         ),
     ]
+
+
+_CERT_TEXT_RE = re.compile(r"Certificación: .*?(?=\. C4|; C4|\])")
+_MATRIX_CERT_RE = re.compile(r"(\*\*Denominador REAL: ).*?(\*\*)")
+
+
+def _normalize_certification(line: str) -> str:
+    """Compara identidad de artefactos ignorando el bloque de métricas.
+
+    Se usa SOLO cuando no hay metrics (detección de noop sin eval): el SHA y los
+    conteos crudos no son conocidos por la línea de comandos, pero ticket,
+    versión, evidencia, componentes, denominador y C4 siguen comparándose.
+    """
+    line = _CERT_TEXT_RE.sub("Certificación: <CERT>", line)
+    return _MATRIX_CERT_RE.sub(r"\1<CERT>\2", line)
 
 
 def _classify_milestone_artifacts(
@@ -2037,12 +2180,26 @@ def _classify_milestone_artifacts(
     next_text: str = "",
     passed: int | None = None,
     skipped: int = 0,
+    sha: str = "",
+    failed: int = 0,
+    errors: int = 0,
+    subtests_passed: int = 0,
+    subtests_failed: int = 0,
 ) -> dict[str, bool]:
     """Detecta qué artefactos del hito existen. No ejecuta eval."""
     doc = parse_doc(_read(paths.doc))
     state = parse_state(_read(paths.state))
     roadmap = parse_roadmap(_read(paths.roadmap))
 
+    render_kwargs = dict(
+        passed=passed,
+        skipped=skipped,
+        sha=sha,
+        failed=failed,
+        errors=errors,
+        subtests_passed=subtests_passed,
+        subtests_failed=subtests_failed,
+    )
     expected_milestone = render_milestone(
         number=doc.last_hito + 1,
         ticket=ticket,
@@ -2053,8 +2210,7 @@ def _classify_milestone_artifacts(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
-        passed=passed,
-        skipped=skipped,
+        **render_kwargs,
     )
     # El número puede diferir si el hito ya existe; se compara por contenido
     # salvo el prefijo numérico.
@@ -2066,8 +2222,7 @@ def _classify_milestone_artifacts(
         description=title,
         denominator=denominator,
         score=score,
-        passed=passed,
-        skipped=skipped,
+        **render_kwargs,
     )
     expected_roadmap = _render_roadmap_bullet(
         ticket=ticket,
@@ -2078,8 +2233,7 @@ def _classify_milestone_artifacts(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
-        passed=passed,
-        skipped=skipped,
+        **render_kwargs,
     )
     expected_state = _expected_state_lines(
         ticket=ticket,
@@ -2090,9 +2244,11 @@ def _classify_milestone_artifacts(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
-        passed=passed,
-        skipped=skipped,
+        **render_kwargs,
     )
+    # Sin metrics (noop sin eval) no se conoce SHA/conteos crudos: comparar
+    # identidad ignorando solo el bloque de certificación.
+    cmp = _normalize_certification if not sha else (lambda line: line)
 
     milestone_lines = [m.line for m in doc.milestones if m.ticket == ticket]
     matrix_lines = [line for line in _matrix_rows(doc) if _matrix_row_ticket(line) == ticket]
@@ -2120,8 +2276,9 @@ def _classify_milestone_artifacts(
     status_ok = (
         f"**Status:** CERTIFICADO — F5 COMPLETADO ({version}):" in current_block
     )
+    current_block_cmp = {cmp(line) for line in current_block}
     state_complete = (
-        all(line in current_block for line in expected_state)
+        all(cmp(line) in current_block_cmp for line in expected_state)
         and current_ok
         and next_ok
         and previous_ok
@@ -2135,7 +2292,7 @@ def _classify_milestone_artifacts(
         for expected_line in expected_state[1:]:
             key = expected_line.split(":", 1)[0] + ":"
             matching_key = [line for line in current_block if line.startswith(key)]
-            if matching_key and matching_key[0] != expected_line:
+            if matching_key and cmp(matching_key[0]) != cmp(expected_line):
                 raise MilestoneConflict(
                     f"El bloque STATE de {ticket} tiene {key} con contenido distinto."
                 )
@@ -2170,24 +2327,25 @@ def _classify_milestone_artifacts(
     }
 
     if present["milestone"]:
-        if len(milestone_lines) != 1 or not milestone_lines[0].endswith(
-            expected_milestone_body
-        ):
+        if len(milestone_lines) != 1 or cmp(
+            milestone_lines[0].split(". ", 1)[1]
+        ) != cmp(expected_milestone_body):
             raise MilestoneConflict(
                 f"El hito {ticket} existe con contenido distinto al esperado."
             )
     if present["matrix"]:
-        if len(matrix_lines) != 1 or matrix_lines[0] != expected_matrix:
+        if len(matrix_lines) != 1 or cmp(matrix_lines[0]) != cmp(expected_matrix):
             raise MilestoneConflict(
                 f"La fila de matriz de {ticket} existe con contenido distinto."
             )
     if present["roadmap"]:
-        if len(roadmap_lines) != 1 or roadmap_lines[0] != expected_roadmap:
+        if len(roadmap_lines) != 1 or cmp(roadmap_lines[0]) != cmp(expected_roadmap):
             raise MilestoneConflict(
                 f"La entrada de ROADMAP de {ticket} existe con contenido distinto."
             )
     if present["state"]:
-        missing = [line for line in expected_state if line not in state.lines]
+        state_cmp = {cmp(line) for line in state.lines}
+        missing = [line for line in expected_state if cmp(line) not in state_cmp]
         if missing:
             raise MilestoneConflict(
                 f"El bloque STATE de {ticket} está incompleto: {len(missing)} línea(s) faltan."
@@ -2288,6 +2446,11 @@ def _verify_append_only(
     expected_new_roadmap: str,
     passed: int | None = None,
     skipped: int = 0,
+    sha: str = "",
+    failed: int = 0,
+    errors: int = 0,
+    subtests_passed: int = 0,
+    subtests_failed: int = 0,
 ) -> None:
     """Fail-closed: solo se permite lo append-only declarado."""
     old_doc_model = parse_doc(_join_lines(old_doc))
@@ -2365,7 +2528,12 @@ def _verify_append_only(
         raise F5Error("Postcheck: cambió el span 'Versión:' del header.")
     if _header_estado(old_header) != _header_estado(new_header):
         raise F5Error("Postcheck: cambió la evidencia 'Estado: ... PUSH'.")
-    if skipped:
+    if sha:
+        expected_coherence = (
+            f"SHA {sha}; {passed}/{total} items puntuables PASSED, "
+            f"{failed} failed, {errors} errors, {skipped} skipped"
+        )
+    elif skipped:
         expected_coherence = (
             f"{passed}/{total} items puntuables PASSED, 0 failed, "
             f"{skipped} skipped ({SKIP_MARKER})"
@@ -2469,8 +2637,7 @@ def apply_append_milestone(
         score=score,
         c4_status=c4_status,
         next_text=next_text,
-        passed=metrics.passed if metrics else None,
-        skipped=metrics.skipped if metrics else 0,
+        **_metrics_render_kwargs(metrics),
     )
     if _all_artifacts_present(present):
         return AppendMilestoneResult(
@@ -2498,12 +2665,14 @@ def apply_append_milestone(
         )
     if ticket in doc.tickets:
         raise MilestoneConflict(f"{ticket} ya existe en el Maestro.")
-    if score != "1.000":
-        raise DenominatorError(f"Score {score} != 1.000; no se certifica.")
     parse_denominator(denominator)
     if metrics is None:
         raise F5Error("metrics es obligatorio para append-milestone.")
     validate_eval(metrics, denominator)
+    if score != metrics.score:
+        raise DenominatorError(
+            f"--score {score} != Score del eval {metrics.score}; no se certifica."
+        )
     _validate_next_text(next_text, ticket, version)
 
     milestone = render_milestone(
@@ -2516,8 +2685,7 @@ def apply_append_milestone(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
     matrix_row = render_matrix_row(
         ticket=ticket,
@@ -2526,8 +2694,7 @@ def apply_append_milestone(
         description=title,
         denominator=denominator,
         score=score,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
     roadmap_bullet = _render_roadmap_bullet(
         ticket=ticket,
@@ -2538,8 +2705,7 @@ def apply_append_milestone(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
 
     doc_lines = list(doc.lines)
@@ -2554,8 +2720,7 @@ def apply_append_milestone(
         doc_lines[0],
         denominator,
         score,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
     _update_m4_canonical(doc_lines, version, denominator, skipped=metrics.skipped)
 
@@ -2567,8 +2732,7 @@ def apply_append_milestone(
         denominator=denominator,
         score=score,
         version_index=state.version_index,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
     old_current = ""
     if state.current_index is not None:
@@ -2589,8 +2753,7 @@ def apply_append_milestone(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
     cp = state.current_position_index
     previous_phase = state_lines[state.phase_index] if state.phase_index is not None else "**Phase:** BOT-BUILD-ANTERIOR"
@@ -2621,8 +2784,7 @@ def apply_append_milestone(
         next_text=next_text,
         denominator=denominator,
         expected_new_roadmap=roadmap_bullet,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
 
     changes = {
@@ -2649,8 +2811,7 @@ def apply_append_milestone(
                 next_text=next_text,
                 denominator=denominator,
                 expected_new_roadmap=roadmap_bullet,
-                passed=metrics.passed,
-                skipped=metrics.skipped,
+                **_metrics_render_kwargs(metrics),
             )
 
         _transactional_write(
@@ -2725,8 +2886,7 @@ def apply_reconcile_hito(
         score=score,
         c4_status=c4_status,
         next_text=next_text,
-        passed=metrics.passed if metrics else None,
-        skipped=metrics.skipped if metrics else 0,
+        **_metrics_render_kwargs(metrics),
     )
     if _all_artifacts_present(present) and not repaired_indices:
         return AppendMilestoneResult(
@@ -2757,12 +2917,14 @@ def apply_reconcile_hito(
             "Usa --sync-version explícito."
         )
 
-    if score != "1.000":
-        raise DenominatorError(f"Score {score} != 1.000; no se certifica.")
     parse_denominator(denominator)
     if metrics is None:
         raise F5Error("metrics es obligatorio para reconcile-hito.")
     validate_eval(metrics, denominator)
+    if score != metrics.score:
+        raise DenominatorError(
+            f"--score {score} != Score del eval {metrics.score}; no se certifica."
+        )
     _validate_next_text(next_text, ticket, version)
 
     milestone = render_milestone(
@@ -2775,8 +2937,7 @@ def apply_reconcile_hito(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
     matrix_row = render_matrix_row(
         ticket=ticket,
@@ -2785,8 +2946,7 @@ def apply_reconcile_hito(
         description=title,
         denominator=denominator,
         score=score,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
     roadmap_bullet = _render_roadmap_bullet(
         ticket=ticket,
@@ -2797,8 +2957,7 @@ def apply_reconcile_hito(
         denominator=denominator,
         score=score,
         c4_status=c4_status,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
 
     doc_lines = list(repaired_doc_lines)
@@ -2816,8 +2975,7 @@ def apply_reconcile_hito(
         doc_lines[0],
         denominator,
         score,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
     _update_m4_canonical(doc_lines, version, denominator, skipped=metrics.skipped)
 
@@ -2829,8 +2987,7 @@ def apply_reconcile_hito(
         denominator=denominator,
         score=score,
         version_index=state.version_index,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
     if not present["state"]:
         old_current = ""
@@ -2852,8 +3009,7 @@ def apply_reconcile_hito(
             denominator=denominator,
             score=score,
             c4_status=c4_status,
-            passed=metrics.passed,
-            skipped=metrics.skipped,
+            **_metrics_render_kwargs(metrics),
         )
         cp = state.current_position_index
         previous_phase = (
@@ -2891,8 +3047,7 @@ def apply_reconcile_hito(
         next_text=next_text,
         denominator=denominator,
         expected_new_roadmap=roadmap_bullet,
-        passed=metrics.passed,
-        skipped=metrics.skipped,
+        **_metrics_render_kwargs(metrics),
     )
 
     changes = {
@@ -2917,8 +3072,7 @@ def apply_reconcile_hito(
                 next_text=next_text,
                 denominator=denominator,
                 expected_new_roadmap=roadmap_bullet,
-                passed=metrics.passed,
-                skipped=metrics.skipped,
+                **_metrics_render_kwargs(metrics),
             )
 
         _transactional_write(
@@ -3190,6 +3344,17 @@ def _flatten_evidence(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def head_sha(root: Path) -> str:
+    """SHA exacto de HEAD del checkout actual (fail-closed)."""
+    result = _run_git(root, "rev-parse", "HEAD", check=False)
+    sha = result.stdout.strip()
+    if result.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise F5Error(
+            f"No se pudo resolver HEAD en {root}: {(result.stderr or result.stdout).strip()}"
+        )
+    return sha
+
+
 def commit_info(root: Path, ref: str, c4_status: str | None = None) -> CommitInfo:
     sha = _run_git(root, "rev-parse", ref).stdout.strip()
     subject = _run_git(root, "show", "-s", "--format=%s", sha).stdout.strip()
@@ -3348,26 +3513,38 @@ def _is_marked_skip_reason(reason: str) -> bool:
 def parse_eval_metrics(text: str) -> EvalMetrics:
     """Extrae métricas de eval de un texto crudo (puro, sin I/O).
 
-    Acepta el reporte de `npx agent-cli eval` (`Tests passed : N`,
-    `Tests failed`, `Score :`) y la salida cruda de pytest (`N passed`,
-    `M failed`, `K skipped`, `x.yyy`, resumen `SKIPPED [N] ...: razón`).
+    Acepta el reporte de `npx agent-cli eval` (`Commit SHA`, `Tests passed`,
+    `Tests failed`, `Tests errors`, `Tests skipped`, `Subtests passed`,
+    `Tests collected`, `Score :`) y la salida cruda de pytest (`N passed`,
+    `M failed`, `E error`, `K skipped`, `x.yyy`, resumen `SKIPPED [N] ...: razón`).
     Quita códigos ANSI. Fail-closed: si no hay `passed` ni `score`, `F5Error`.
     """
     text = ANSI_RE.sub("", text)
 
-    def _first(pattern: str, default: int | None = None) -> int | None:
-        match = re.search(pattern, text)
-        if match:
-            return int(match.group(1))
+    def _first(patterns: Sequence[str], default: int | None = None) -> int | None:
+        for pattern in patterns:
+            match = re.search(pattern, text)
+            if match:
+                return int(match.group(1))
         return default
 
-    passed = _first(r"Tests passed\s*:\s*(\d+)")
-    if passed is None:
-        passed = _first(r"(\d+)\s+passed")
-    failed = _first(r"Tests failed\s*:\s*(\d+)")
-    if failed is None:
-        failed = _first(r"(\d+)\s+failed", 0)
-    skipped = _first(r"(\d+)\s+skipped", 0)
+    sha_match = re.search(r"(?:Commit\s+)?SHA\s*:\s*([0-9a-f]{40})\b", text)
+    sha = sha_match.group(1) if sha_match else ""
+    passed = _first([r"Tests passed\s*:\s*(\d+)", r"(\d+)\s+passed\b"])
+    failed = _first([r"Tests failed\s*:\s*(\d+)", r"(\d+)\s+failed\b"], 0)
+    errors = _first([r"Tests errors?\s*:\s*(\d+)", r"(\d+)\s+errors?\b"], 0)
+    skipped = _first([r"Tests skipped\s*:\s*(\d+)", r"(\d+)\s+skipped\b"], 0)
+    xfailed = _first([r"Tests xfailed\s*:\s*(\d+)", r"(\d+)\s+xfailed\b"], 0)
+    xpassed = _first([r"Tests xpassed\s*:\s*(\d+)", r"(\d+)\s+xpassed\b"], 0)
+    subtests_passed = _first(
+        [r"Subtests passed\s*:\s*(\d+)", r"(\d+)\s+subtests?\s+passed\b"], 0
+    )
+    subtests_failed = _first(
+        [r"Subtests failed\s*:\s*(\d+)", r"(\d+)\s+subtests?\s+failed\b"], 0
+    )
+    collected = _first(
+        [r"Tests collected\s*:\s*(\d+)", r"(\d+)\s+tests?\s+collected\b"], None
+    )
     # [BOT-BUILD-F5-DOC-SYNC-SKIP-MARK-001] Evidencia de la razón de cada skip
     # desde el resumen `SKIPPED [N] path:line: razón` (pytest -rs). El conteo
     # agregado `skipped` sigue siendo el del resumen de pytest.
@@ -3395,6 +3572,13 @@ def parse_eval_metrics(text: str) -> EvalMetrics:
         failed=int(failed or 0),
         skipped=int(skipped or 0),
         score=score_match.group(1),
+        errors=int(errors or 0),
+        xfailed=int(xfailed or 0),
+        xpassed=int(xpassed or 0),
+        subtests_passed=int(subtests_passed or 0),
+        subtests_failed=int(subtests_failed or 0),
+        collected=int(collected) if collected is not None else None,
+        sha=sha,
         skipped_marked=skipped_marked,
         skipped_unmarked=skipped_unmarked,
     )
@@ -3562,19 +3746,44 @@ def _check_eval_policy(
 ) -> None:
     """Política única de certificación (fail-closed), compartida por F5.
 
-    Invariantes:
-    1. `failed > 0` → rechazo siempre.
-    2. `score != "1.000"` → rechazo siempre.
-    3. `skipped == 0` → sin líneas SKIPPED y `passed == total`.
-    4. `skipped > 0` → todo skip con marca explícita, evidencia presente y
-       `passed + skipped == total` (el denominador incluye los omitidos).
+    Invariantes (BOT-CERTIFICACION-VIGENTE-001 F5):
+    1. `failed > 0` o `errors > 0` → rechazo siempre.
+    2. SHA del commit que produjo el log obligatorio (40 hex).
+    3. Conservación exacta: passed + failed + errors + skipped + xfailed +
+       xpassed == denominador (collect-only). Subtests quedan aparte.
+    4. `skipped > 0` → todo skip con marca explícita y evidencia presente.
+    5. Score = passed / denominador (skips incluidos); debe coincidir con el
+       calculado y ser >= 0.900 (guard contra exceso de skips).
     """
     total, _, _ = parse_denominator(denominator)
+    if total <= 0:
+        raise error_cls("Denominador vacío; no se certifica.")
     if metrics.failed:
         raise error_cls(f"Certificación no limpia: failed={metrics.failed}.")
-    if metrics.score != "1.000":
+    if metrics.errors:
+        raise error_cls(f"Certificación no limpia: errors={metrics.errors}.")
+    if not re.fullmatch(r"[0-9a-f]{40}", metrics.sha or ""):
         raise error_cls(
-            f"Coherence Score {metrics.score} != 1.000; no se certifica."
+            "Evaluación sin SHA de commit (40 hex); no se certifica el árbol."
+        )
+    if metrics.collected is not None and metrics.collected != total:
+        raise error_cls(
+            f"El eval reporta {metrics.collected} collected, pero el denominador es {total}."
+        )
+    outcomes = (
+        metrics.passed
+        + metrics.failed
+        + metrics.errors
+        + metrics.skipped
+        + metrics.xfailed
+        + metrics.xpassed
+    )
+    if outcomes != total:
+        raise error_cls(
+            "Conservación de conteos rota: "
+            f"{metrics.passed} passed + {metrics.failed} failed + {metrics.errors} errors + "
+            f"{metrics.skipped} skipped + {metrics.xfailed} xfailed + {metrics.xpassed} xpassed "
+            f"= {outcomes}, denominador {total}."
         )
     if metrics.skipped == 0:
         if metrics.skipped_marked or metrics.skipped_unmarked:
@@ -3583,32 +3792,37 @@ def _check_eval_policy(
                 f"líneas SKIPPED (marcadas={metrics.skipped_marked}, "
                 f"no marcadas={metrics.skipped_unmarked})."
             )
-        if metrics.passed != total:
+    else:
+        if metrics.skipped_unmarked:
             raise error_cls(
-                f"El eval reporta {metrics.passed} passed, pero el denominador es {total}."
+                f"Skip sin marca explícita: {metrics.skipped_unmarked} de "
+                f"{metrics.skipped} omitidos no llevan '{SKIP_MARKER}' al inicio de la razón."
             )
-        return
-    if metrics.skipped_unmarked:
+        if metrics.skipped_marked + metrics.skipped_unmarked == 0:
+            raise error_cls(
+                f"{metrics.skipped} skipped sin evidencia de razón en el log: no se "
+                "puede certificar. Ejecuta el eval con '-rs' "
+                "(`npx agent-cli eval`) para emitir las razones."
+            )
+        if metrics.skipped_marked != metrics.skipped:
+            raise error_cls(
+                "Conteo de skips inconsistente: "
+                f"resumen={metrics.skipped}, marcados={metrics.skipped_marked}, "
+                f"no marcados={metrics.skipped_unmarked}."
+            )
+    expected_score = f"{metrics.passed / total:.3f}"
+    if not re.fullmatch(r"\d\.\d{3}", metrics.score or ""):
         raise error_cls(
-            f"Skip sin marca explícita: {metrics.skipped_unmarked} de "
-            f"{metrics.skipped} omitidos no llevan '{SKIP_MARKER}' al inicio de la razón."
+            f"Score inválido {metrics.score!r}; formato esperado x.xxx."
         )
-    if metrics.skipped_marked + metrics.skipped_unmarked == 0:
+    if metrics.score != expected_score:
         raise error_cls(
-            f"{metrics.skipped} skipped sin evidencia de razón en el log: no se "
-            "puede certificar. Ejecuta el eval con '-rs' "
-            "(`npx agent-cli eval`) para emitir las razones."
+            f"Score {metrics.score} != calculado {expected_score} "
+            f"(passed={metrics.passed}/{total}, skips incluidos); no se certifica."
         )
-    if metrics.skipped_marked != metrics.skipped:
+    if float(metrics.score) < 0.9:
         raise error_cls(
-            "Conteo de skips inconsistente: "
-            f"resumen={metrics.skipped}, marcados={metrics.skipped_marked}, "
-            f"no marcados={metrics.skipped_unmarked}."
-        )
-    if metrics.passed + metrics.skipped != total:
-        raise error_cls(
-            f"El eval reporta {metrics.passed} passed + {metrics.skipped} skipped, "
-            f"pero el denominador es {total}."
+            f"Score {metrics.score} < 0.900 (guard contra exceso de skips); no se certifica."
         )
 
 
@@ -3762,8 +3976,22 @@ def cmd_certify(args: argparse.Namespace) -> int:
     )
     recover_pending_transaction(paths.root / TRANSACTION_JOURNAL_REL)
     check_worktree(paths.root, args.allow_dirty_path)
+    head_before = head_sha(paths.root)
     commit = commit_info(paths.root, args.commit, c4_status=args.c4_status)
-    denominator = args.denominator or collect_denominator(paths.root)
+    if commit.sha != head_before:
+        raise DenominatorError(
+            f"--commit {commit.sha} != HEAD {head_before}; certify solo certifica "
+            "el árbol recolectado actual."
+        )
+    actual_denominator = collect_denominator(paths.root)
+    if args.denominator is not None:
+        declared_denominator = validate_denominator_text(args.denominator)
+        if declared_denominator != actual_denominator:
+            raise DenominatorError(
+                f"--denominator {declared_denominator} != collect-only en HEAD "
+                f"{head_before} ({actual_denominator})."
+            )
+    denominator = actual_denominator
     # [BOT-BUILD-C5-196-F5-EVAL-LOG-DEPENDENCY] Opción C:
     # default eval interno; inyección explícita con ruta + frescura; nunca se
     # lee un `.f5_eval.log` stale por accidente. `validate_eval` + `apply_certify`
@@ -3776,6 +4004,15 @@ def cmd_certify(args: argparse.Namespace) -> int:
         max_age_s=args.eval_max_age,
     )
     validate_eval(metrics, denominator)
+    if metrics.sha != head_before:
+        raise DenominatorError(
+            f"El log de eval es del SHA {metrics.sha!r}, no de HEAD {head_before!r}; "
+            "no se certifica otro árbol."
+        )
+    if head_sha(paths.root) != head_before:
+        raise F5Error(
+            "HEAD cambió entre la recolección y la escritura; certify rechazado."
+        )
     result = apply_certify(
         paths,
         commit=commit,
