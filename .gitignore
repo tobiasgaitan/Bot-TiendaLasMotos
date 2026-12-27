@@ -58,6 +58,9 @@ bot-tiendalasmotos.zip
 tmp_prompt_to_sync.txt
 *.json
 *.json
+# [BOT-CERTIFICACION-VIGENTE-001 F1] npm ci en qa-pipeline exige lockfile
+# versionado; sin esta excepción el job QA moría antes de pytest.
+!package-lock.json
 
 # [BOT-BUILD-FINANCIAL-PARITY-154V2] Los artefactos del gate de paridad son
 # fuente versionada (snapshot, capturas Tier A y golden Tier B), no output local.
