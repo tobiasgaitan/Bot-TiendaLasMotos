@@ -123,7 +123,10 @@ jobs:
 
       - name: Spin up FastAPI Bot Server
         run: |
-          uv run uvicorn app.main:app --port 8000 &
+          # [BOT-QA-HTTP-HARNESS-001] Arnés con dobles de borde (catálogo 60 +
+          # sin I/O GCP) para que el guard HA-2 estricto no devuelva 503 en QA
+          # sin credenciales. No toca app/ ni debilita aserciones.
+          uv run python tests/integration/qa_http_server.py &
           sleep 5
 
       - name: Execute Playwright Integration Tests
