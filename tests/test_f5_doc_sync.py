@@ -1475,13 +1475,56 @@ def test_update_m4_canonical_without_skip_preserves_zero_skipped() -> None:
     assert "0 skipped" in lines[0]
 
 
-def test_pin_agent_cli_eval_emits_skip_reasons() -> None:
+def test_pin_agent_cli_eval_emits_skip_reasons(tmp_path: Path) -> None:
     text = (ROOT / "bin" / "agent-cli.js").read_text(encoding="utf-8")
-    match = re.search(r'spawnSync\("uv",\s*\[([^\]]*)\]', text)
-    assert match is not None, "no se encontró la invocación de pytest en cmdEval"
-    args = match.group(1)
-    assert '"-rs"' in args
-    assert '"--tb=no"' in args and '"-q"' in args
+    matches = re.findall(r'spawnSync\(\s*"uv",\s*\[([^\]]*)\]', text)
+    run_args = next((m for m in matches if '"-rs"' in m), None)
+    assert run_args is not None, "no se encontró la invocación de pytest de eval"
+    assert '"-rs"' in run_args
+    assert '"--tb=no"' in run_args and '"-q"' in run_args
+    assert "--junitxml=" in run_args
+
+    # Arnés sintético (helpers no recolectados; denominador 1942 intacto):
+    # 9 passed, 1 skipped, 2 subtests → conservación 10 == collected y Score 0.900.
+    from tests.eval_harness_probe import run_synthetic_eval
+
+    ansi = re.compile(r"\x1b\[[0-9;]*m")
+    ok = run_synthetic_eval(tmp_path / "ok", "ok")
+    out = ansi.sub("", ok.stdout)
+    assert ok.returncode == 0, out + ok.stderr
+    assert "GATE PASSED" in out
+    assert "Tests collected  : 10 (10 tests/ + 0 scripts/)" in out
+    assert "Tests passed     : 9" in out
+    assert "Subtests passed  : 2 (aparte; no suman al denominador)" in out
+    assert "Conservation" in out and "OK" in out
+    assert "Score            : 0.900 = 9/10 (skips incluidos" in out
+
+    skips = run_synthetic_eval(tmp_path / "skips", "skips_only")
+    out_skips = ansi.sub("", skips.stdout)
+    assert skips.returncode == 0, out_skips + skips.stderr
+    assert "Score            : 0.950 = 19/20 (skips incluidos" in out_skips
+    assert "SKIPPED [1] tests/test_fake.py:1: integration-sin-credenciales" in out_skips
+
+    failure = run_synthetic_eval(tmp_path / "failure", "failure")
+    out_failure = ansi.sub("", failure.stdout)
+    assert failure.returncode == 1
+    assert "failed+errors=1 (gate duro exige 0)" in out_failure
+
+    empty = run_synthetic_eval(tmp_path / "empty", "empty")
+    assert empty.returncode == 1
+    assert "colección vacía (collected == 0)" in ansi.sub("", empty.stdout)
+
+    conservation = run_synthetic_eval(tmp_path / "conservation", "conservation")
+    assert conservation.returncode == 1
+    assert "conservación rota" in ansi.sub("", conservation.stdout)
+
+    excess = run_synthetic_eval(tmp_path / "excess", "excess_skips")
+    assert excess.returncode == 1
+    assert "guard contra exceso de skips" in ansi.sub("", excess.stdout)
+
+    mismatch = run_synthetic_eval(tmp_path / "mismatch", "mismatch_declared")
+    assert mismatch.returncode == 1
+    assert "--collect-only declaró 4 pero se contaron 3" in ansi.sub("", mismatch.stdout)
 
 
 def test_pin_firestore_guard_skip_reason_is_marked() -> None:
