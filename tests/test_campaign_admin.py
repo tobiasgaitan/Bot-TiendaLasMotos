@@ -1,91 +1,553 @@
+"""Contrato v3 de POST /api/admin/campaign/start (BOT-CAMPAIGN-TARGETS-001).
+
+Cubre:
+- request model: targets obligatorio, extra=forbid (rechaza limit/campos desconocidos);
+- validación de teléfono +57 + 10 dígitos;
+- preflight todo-o-nada sobre lista mixta (cero envíos si algo falla);
+- resolución dual de docId (+57... / 57...) y rechazo de doble candidato;
+- claim transaccional PENDING -> IN_PROGRESS con concurrencia (un ganador);
+- clasificación de errores Meta: solo rechazo definitivo revierte a PENDING;
+  retryable/config/uncertain retienen el claim y registran outcome;
+- sin consulta de cola legacy ni metadata.source.
+
+Firestore y transporte son dobles en memoria; no se ejecuta ninguna campaña real.
+"""
+
+from __future__ import annotations
+
 import asyncio
-import sys
-import os
-from unittest.mock import MagicMock, patch, AsyncMock
+import copy
+from unittest.mock import AsyncMock, MagicMock, patch
 
-# Añadir el raíz
-sys.path.append(os.getcwd())
+import pytest
+from pydantic import ValidationError
 
-from app.routers.admin import start_campaign, CampaignRequest
-from fastapi import HTTPException
+from app.routers import admin
 
-async def test_campaign_orchestrator_failure_isolation():
-    print("🚀 Iniciando Test: Orchestrador de Campañas (Meta 400 Failure Isolation & Ghost Persistence)")
-    
-    request = CampaignRequest(
-        template_a="template_reactivation_a",
-        template_b="template_reactivation_b",
-        limit=2,
-        language="es"
+COLLECTION = "prospectos"
+API_KEY = "TEST_MASTER_KEY"
+
+
+class FakeSnapshot:
+    def __init__(self, doc_id: str, exists: bool, data: dict | None):
+        self.id = doc_id
+        self.exists = exists
+        self._data = copy.deepcopy(data) if data is not None else None
+
+    def to_dict(self):
+        return copy.deepcopy(self._data) if self._data is not None else None
+
+
+class FakeDocRef:
+    def __init__(self, db: "FakeFirestore", collection: str, doc_id: str):
+        self._db = db
+        self._collection = collection
+        self._doc_id = doc_id
+
+    async def get(self, transaction=None):
+        data = self._db._store.get(self._collection, {}).get(self._doc_id)
+        return FakeSnapshot(self._doc_id, data is not None, data)
+
+    async def update(self, payload: dict):
+        self._db._apply_update(self._collection, self._doc_id, payload)
+
+
+class FakeCollection:
+    def __init__(self, db: "FakeFirestore", name: str):
+        self._db = db
+        self._name = name
+
+    def document(self, doc_id: str) -> FakeDocRef:
+        return FakeDocRef(self._db, self._name, doc_id)
+
+    def where(self, *args, **kwargs):
+        raise AssertionError("El contrato v3 no debe consultar la cola legacy con where()")
+
+
+class FakeTransaction:
+    """Transacción serializable en memoria (emula la contención de Firestore)."""
+
+    def __init__(self, db: "FakeFirestore"):
+        self._db = db
+        self._id = "fake-txn"
+        self._read_only = False
+        self._max_attempts = 1
+        self._pending: list[tuple[FakeDocRef, dict]] = []
+
+    def _clean_up(self):
+        return None
+
+    async def _begin(self, retry_id=None):
+        await self._db._txn_lock.acquire()
+
+    async def _commit(self):
+        try:
+            for ref, payload in self._pending:
+                self._db._apply_update(ref._collection, ref._doc_id, payload)
+            self._pending.clear()
+        finally:
+            self._db._txn_lock.release()
+
+    async def _rollback(self):
+        self._pending.clear()
+        if self._db._txn_lock.locked():
+            self._db._txn_lock.release()
+
+    def update(self, ref: FakeDocRef, payload: dict):
+        self._pending.append((ref, copy.deepcopy(payload)))
+
+
+class FakeFirestore:
+    def __init__(self, docs: dict[str, dict[str, dict]] | None = None):
+        self._store = copy.deepcopy(docs or {COLLECTION: {}})
+        self._txn_lock = asyncio.Lock()
+
+    def collection(self, name: str) -> FakeCollection:
+        return FakeCollection(self, name)
+
+    def transaction(self, max_attempts: int = 5, read_only: bool = False) -> FakeTransaction:
+        return FakeTransaction(self)
+
+    def _apply_update(self, collection: str, doc_id: str, payload: dict):
+        data = self._store.setdefault(collection, {}).setdefault(doc_id, {})
+        for key, value in payload.items():
+            parts = key.split(".")
+            target = data
+            for part in parts[:-1]:
+                nested = target.get(part)
+                if not isinstance(nested, dict):
+                    nested = {}
+                    target[part] = nested
+                target = nested
+            target[parts[-1]] = value
+
+    def doc(self, doc_id: str) -> dict | None:
+        return self._store.get(COLLECTION, {}).get(doc_id)
+
+
+def _request(celulares: list[str], **overrides) -> admin.CampaignRequest:
+    data = {
+        "targets": [{"celular": c} for c in celulares],
+        "template_a": "tpl_a",
+        "template_b": "tpl_b",
+        "language": "es_CO",
+        "phone_id": "1021779847693778",
+    }
+    data.update(overrides)
+    return admin.CampaignRequest(**data)
+
+
+def _pending(celular: str = "573001234567", nombre: str = "Ana") -> dict:
+    return {"status": "PENDING", "celular": celular, "nombre": nombre}
+
+
+async def _invoke(
+    db: FakeFirestore,
+    request: admin.CampaignRequest,
+    *,
+    send_side_effect=None,
+    save_side_effect=None,
+    fields=("nombre",),
+    captured: dict | None = None,
+):
+    import app.services.memory_service as memory_module
+    from app.services.template_service import template_service
+    from app.services.whatsapp_service import whatsapp_service
+
+    events: list[str] = []
+
+    async def _save(*args, **kwargs):
+        events.append("save")
+        if save_side_effect is not None:
+            result = save_side_effect(*args, **kwargs)
+            if asyncio.iscoroutine(result):
+                return await result
+            return result
+        return None
+
+    async def _send(*args, **kwargs):
+        events.append("send")
+        if send_side_effect is not None:
+            result = send_side_effect(*args, **kwargs)
+            if asyncio.iscoroutine(result):
+                return await result
+            return result
+        return {"messages": [{"id": "wamid.test.ok"}]}
+
+    save_mock = AsyncMock(side_effect=_save)
+    send_mock = AsyncMock(side_effect=_send)
+    fake_memory = MagicMock()
+    fake_memory.save_message = save_mock
+    if captured is not None:
+        captured["send"] = send_mock
+        captured["save"] = save_mock
+
+    with patch.object(admin.firestore, "AsyncClient", return_value=db), \
+         patch.object(admin.settings, "admin_api_key", API_KEY), \
+         patch.object(template_service, "get_template_fields", new=AsyncMock(return_value=list(fields))), \
+         patch.object(whatsapp_service, "send_template_message", new=send_mock), \
+         patch.object(memory_module, "memory_service", fake_memory):
+        response = await admin.start_campaign(
+            request=request, x_admin_api_key=API_KEY
+        )
+    return response, send_mock, save_mock, events
+
+
+# ── Contrato / validación ───────────────────────────────────────────────────
+
+
+def test_request_model_rejects_limit_and_unknown_fields() -> None:
+    base = {
+        "targets": [{"celular": "573001234567"}],
+        "template_a": "a",
+        "template_b": "b",
+        "language": "es_CO",
+    }
+    with pytest.raises(ValidationError) as exc:
+        admin.CampaignRequest(**base, limit=10)
+    assert exc.value.errors()[0]["type"] == "extra_forbidden"
+    assert exc.value.errors()[0]["loc"] == ("limit",)
+
+    with pytest.raises(ValidationError):
+        admin.CampaignRequest(**base, campo_desconocido="x")
+
+    with pytest.raises(ValidationError):
+        admin.CampaignRequest(**{**base, "targets": []})
+
+    with pytest.raises(ValidationError):
+        admin.CampaignRequest(**{k: v for k, v in base.items() if k != "targets"})
+
+    with pytest.raises(ValidationError):
+        admin.CampaignTarget(celular="573001234567", extra="x")
+
+
+def test_phone_validation_canonical_format_plus57_10_digits() -> None:
+    assert admin.normalize_campaign_phone("573001234567") == "+573001234567"
+    assert admin.normalize_campaign_phone("+573001234567") == "+573001234567"
+    assert admin.normalize_campaign_phone("3001234567") == "+573001234567"
+    for invalid in ("123", "57300123456", "5730012345678", "", "abc", "+15551234567"):
+        with pytest.raises(ValueError):
+            admin.normalize_campaign_phone(invalid)
+
+
+# ── Preflight todo-o-nada ───────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_preflight_mixed_list_fails_422_and_sends_nothing() -> None:
+    db = FakeFirestore({COLLECTION: {
+        "573001234567": _pending("573001234567"),
+        "573001234568": _pending("573001234568"),
+    }})
+    request = _request(["573001234567", "573001234568", "573009999999"])
+    captured: dict = {}
+    with pytest.raises(admin.HTTPException) as exc:
+        await _invoke(db, request, captured=captured)
+    assert exc.value.status_code == 422
+    detail = exc.value.detail
+    assert detail["invalid_targets"] == [
+        {"index": 2, "celular": "+573009999999", "reason": "not_found"}
+    ]
+    # Cero llamadas de red y estado intacto
+    assert captured["send"].await_count == 0
+    assert captured["save"].await_count == 0
+    assert db.doc("573001234567")["status"] == "PENDING"
+    assert db.doc("573001234568")["status"] == "PENDING"
+
+
+@pytest.mark.asyncio
+async def test_preflight_rejects_dual_docid_and_non_pending() -> None:
+    db = FakeFirestore({COLLECTION: {
+        "573001234567": _pending("573001234567"),
+        "+573001234567": _pending("+573001234567"),
+        "573001234568": {"status": "IN_PROGRESS", "celular": "573001234568"},
+    }})
+    request = _request(["573001234567", "573001234568"])
+    captured: dict = {}
+    with pytest.raises(admin.HTTPException) as exc:
+        await _invoke(db, request, captured=captured)
+    assert exc.value.status_code == 422
+    assert captured["send"].await_count == 0
+    by_cel = {item["celular"]: item for item in exc.value.detail["invalid_targets"]}
+    assert by_cel["+573001234567"]["reason"] == "dual_docid_candidates"
+    assert by_cel["+573001234568"]["reason"] == "not_pending"
+
+
+@pytest.mark.asyncio
+async def test_preflight_rejects_duplicates_after_normalization() -> None:
+    db = FakeFirestore({COLLECTION: {"573001234567": _pending()}})
+    request = _request(["573001234567", "3001234567"])
+    captured: dict = {}
+    with pytest.raises(admin.HTTPException) as exc:
+        await _invoke(db, request, captured=captured)
+    assert exc.value.status_code == 422
+    assert captured["send"].await_count == 0
+    reasons = [item["reason"] for item in exc.value.detail["invalid_targets"]]
+    assert reasons == ["duplicate_target"]
+
+
+@pytest.mark.asyncio
+async def test_ghost_history_failure_reverts_pending_without_send() -> None:
+    db = FakeFirestore({COLLECTION: {"573001234567": _pending()}})
+    request = _request(["573001234567"])
+    failure = RuntimeError("firestore down")
+
+    async def _boom(*args, **kwargs):
+        raise failure
+
+    response, send_mock, _save, _events = await _invoke(
+        db, request, save_side_effect=_boom
+    )
+    assert response.success is False
+    assert response.processed == 0
+    assert response.errors[0]["stage"] == "ghost_history"
+    assert send_mock.await_count == 0
+    assert db.doc("573001234567")["status"] == "PENDING"
+
+
+# ── Individual / masiva: targets gobiernan ──────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_individual_sends_only_selected_plain_docid_target() -> None:
+    db = FakeFirestore({COLLECTION: {
+        "573001234567": _pending("573001234567", "Ana"),
+        "573001111111": _pending("573001111111", "Otro"),
+    }})
+    response, send_mock, save_mock, events = await _invoke(
+        db, _request(["573001234567"])
+    )
+    assert response.success is True
+    assert response.requested == 1
+    assert response.processed == 1
+    assert response.variants == {"a": 1, "b": 0}
+    assert send_mock.await_count == 1
+    kwargs = send_mock.await_args.kwargs
+    assert kwargs["to_phone"] == "+573001234567"
+    assert kwargs["template_name"] == "tpl_a"
+    assert kwargs["language_code"] == "es_CO"
+    assert kwargs["phone_number_id"] == "1021779847693778"
+    # El doc no elegido no se toca
+    assert db.doc("573001111111")["status"] == "PENDING"
+    doc = db.doc("573001234567")
+    assert doc["status"] == "IN_PROGRESS"
+    assert doc["metadata"]["campaign_last_attempt"]["outcome"] == "sent"
+    assert doc["metadata"]["campaign_last_attempt"]["wamid"] == "wamid.test.ok"
+    # Ghost history antes del transporte
+    assert events == ["save", "send"]
+    assert save_mock.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_individual_resolves_plus_docid_candidate() -> None:
+    db = FakeFirestore({COLLECTION: {
+        "+573001234567": _pending("+573001234567", "Luis"),
+    }})
+    response, send_mock, _save, _events = await _invoke(
+        db, _request(["573001234567"])
+    )
+    assert response.success is True and response.processed == 1
+    assert send_mock.await_args.kwargs["to_phone"] == "+573001234567"
+    assert db.doc("+573001234567")["status"] == "IN_PROGRESS"
+    assert db.doc("573001234567") is None
+
+
+@pytest.mark.asyncio
+async def test_massive_sends_only_to_targets_in_order_with_ab() -> None:
+    db = FakeFirestore({COLLECTION: {
+        "573001234561": _pending("573001234561", "Uno"),
+        "+573001234562": _pending("+573001234562", "Dos"),
+        "573001234563": _pending("573001234563", "Tres"),
+        "573009999999": _pending("573009999999", "NoElegido"),
+    }})
+    response, send_mock, _save, _events = await _invoke(
+        db,
+        _request(["573001234561", "573001234562", "573001234563"]),
+        fields=("nombre",),
+    )
+    assert response.success is True
+    assert response.requested == 3
+    assert response.processed == 3
+    assert response.variants == {"a": 2, "b": 1}
+    assert send_mock.await_count == 3
+    calls = send_mock.await_args_list
+    assert [c.kwargs["to_phone"] for c in calls] == [
+        "+573001234561",
+        "+573001234562",
+        "+573001234563",
+    ]
+    assert [c.kwargs["template_name"] for c in calls] == ["tpl_a", "tpl_b", "tpl_a"]
+    assert db.doc("573009999999")["status"] == "PENDING"
+
+
+@pytest.mark.asyncio
+async def test_pending_without_metadata_source_is_eligible() -> None:
+    # Dataset live: PENDING sin metadata.source debe funcionar (sin filtro legacy)
+    db = FakeFirestore({COLLECTION: {"573001234567": _pending()}})
+    response, _send, _save, _events = await _invoke(db, _request(["573001234567"]))
+    assert response.success is True and response.processed == 1
+
+
+# ── Claim atómico y carrera ─────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_claim_transaction_concurrency_exactly_one_winner() -> None:
+    db = FakeFirestore({COLLECTION: {"573001234567": _pending()}})
+    first, second = await asyncio.gather(
+        admin._claim_target(db, COLLECTION, "+573001234567"),
+        admin._claim_target(db, COLLECTION, "+573001234567"),
+    )
+    assert sorted([first.ok, second.ok]) == [False, True]
+    loser = first if not first.ok else second
+    assert loser.reason == "not_pending"
+    assert db.doc("573001234567")["status"] == "IN_PROGRESS"
+
+
+@pytest.mark.asyncio
+async def test_claim_race_loser_is_partial_failure_not_422(monkeypatch) -> None:
+    db = FakeFirestore({COLLECTION: {"573001234567": _pending()}})
+
+    async def _lost_claim(*args, **kwargs):
+        return admin.ClaimOutcome(
+            False, doc_id="573001234567", reason="not_pending", status="IN_PROGRESS"
+        )
+
+    monkeypatch.setattr(admin, "_claim_target", _lost_claim)
+    response, send_mock, _save, _events = await _invoke(
+        db, _request(["573001234567"])
+    )
+    assert response.success is False
+    assert response.requested == 1
+    assert response.processed == 0
+    assert response.errors[0]["stage"] == "claim"
+    assert response.errors[0]["outcome"] == "claim_lost"
+    assert send_mock.await_count == 0
+
+
+# ── Clasificación de errores Meta ───────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "status,body,expected",
+    [
+        (400, '{"error":{"code":132001,"message":"Template does not exist"}}', "rejected_definitive"),
+        (400, '{"error":{"code":132000,"message":"Number of parameters mismatch"}}', "rejected_definitive"),
+        (400, '{"error":{"code":131047,"message":"Re-engagement message"}}', "rejected_definitive"),
+        (400, '{"error":{"code":100,"message":"Invalid parameter"}}', "rejected_definitive"),
+        (408, "", "retryable"),
+        (429, '{"error":{"code":130429}}', "retryable"),
+        (400, '{"error":{"code":80007,"is_transient":false}}', "retryable"),
+        (400, '{"error":{"message":"x","is_transient":true}}', "retryable"),
+        (401, '{"error":{"code":190}}', "config_error"),
+        (403, "{}", "config_error"),
+        (400, '{"error":{"code":190}}', "config_error"),
+        (500, "{}", "uncertain"),
+        (400, '{"error":{"message":"sin code"}}', "uncertain"),
+        (400, "no-json", "uncertain"),
+    ],
+)
+def test_classify_meta_http_error_examples(status, body, expected) -> None:
+    assert admin.classify_meta_http_error(status, body).outcome == expected
+
+
+@pytest.mark.asyncio
+async def test_definitive_meta_rejection_reverts_pending() -> None:
+    db = FakeFirestore({COLLECTION: {"573001234567": _pending()}})
+    failure = RuntimeError(
+        'Meta API Error (400): {"error":{"code":132001,"error_subcode":33,'
+        '"message":"Template does not exist"}}'
     )
 
-    # Creamos un prospect mockeado
-    doc_mock_1 = MagicMock()
-    doc_mock_1.to_dict.return_value = {"nombre": "Juan", "moto_interest": "Boxer CT", "celular": "3001234567"}
-    doc_mock_1.id = "3001234567"
-    doc_mock_1.reference.update = AsyncMock()
+    async def _send(*args, **kwargs):
+        raise failure
 
-    doc_mock_2 = MagicMock()
-    doc_mock_2.to_dict.return_value = {"nombre": "Maria", "moto_interest": "Pulsar NS", "celular": "3009876543"}
-    doc_mock_2.id = "3009876543"
-    doc_mock_2.reference.update = AsyncMock()
-    
-    # Mock de DB queries
-    query_mock = MagicMock()
-    
-    from tests.conftest import AsyncStreamMock
-    query_mock.stream.return_value = AsyncStreamMock([doc_mock_1, doc_mock_2])
-    
-    collection_mock = MagicMock()
-    # handle where().where().limit()
-    collection_mock.where.return_value.where.return_value.limit.return_value = query_mock
-    
-    mock_db = MagicMock()
-    mock_db.collection.return_value = collection_mock
+    response, _send_mock, _save, _events = await _invoke(
+        db, _request(["573001234567"]), send_side_effect=_send
+    )
+    assert response.success is False
+    assert response.processed == 0
+    err = response.errors[0]
+    assert err["outcome"] == "rejected_definitive"
+    assert err["http_status"] == 400
+    assert err["meta_code"] == 132001
+    doc = db.doc("573001234567")
+    assert doc["status"] == "PENDING"
+    assert doc["metadata"]["campaign_last_attempt"]["outcome"] == "rejected_definitive"
 
-    # Preparar el mock de Meta API para que falle en el primero y triunfe en el segundo
-    async def side_effect_meta(to_phone, template_name, components, language_code, phone_number_id=None):
-        if to_phone == "3001234567":
-            # Forzamos falla de Meta para el primero (Error 400)
-            raise Exception("Meta API Error 400: Bad Request")
-        return {"success": True}
 
-    with patch('app.routers.admin.firestore.AsyncClient', return_value=mock_db), \
-         patch('app.services.template_service.template_service.get_template_fields', new_callable=AsyncMock) as mock_get_template, \
-         patch('app.services.whatsapp_service.whatsapp_service.send_template_message', side_effect=side_effect_meta) as mock_send_meta, \
-         patch('app.services.memory_service.MemoryService.save_message', new_callable=AsyncMock) as mock_save_message, \
-         patch('app.routers.admin.settings.admin_api_key', "TEST_MASTER_KEY"):
-         
-        mock_get_template.return_value = ["nombre"]
-         
-        # Import admin after patches
-        from app.routers.admin import start_campaign
-        from app.services.memory_service import memory_service, init_memory_service
-        from app.routers import admin
-        
-        # Ensure memory_service exists globally for admin
-        init_memory_service(mock_db)
-        # Assign it to the instance that admin.py will import
-        
-        # Action
-        response = await start_campaign(request=request, x_admin_api_key="TEST_MASTER_KEY")
-        
-        # Assertion 1: Ghost History injected EVEN if Meta failed (it was called FIRST)
-        assert mock_save_message.call_count == 2, f"Se esperaba 2 persistencias, pero hubo {mock_save_message.call_count}"
-        
-        # Extract the args
-        calls = mock_save_message.call_args_list
-        assert calls[0][0][0] == "3001234567"
-                # blocking check removed per v9.0.0 sync mandate
-        
-        # Assertion 2: Only 1 correct transport execution recorded (because Meta failed in 1 and was success in 2)
-        # Even though Meta failed for the first, the processed count only tracks fully successful
-        assert response.processed == 1, f"Expected 1 processed, got {response.processed}"
-        assert len(response.errors) == 1, f"Expected 1 error, got {len(response.errors)}"
-        assert response.errors[0]["to_phone"] == "3001234567"
-        assert "Meta API Error 400" in response.errors[0]["error"]
+@pytest.mark.parametrize(
+    "failure,expected_outcome,http_status",
+    [
+        (RuntimeError('Meta API Error (408): {}'), "retryable", 408),
+        (RuntimeError('Meta API Error (429): {"error":{"code":130429}}'), "retryable", 429),
+        (RuntimeError('Meta API Error (401): {"error":{"code":190}}'), "config_error", 401),
+        (RuntimeError('Meta API Error (500): {}'), "uncertain", 500),
+        (TimeoutError("timed out"), "uncertain", None),
+        (ConnectionError("reset by peer"), "uncertain", None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_non_definitive_meta_failure_keeps_claim_without_revert(
+    failure, expected_outcome, http_status
+) -> None:
+    db = FakeFirestore({COLLECTION: {"573001234567": _pending()}})
 
-        print("✅ TEST PASSED: Ghost history persisted before Meta failure. Failures isolated using try/except continue.")
-        
-if __name__ == "__main__":
-    asyncio.run(test_campaign_orchestrator_failure_isolation())
+    async def _send(*args, **kwargs):
+        raise failure
+
+    response, _send_mock, _save, _events = await _invoke(
+        db, _request(["573001234567"]), send_side_effect=_send
+    )
+    assert response.success is False
+    assert response.processed == 0
+    err = response.errors[0]
+    assert err["outcome"] == expected_outcome
+    assert err["http_status"] == http_status
+    doc = db.doc("573001234567")
+    assert doc["status"] == "IN_PROGRESS", "no revert ciego en fallo no definitivo"
+    attempt = doc["metadata"]["campaign_last_attempt"]
+    assert attempt["outcome"] == expected_outcome
+    assert attempt["http_status"] == http_status
+
+
+@pytest.mark.asyncio
+async def test_partial_transport_failure_isolates_successful_target() -> None:
+    db = FakeFirestore({COLLECTION: {
+        "573001234561": _pending("573001234561"),
+        "573001234562": _pending("573001234562"),
+    }})
+    calls = {"n": 0}
+
+    async def _send(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError(
+                'Meta API Error (400): {"error":{"code":132000}}'
+            )
+        return {"messages": [{"id": "wamid.ok.1"}]}
+
+    response, _send_mock, _save, _events = await _invoke(
+        db, _request(["573001234561", "573001234562"]), send_side_effect=_send
+    )
+    assert response.success is False
+    assert response.requested == 2
+    assert response.processed == 1
+    assert response.variants == {"a": 1, "b": 0}
+    assert len(response.errors) == 1
+    assert response.errors[0]["index"] == 1
+    assert db.doc("573001234561")["status"] == "IN_PROGRESS"
+    assert db.doc("573001234562")["status"] == "PENDING"
+
+
+@pytest.mark.asyncio
+async def test_auth_unauthorized_does_not_touch_firestore() -> None:
+    db = FakeFirestore({COLLECTION: {"573001234567": _pending()}})
+    with patch.object(admin.firestore, "AsyncClient", return_value=db), \
+         patch.object(admin.settings, "admin_api_key", API_KEY):
+        with pytest.raises(admin.HTTPException) as exc:
+            await admin.start_campaign(
+                request=_request(["573001234567"]), x_admin_api_key="WRONG"
+            )
+    assert exc.value.status_code == 401
+    assert db.doc("573001234567")["status"] == "PENDING"
