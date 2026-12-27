@@ -91,8 +91,24 @@ def _commit(ticket: str = "NEW-TICKET") -> f5.CommitInfo:
     )
 
 
-def _metrics(passed: int = 978, failed: int = 0, skipped: int = 0, score: str = "1.000"):
-    return f5.EvalMetrics(passed=passed, failed=failed, skipped=skipped, score=score)
+TEST_SHA = "a" * 40
+
+
+def _metrics(
+    passed: int = 978,
+    failed: int = 0,
+    skipped: int = 0,
+    score: str = "1.000",
+    **extra,
+):
+    return f5.EvalMetrics(
+        passed=passed,
+        failed=failed,
+        skipped=skipped,
+        score=score,
+        sha=extra.pop("sha", TEST_SHA),
+        **extra,
+    )
 
 
 def test_certify_bumps_header_only_and_never_rewrites_history(tmp_path: Path) -> None:
@@ -478,11 +494,14 @@ import subprocess  # noqa: E402
 
 SAMPLE_EVAL = (
     "\x1b[1m━━━ EVAL REPORT ━━━\x1b[0m\n"
+    f"  Commit SHA       : {TEST_SHA}\n"
+    "  Tests collected  : 978 (973 tests/ + 5 scripts/)\n"
     "  Tests passed : \x1b[32m978\x1b[0m\n"
     "  Tests failed : \x1b[32m0\x1b[0m\n"
-    "  Total        : 978\n"
-    "  Score        : \x1b[32m1.000\x1b[0m (threshold: 0.9)\n"
-    "\x1b[32m✓ SCORE 1.000 ≥ 0.9\x1b[0m\n"
+    "  Tests errors : 0\n"
+    "  Tests skipped : 0\n"
+    "  Subtests passed : 0\n"
+    "  Score        : \x1b[32m1.000\x1b[0m (skips incluidos; guard >= 0.900)\n"
     "978 passed, 0 failed in 85s\n"
 )
 
@@ -837,6 +856,7 @@ def test_certify_uses_obtain_eval_metrics_not_f5_eval_log(
         return _metrics(passed=978)
 
     monkeypatch.setattr(f5, "check_worktree", lambda *a, **k: None)
+    monkeypatch.setattr(f5, "head_sha", lambda root: TEST_SHA)
     monkeypatch.setattr(f5, "commit_info", lambda *a, **k: _commit())
     monkeypatch.setattr(f5, "collect_denominator", lambda root: DENOM978)
     monkeypatch.setattr(f5, "obtain_eval_metrics", fake_obtain)
@@ -861,6 +881,7 @@ def test_certify_injection_passes_flags(monkeypatch: pytest.MonkeyPatch, tmp_pat
     _write_fixture(tmp_path)
     seen = {}
     monkeypatch.setattr(f5, "check_worktree", lambda *a, **k: None)
+    monkeypatch.setattr(f5, "head_sha", lambda root: TEST_SHA)
     monkeypatch.setattr(f5, "commit_info", lambda *a, **k: _commit())
     monkeypatch.setattr(f5, "collect_denominator", lambda root: DENOM978)
     monkeypatch.setattr(
@@ -1298,7 +1319,9 @@ MARKED_SKIP = (
     "integration-sin-credenciales: Sin credenciales/conectividad GCP"
 )
 MARKED_EVAL = (
-    "977 passed, 0 failed, 1 skipped in 85s\n" + MARKED_SKIP + "\nScore : 1.000"
+    "977 passed, 0 failed, 1 skipped in 85s\n"
+    + MARKED_SKIP
+    + f"\nCommit SHA : {TEST_SHA}\nScore : 0.999"
 )
 
 
@@ -1306,13 +1329,14 @@ def _skip_eval(reason: str, *, skipped: int = 1, passed: int = 977) -> str:
     return (
         f"{passed} passed, 0 failed, {skipped} skipped in 85s\n"
         f"SKIPPED [1] tests/a.py:1: {reason}\n"
-        "Score : 1.000"
+        f"Commit SHA : {TEST_SHA}\n"
+        "Score : 0.999"
     )
 
 
 def test_parse_eval_metrics_marked_skip_evidence() -> None:
     m = f5.parse_eval_metrics(MARKED_EVAL)
-    assert (m.passed, m.failed, m.skipped, m.score) == (977, 0, 1, "1.000")
+    assert (m.passed, m.failed, m.skipped, m.score) == (977, 0, 1, "0.999")
     assert (m.skipped_marked, m.skipped_unmarked) == (1, 0)
     f5.validate_eval(m, DENOM978)
 
@@ -1321,7 +1345,8 @@ def test_parse_eval_metrics_aggregated_skip_count() -> None:
     raw = (
         "976 passed, 0 failed, 2 skipped in 85s\n"
         "SKIPPED [2] tests/x.py:10: integration-sin-credenciales: sin GCP\n"
-        "Score : 1.000"
+        f"Commit SHA : {TEST_SHA}\n"
+        "Score : 0.998"
     )
     m = f5.parse_eval_metrics(raw)
     assert (m.skipped, m.skipped_marked, m.skipped_unmarked) == (2, 2, 0)
@@ -1329,7 +1354,11 @@ def test_parse_eval_metrics_aggregated_skip_count() -> None:
 
 
 def test_validate_unmarked_skip_rejected() -> None:
-    raw = "977 passed, 0 failed, 1 skipped\nSKIPPED [1] tests/a.py:1: otro motivo\nScore : 1.000"
+    raw = (
+        "977 passed, 0 failed, 1 skipped\n"
+        "SKIPPED [1] tests/a.py:1: otro motivo\n"
+        f"Commit SHA : {TEST_SHA}\nScore : 0.999"
+    )
     m = f5.parse_eval_metrics(raw)
     assert m.skipped_unmarked == 1
     with pytest.raises(f5.F5Error, match="marca"):
@@ -1337,7 +1366,10 @@ def test_validate_unmarked_skip_rejected() -> None:
 
 
 def test_validate_skip_without_reason_evidence_rejected() -> None:
-    m = f5.parse_eval_metrics("977 passed, 0 failed, 1 skipped\nScore : 1.000")
+    m = f5.parse_eval_metrics(
+        "977 passed, 0 failed, 1 skipped\n"
+        f"Commit SHA : {TEST_SHA}\nScore : 0.999"
+    )
     assert (m.skipped, m.skipped_marked, m.skipped_unmarked) == (1, 0, 0)
     with pytest.raises(f5.F5Error, match="-rs"):
         f5.validate_eval(m, DENOM978)
@@ -1364,7 +1396,8 @@ def test_validate_mixed_marked_and_unmarked_rejected() -> None:
         "976 passed, 0 failed, 2 skipped\n"
         "SKIPPED [1] tests/a.py:1: integration-sin-credenciales: sin GCP\n"
         "SKIPPED [1] tests/b.py:2: otro motivo\n"
-        "Score : 1.000"
+        f"Commit SHA : {TEST_SHA}\n"
+        "Score : 0.998"
     )
     m = f5.parse_eval_metrics(raw)
     assert (m.skipped, m.skipped_marked, m.skipped_unmarked) == (2, 1, 1)
@@ -1384,14 +1417,14 @@ def test_validate_mixed_marked_and_unmarked_rejected() -> None:
     ],
 )
 def test_validate_inconsistent_skip_counts_rejected(raw: str) -> None:
-    m = f5.parse_eval_metrics(raw)
+    m = f5.parse_eval_metrics(raw + f"\nCommit SHA : {TEST_SHA}")
     with pytest.raises(f5.F5Error, match="Conteo|inconsistente"):
         f5.validate_eval(m, DENOM978)
 
 
 def test_validate_failed_with_marked_skip_rejected() -> None:
     m = f5.EvalMetrics(
-        passed=977, failed=1, skipped=1, score="1.000",
+        passed=977, failed=1, skipped=1, score="1.000", sha=TEST_SHA,
         skipped_marked=1, skipped_unmarked=0,
     )
     with pytest.raises(f5.F5Error, match="failed"):
@@ -1399,17 +1432,24 @@ def test_validate_failed_with_marked_skip_rejected() -> None:
 
 
 def test_validate_score_below_one_with_marked_skip_rejected() -> None:
-    m = f5.EvalMetrics(
-        passed=977, failed=0, skipped=1, score="0.999",
+    # Nuevo contrato: 977/978 con 1 skipped marcado ⇒ Score 0.999 VÁLIDO
+    # (skips incluidos en el denominador). El guard de 0.9 bloquea exceso de skips.
+    valid = f5.EvalMetrics(
+        passed=977, failed=0, skipped=1, score="0.999", sha=TEST_SHA,
         skipped_marked=1, skipped_unmarked=0,
     )
-    with pytest.raises(f5.F5Error, match="Coherence Score"):
-        f5.validate_eval(m, DENOM978)
+    f5.validate_eval(valid, DENOM978)
+    excess = f5.EvalMetrics(
+        passed=800, failed=0, skipped=178, score="0.818", sha=TEST_SHA,
+        skipped_marked=178, skipped_unmarked=0,
+    )
+    with pytest.raises(f5.F5Error, match="guard|exceso de skips"):
+        f5.validate_eval(excess, DENOM978)
 
 
 def test_validate_denominator_mismatch_with_marked_skip_rejected() -> None:
     m = f5.EvalMetrics(
-        passed=976, failed=0, skipped=1, score="1.000",
+        passed=976, failed=0, skipped=1, score="1.000", sha=TEST_SHA,
         skipped_marked=1, skipped_unmarked=0,
     )
     with pytest.raises(f5.F5Error, match="denominador"):
@@ -1428,7 +1468,7 @@ def test_obtain_marked_skip_log_accepted(tmp_path: Path) -> None:
 def test_certify_marked_skip_renders_honest_counts(tmp_path: Path) -> None:
     paths = _write_fixture(tmp_path)
     metrics = f5.EvalMetrics(
-        passed=977, failed=0, skipped=1, score="1.000",
+        passed=977, failed=0, skipped=1, score="0.999", sha=TEST_SHA,
         skipped_marked=1, skipped_unmarked=0,
     )
     f5.apply_certify(
@@ -1445,15 +1485,18 @@ def test_certify_marked_skip_renders_honest_counts(tmp_path: Path) -> None:
     for line in new_lines:
         assert "0 skipped" not in line
         assert "978/978 PASSED" not in line
-    assert any("977/978 PASSED" in line for line in new_lines)
+        assert f"SHA {TEST_SHA}" in line
+        assert "pytest 977 passed / 0 failed / 0 errors / 1 skipped" in line
+        assert "Score 0.999 (skips incluidos)" in line
     header = doc_text.splitlines()[0]
     assert "0 skipped" not in header
     assert "977/978 items puntuables PASSED" in header
     assert "1 skipped (integration-sin-credenciales)" in header
+    assert f"SHA {TEST_SHA}" in header
     roadmap = paths.roadmap.read_text(encoding="utf-8")
     bullet = next(line for line in roadmap.splitlines() if "NEW-TICKET" in line)
     assert "0 skipped" not in bullet
-    assert "977/978 PASSED" in bullet
+    assert "pytest 977 passed / 0 failed / 0 errors / 1 skipped" in bullet
 
 
 M4_LINE = (
