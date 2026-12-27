@@ -6,7 +6,13 @@ on:
       - main
 
 jobs:
+  # [BOT-CERTIFICACION-VIGENTE-001 F3] Gate físico de promoción: QA corre en
+  # el mismo SHA antes del deploy; si QA falla, deploy queda skipped.
+  qa:
+    uses: ./.github/workflows/qa-pipeline.yml
+
   deploy:
+    needs: [qa]
     runs-on: ubuntu-latest
     permissions:
       id-token: write

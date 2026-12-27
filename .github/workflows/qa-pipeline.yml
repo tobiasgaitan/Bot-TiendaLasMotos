@@ -1,8 +1,12 @@
 name: Antigravity WA Bot CI/CD Pipeline
 
 on:
+  # [BOT-CERTIFICACION-VIGENTE-001 F3] QA reutilizable: deploy.yml y
+  # deploy-beta.yml lo invocan como job `qa` (mismo SHA por construcción) y
+  # el job `deploy` depende de él con `needs: [qa]`.
+  workflow_call:
   push:
-    branches: [ main, dev ]
+    branches: [ dev ]
   pull_request:
     branches: [ main, dev ]
 
