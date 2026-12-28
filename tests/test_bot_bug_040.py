@@ -115,7 +115,7 @@ class TestUpdateWhatsappStatusGRPCResilience:
     @pytest.mark.asyncio
     async def test_grpc_service_unavailable_does_not_raise(self, memory_service, caplog):
         """Verifica resiliencia inyectando el side_effect en el método .set()"""
-        mock_doc_ref = AsyncMock()
+        mock_doc_ref = MagicMock()
         mock_doc_snap = MagicMock()
         mock_doc_snap.exists = True
         mock_doc_snap.to_dict.return_value = {"status": "PENDING"}
@@ -125,8 +125,8 @@ class TestUpdateWhatsappStatusGRPCResilience:
         mock_doc_ref.set = AsyncMock(
             side_effect=gcp_exceptions.ServiceUnavailable("Connection reset by peer")
         )
-
-        memory_service._find_prospect_ref = AsyncMock(return_value=mock_doc_ref)
+        mock_doc_ref.create = AsyncMock()
+        memory_service._db.collection.return_value.document.return_value = mock_doc_ref
 
         async def passthrough_io(coro, phone, label, timeout=None):
             return await coro
@@ -145,7 +145,7 @@ class TestUpdateWhatsappStatusGRPCResilience:
 
     @pytest.mark.asyncio
     async def test_timeout_error_does_not_raise(self, memory_service, caplog):
-        mock_doc_ref = AsyncMock()
+        mock_doc_ref = MagicMock()
         mock_doc_snap = MagicMock()
         mock_doc_snap.exists = True
         mock_doc_snap.to_dict.return_value = {"status": "IN_PROGRESS"}
@@ -153,8 +153,8 @@ class TestUpdateWhatsappStatusGRPCResilience:
         
         # Inyectar el TimeoutError en .set()
         mock_doc_ref.set = AsyncMock(side_effect=asyncio.TimeoutError())
-
-        memory_service._find_prospect_ref = AsyncMock(return_value=mock_doc_ref)
+        mock_doc_ref.create = AsyncMock()
+        memory_service._db.collection.return_value.document.return_value = mock_doc_ref
 
         async def passthrough_io(coro, phone, label, timeout=None):
             return await coro

@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import settings
 from app.core.utils import PhoneNormalizer
+from app.services import prospect_identity
 
 # --- LAZY PROXY FOR TEST MOCKING ---
 class LazyProxy:
@@ -154,89 +155,56 @@ router = APIRouter()
 def _set_human_help_status_direct(phone_number: str, status: bool) -> None:
     """
     Set the human_help_requested flag for a prospect in Firestore.
-    
-    This is a self-sufficient implementation that creates its own
-    Firestore client and doesn't rely on global services.
-    
-    Args:
-        phone_number: Phone number to update (e.g., "573192564288", "+573192564288", "3192564288")
-        status: True to enable human handoff mode (bot muted), False to resume bot
-    
-    Raises:
-        Exception: If Firestore operation fails
+
+    [BOT-STATE-LATCH-ATOMIC-001] Identidad única resuelta (bare-first; fallback
+    +57... solo si es el único doc existente). Si no existe ninguno crea el doc
+    BARE canónico con precondición create() (idempotente ante carreras).
     """
     try:
-        from app.core.utils import PhoneNormalizer
-        
         # Initialize Firestore client (self-sufficient)
         db = firestore.Client()
-        
-        # Normalize input
-        normalized_phone = PhoneNormalizer.normalize(phone_number)
-        
+
+        bare_id, plus_id = prospect_identity.docid_candidates(phone_number)
         logger.info(
             f"🔧 Admin API: Setting human_help_requested={status} | "
-            f"Input: {phone_number} | Normalizado (ID): {normalized_phone}"
+            f"Input: {phone_number} | Candidatos docId: bare={bare_id}, plus={plus_id}"
         )
 
-        # [M3-DEUDA-VIVA-001 / DV-2] Paridad BOT-PONYTAIL-200 con la vía router
-        # (_mark_ponytail_deprioritized, whatsapp.py): al ACTIVAR el handoff
-        # (status=True) se desprioriza el ponytail con el campo/valor canónico en
-        # el mismo commit Firestore (escritura atómica flag+ponytail). Al reanudar
-        # (status=False) NO se toca ponytail_status: la vía router no tiene flujo
-        # de reanudación (sin paridad que replicar).
+        # [M3-DEUDA-VIVA-001 / DV-2] Paridad BOT-PONYTAIL-200: al activar handoff
+        # se desprioriza ponytail en el mismo commit Firestore.
         ponytail_patch = {"ponytail_status": "DEPRIORITIZED"} if status else {}
         ponytail_log = " | ponytail_status=DEPRIORITIZED (BOT-PONYTAIL-200)" if status else ""
-        
-        prospectos_ref = db.collection(settings.firestore_collection)
-        
-        # ATTEMPT 1: Direct document ID lookup
-        doc_ref = prospectos_ref.document(normalized_phone)
-        doc = doc_ref.get()
-        
-        if doc.exists:
-            doc_ref.update({
+
+        def _build_create_payload(bare_doc_id: str) -> dict:
+            return {
+                "celular": bare_doc_id,
                 "human_help_requested": status,
+                "created_at": firestore.SERVER_TIMESTAMP,
                 "updated_at": firestore.SERVER_TIMESTAMP,
                 **ponytail_patch,
-            })
-            logger.info(
-                f"✅ Admin API: Updated human_help_requested={status} for {normalized_phone}{ponytail_log}"
-            )
-            return
-        
-        # Fallback: Query by field
-        query = prospectos_ref.where("celular", "==", normalized_phone).limit(1)
-        docs = query.get()
-        
-        if docs:
-            docs[0].reference.update({
-                "human_help_requested": status,
-                "updated_at": firestore.SERVER_TIMESTAMP,
-                **ponytail_patch,
-            })
-            logger.info(
-                f"✅ Admin API: Updated human_help_requested={status} for {normalized_phone} (Legacy Query){ponytail_log}"
-            )
-            return
-        
-        # No existing document found - create new one
-        logger.warning(
-            f"⚠️ Admin API: No existing prospect found for {phone_number}, creating new document"
+            }
+
+        resolved, created = prospect_identity.create_bare_or_resolve_sync(
+            db,
+            settings.firestore_collection,
+            phone_number,
+            _build_create_payload,
         )
-        
-        # Use normalized phone as document ID
-        new_doc_ref = prospectos_ref.document(normalized_phone)
-        new_doc_ref.set({
-            "celular": normalized_phone,
+        if created:
+            logger.info(
+                f"✅ Admin API: Created new prospect {resolved.doc_id} with "
+                f"human_help_requested={status}{ponytail_log}"
+            )
+            return
+
+        resolved.ref.update({
             "human_help_requested": status,
-            "created_at": firestore.SERVER_TIMESTAMP,
             "updated_at": firestore.SERVER_TIMESTAMP,
             **ponytail_patch,
         })
-        
         logger.info(
-            f"✅ Admin API: Created new prospect with human_help_requested={status} for {normalized_phone}{ponytail_log}"
+            f"✅ Admin API: Updated human_help_requested={status} for "
+            f"{resolved.doc_id}{ponytail_log}"
         )
     except Exception as e:
         logger.error(f"❌ Admin API: Error setting human_help_status: {str(e)}", exc_info=True)
@@ -512,11 +480,6 @@ def classify_send_exception(exc: Exception) -> MetaTransportOutcome:
     )
 
 
-def _docid_candidates(normalized_phone: str) -> tuple[str, str]:
-    """Candidatos de docId en orden fijo: +57... (formato con +) y 57... (sin +)."""
-    return normalized_phone, normalized_phone.lstrip("+")
-
-
 def _template_field_candidates(field: str) -> tuple[str, ...]:
     """Alias entre variantes español/inglés del mismo campo (moto_interes ↔ moto_interest)."""
     if field.endswith("_interest"):
@@ -551,27 +514,15 @@ def _resolve_template_parameter(prospect_data: dict[str, Any], field: str) -> st
     return fallback
 
 
-async def _resolve_existing_docs(db: Any, collection_name: str, normalized_phone: str) -> list:
-    plus_id, plain_id = _docid_candidates(normalized_phone)
-    ref_plus = db.collection(collection_name).document(plus_id)
-    ref_plain = db.collection(collection_name).document(plain_id)
-    snap_plus, snap_plain = await asyncio.gather(ref_plus.get(), ref_plain.get())
-    found = []
-    if getattr(snap_plus, "exists", False):
-        found.append((plus_id, ref_plus, snap_plus))
-    if getattr(snap_plain, "exists", False):
-        found.append((plain_id, ref_plain, snap_plain))
-    return found
-
-
 async def _preflight_targets(db: Any, collection_name: str, targets: list) -> list:
     """Preflight todo-o-nada: formato/duplicados/existencia/PENDING antes de red.
 
-    Cualquier fallo => HTTP 422 con detalle y cero llamadas a Meta. No se
-    consulta metadata.source ni se usa order_by.
+    Resuelve identidad con el resolvedor único (bare-first; fallback +57...
+    legado; si ambos existen prevalece bare y se registra DUAL_DOCID). Cualquier
+    fallo => HTTP 422 con detalle y cero llamadas a Meta.
     """
     invalid = []
-    resolved = []
+    resolved_targets = []
     seen: dict[str, int] = {}
     for index, target in enumerate(targets):
         phone = target.celular
@@ -584,20 +535,13 @@ async def _preflight_targets(db: Any, collection_name: str, targets: list) -> li
             })
             continue
         seen[phone] = index
-        found = await _resolve_existing_docs(db, collection_name, phone)
-        if not found:
+        resolved = await prospect_identity.resolve_existing_async(
+            db, collection_name, phone
+        )
+        if resolved is None:
             invalid.append({"index": index, "celular": phone, "reason": "not_found"})
             continue
-        if len(found) > 1:
-            invalid.append({
-                "index": index,
-                "celular": phone,
-                "reason": "dual_docid_candidates",
-                "doc_ids": [doc_id for doc_id, _, _ in found],
-            })
-            continue
-        doc_id, _ref, snap = found[0]
-        data = snap.to_dict() or {}
+        data = resolved.data()
         status = data.get("status")
         if status != "PENDING":
             invalid.append({
@@ -605,13 +549,13 @@ async def _preflight_targets(db: Any, collection_name: str, targets: list) -> li
                 "celular": phone,
                 "reason": "not_pending",
                 "status": status,
-                "doc_id": doc_id,
+                "doc_id": resolved.doc_id,
             })
             continue
-        resolved.append({
+        resolved_targets.append({
             "index": index,
             "celular": phone,
-            "doc_id": doc_id,
+            "doc_id": resolved.doc_id,
             "data": data,
         })
     if invalid:
@@ -622,43 +566,21 @@ async def _preflight_targets(db: Any, collection_name: str, targets: list) -> li
                 "invalid_targets": invalid,
             },
         )
-    return resolved
+    return resolved_targets
 
 
 async def _claim_target(db: Any, collection_name: str, normalized_phone: str) -> ClaimOutcome:
-    """Claim atómico PENDING -> IN_PROGRESS con transacción Firestore real.
-
-    Resolución dual (+57... y 57...) y verificación de estado ocurren dentro
-    de la misma transacción; dos requests concurrentes no pueden reclamar el
-    mismo documento.
-    """
-    plus_id, plain_id = _docid_candidates(normalized_phone)
-    ref_plus = db.collection(collection_name).document(plus_id)
-    ref_plain = db.collection(collection_name).document(plain_id)
-    transaction = db.transaction()
-
-    @firestore.async_transactional
-    async def _txn(txn):
-        snap_plus = await ref_plus.get(transaction=txn)
-        snap_plain = await ref_plain.get(transaction=txn)
-        found = []
-        if getattr(snap_plus, "exists", False):
-            found.append((plus_id, ref_plus, snap_plus))
-        if getattr(snap_plain, "exists", False):
-            found.append((plain_id, ref_plain, snap_plain))
-        if not found:
-            return ClaimOutcome(False, reason="not_found")
-        if len(found) > 1:
-            return ClaimOutcome(False, reason="dual_docid_candidates")
-        doc_id, ref, snap = found[0]
-        data = snap.to_dict() or {}
-        status = data.get("status")
-        if status != "PENDING":
-            return ClaimOutcome(False, doc_id=doc_id, reason="not_pending", status=status, data=data)
-        txn.update(ref, {"status": "IN_PROGRESS", "fecha": firestore.SERVER_TIMESTAMP})
-        return ClaimOutcome(True, doc_id=doc_id, data=data)
-
-    return await _txn(transaction)
+    """Claim atómico delegado al resolvedor único (transacción Firestore real)."""
+    outcome = await prospect_identity.claim_pending_async(
+        db, collection_name, normalized_phone
+    )
+    return ClaimOutcome(
+        ok=outcome.ok,
+        doc_id=outcome.doc_id,
+        reason=outcome.reason,
+        status=outcome.status,
+        data=outcome.data,
+    )
 
 
 async def _record_campaign_attempt(
@@ -709,8 +631,9 @@ async def start_campaign(
     """Orchestrator de campaña por targets explícitos (BOT-CAMPAIGN-TARGETS-001 v3).
 
     No consulta la cola legacy PENDING/BULK_IMPORT_V2.0 ni acepta `limit`.
-    Preflight todo-o-nada (formato, duplicados, existencia dual y PENDING)
-    antes de cualquier llamada a Meta. Claim atómico por transacción y
+    Preflight todo-o-nada (formato, duplicados, existencia y PENDING) antes de
+    cualquier llamada a Meta; identidad resuelta por el resolvedor único
+    (bare-first; dual -> prevalece bare con log CRITICAL). Claim atómico por transacción y
     clasificación de outcomes: solo rechazo definitivo de Meta revierte a
     PENDING; retryable/config/uncertain retienen el claim (sin revert ciego).
     """

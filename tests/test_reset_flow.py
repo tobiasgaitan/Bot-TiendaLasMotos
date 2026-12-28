@@ -27,6 +27,7 @@ async def test_create_prospect_initializes_habeas_data_accepted_false(memory_ser
     mock_doc_ref = AsyncMock()
     mock_doc_ref.get.return_value = mock_doc_snap
     mock_doc_ref.set = AsyncMock()
+    mock_doc_ref.create = AsyncMock()
 
     # Wire up _db.collection().document() chains
     def collection_side_effect(name):
@@ -36,6 +37,7 @@ async def test_create_prospect_initializes_habeas_data_accepted_false(memory_ser
             doc_mock = MagicMock()
             doc_mock.get = mock_doc_ref.get
             doc_mock.set = mock_doc_ref.set
+            doc_mock.create = mock_doc_ref.create
             # historial subcollection for clear_memory zombie purge
             historial_mock = MagicMock()
             historial_mock.stream.return_value = AsyncStreamMock([])
@@ -52,9 +54,9 @@ async def test_create_prospect_initializes_habeas_data_accepted_false(memory_ser
 
     await memory_service.create_prospect_if_missing("3227303760")
 
-    # Verify set() was called with canonical keys
-    mock_doc_ref.set.assert_called_once()
-    call_args = mock_doc_ref.set.call_args
+    # Verify bare canonical create() was called with canonical keys
+    mock_doc_ref.create.assert_called_once()
+    call_args = mock_doc_ref.create.call_args
     data = call_args[0][0]  # positional arg
 
     # Canonical key (v7.7.0): habeas_data_accepted — NOT legacy 'habeas_data'
@@ -108,14 +110,12 @@ async def test_delete_prospect_completely_flow(memory_service):
     """
     phone = "3227303760"
 
-    # Mock clear_memory
-    memory_service.clear_memory = AsyncMock(return_value=True)
-    
-    # Setup document mocks for prospect
+    # Setup document mocks for prospect (both identity candidates deleted explicitly)
     mock_prospect_ref = MagicMock()
     mock_prospect_ref.id = "test_id"
     mock_prospect_ref.reference.delete = AsyncMock()
     mock_prospect_ref.delete = AsyncMock() # For direct document().delete() calls
+    mock_prospect_ref.collection.return_value.stream.return_value = AsyncStreamMock([])
 
     # prospectos_ref.where(...).get() mock
     mock_query = MagicMock()
@@ -129,11 +129,14 @@ async def test_delete_prospect_completely_flow(memory_service):
         return col_mock
 
     memory_service._db.collection.side_effect = collection_side_effect
-    
+    batch_mock = MagicMock()
+    batch_mock.commit = AsyncMock()
+    memory_service._db.batch.return_value = batch_mock
+
     # Execute
     result = await memory_service.delete_prospect_completely(phone)
-    
-    # Verify
+
+    # Verify: both bare and +57 candidates explicitly deleted (no resolver cleanup/migration)
     assert result is True
-    memory_service.clear_memory.assert_called_once_with("+573227303760")
-    mock_prospect_ref.reference.delete.assert_called_once()
+    assert mock_prospect_ref.delete.await_count == 2
+    mock_prospect_ref.reference.delete.assert_awaited_once()
