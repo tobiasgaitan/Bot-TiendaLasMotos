@@ -190,13 +190,22 @@ async def _invoke(
     *,
     send_side_effect=None,
     save_side_effect=None,
-    fields=("nombre",),
+    fields: object = ("nombre",),
     captured: dict | None = None,
 ):
     import app.services.memory_service as memory_module
     from app.services.memory_service import MemoryService
     from app.services.template_service import template_service
     from app.services.whatsapp_service import whatsapp_service
+
+    template_fields = fields
+
+    async def _get_fields(template_name: str):
+        if isinstance(template_fields, dict):
+            return template_fields.get(template_name)
+        if template_fields is None:
+            return None
+        return list(template_fields)
 
     events: list[str] = []
     real_memory = MemoryService(db)
@@ -228,7 +237,7 @@ async def _invoke(
 
     with patch.object(admin.firestore, "AsyncClient", return_value=db), \
          patch.object(admin.settings, "admin_api_key", API_KEY), \
-         patch.object(template_service, "get_template_fields", new=AsyncMock(return_value=list(fields))), \
+         patch.object(template_service, "get_template_fields", new=AsyncMock(side_effect=_get_fields)), \
          patch.object(whatsapp_service, "send_template_message", new=send_mock), \
          patch.object(memory_module, "memory_service", real_memory):
         response = await admin.start_campaign(
@@ -350,6 +359,173 @@ async def test_ghost_history_failure_reverts_pending_without_send() -> None:
     doc = db.doc("573001234567")
     assert doc["status"] == "PENDING"
     assert doc["metadata"]["campaign_last_attempt"]["outcome"] == "ghost_history_failed"
+
+
+# ── Plantilla y parámetros Meta ─────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_missing_template_config_fails_422_before_claims_and_meta() -> None:
+    db = FakeFirestore({COLLECTION: {"573001234567": _pending()}})
+    captured: dict = {}
+    with pytest.raises(admin.HTTPException) as exc:
+        await _invoke(
+            db,
+            _request(["573001234567"]),
+            fields={"tpl_a": None, "tpl_b": ("nombre",)},
+            captured=captured,
+        )
+    assert exc.value.status_code == 422
+    assert exc.value.detail["template_config_missing"] == ["tpl_a"]
+    assert "template_config_missing" in exc.value.detail["message"]
+    assert captured["send"].await_count == 0
+    assert captured["save"].await_count == 0
+    assert db.doc("573001234567")["status"] == "PENDING"
+
+
+@pytest.mark.asyncio
+async def test_zero_placeholder_template_sends_without_components() -> None:
+    db = FakeFirestore({COLLECTION: {"573001234567": _pending()}})
+    response, send_mock, _save, _events = await _invoke(
+        db,
+        _request(["573001234567"]),
+        fields={"tpl_a": [], "tpl_b": []},
+    )
+    assert response.success is True
+    assert response.processed == 1
+    assert send_mock.await_args.kwargs["components"] == []
+
+
+@pytest.mark.asyncio
+async def test_alias_moto_interes_resolved_from_template_moto_interest() -> None:
+    db = FakeFirestore({COLLECTION: {
+        "573154625477": {
+            "status": "PENDING",
+            "celular": "573154625477",
+            "nombre": "Gloria prueba",
+            "moto_interes": "TVS Sport 100",
+        },
+    }})
+    response, send_mock, _save, _events = await _invoke(
+        db,
+        _request(["573154625477"]),
+        fields={
+            "tpl_a": ["nombre", "moto_interest"],
+            "tpl_b": ["nombre", "moto_interest"],
+        },
+    )
+    assert response.success is True
+    assert response.processed == 1
+    assert send_mock.await_args.kwargs["components"] == [
+        {
+            "type": "body",
+            "parameters": [
+                {"type": "text", "text": "Gloria prueba"},
+                {"type": "text", "text": "TVS Sport 100"},
+            ],
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_empty_prospect_fields_use_generic_fallback() -> None:
+    db = FakeFirestore({COLLECTION: {
+        "573001234567": {
+            "status": "PENDING",
+            "celular": "573001234567",
+            "nombre": "   ",
+            "moto_interes": None,
+        },
+    }})
+    response, send_mock, _save, _events = await _invoke(
+        db,
+        _request(["573001234567"]),
+        fields={
+            "tpl_a": ["nombre", "moto_interes"],
+            "tpl_b": ["nombre", "moto_interes"],
+        },
+    )
+    assert response.success is True
+    parameters = send_mock.await_args.kwargs["components"][0]["parameters"]
+    assert [p["text"] for p in parameters] == ["Cliente", "nuestro catálogo"]
+
+
+@pytest.mark.asyncio
+async def test_components_have_exactly_n_non_empty_params() -> None:
+    db = FakeFirestore({COLLECTION: {
+        "573001234567": {
+            "status": "PENDING",
+            "celular": "573001234567",
+            "nombre": "Ana",
+            "moto_interes": "ADVANCE R 125",
+        },
+    }})
+    response, send_mock, _save, _events = await _invoke(
+        db,
+        _request(["573001234567"]),
+        fields={
+            "tpl_a": ["nombre", "moto_interest", "campo_desconocido"],
+            "tpl_b": ["nombre"],
+        },
+    )
+    assert response.success is True
+    components = send_mock.await_args.kwargs["components"]
+    assert len(components) == 1
+    parameters = components[0]["parameters"]
+    assert len(parameters) == 3
+    assert all(p["type"] == "text" and p["text"].strip() for p in parameters)
+    assert parameters[2]["text"] == "No disponible"
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_service_dict_path_preserves_params_without_drop() -> None:
+    from app.services.whatsapp_service import whatsapp_service
+
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.json = MagicMock(return_value={"messages": [{"id": "wamid.test"}]})
+    mock_response.raise_for_status = MagicMock()
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+        mock_post.return_value = mock_response
+        await whatsapp_service.send_template_message(
+            to_phone="573154625477",
+            template_name="contactos_impulsa",
+            language_code="en",
+            components=[
+                {
+                    "type": "body",
+                    "parameters": [
+                        {"type": "text", "text": "Gloria prueba"},
+                        {"type": "text", "text": "   "},
+                    ],
+                }
+            ],
+        )
+
+    payload = mock_post.call_args.kwargs["json"]
+    parameters = payload["template"]["components"][0]["parameters"]
+    assert len(parameters) == 2
+    assert parameters[0]["text"] == "Gloria prueba"
+    assert parameters[1]["text"] == "No disponible"
+
+
+@pytest.mark.asyncio
+async def test_template_service_distinguishes_missing_from_empty_fields() -> None:
+    from app.services.template_service import TemplateService
+
+    service = object.__new__(TemplateService)
+    service._cache = {}
+    service._ttl = 300
+    service.db = FakeFirestore({
+        "template_configs": {
+            "tpl_empty": {"fields": []},
+            "contactos_impulsa": {"fields": ["nombre", "moto_interes"]},
+        },
+    })
+    assert await service.get_template_fields("missing_tpl") is None
+    assert await service.get_template_fields("tpl_empty") == []
+    assert await service.get_template_fields("contactos_impulsa") == ["nombre", "moto_interes"]
 
 
 # ── Individual / masiva: targets gobiernan ──────────────────────────────────

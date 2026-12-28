@@ -517,6 +517,40 @@ def _docid_candidates(normalized_phone: str) -> tuple[str, str]:
     return normalized_phone, normalized_phone.lstrip("+")
 
 
+def _template_field_candidates(field: str) -> tuple[str, ...]:
+    """Alias entre variantes español/inglés del mismo campo (moto_interes ↔ moto_interest)."""
+    if field.endswith("_interest"):
+        return (field, f"{field[:-len('_interest')]}_interes")
+    if field.endswith("_interes"):
+        return (field, f"{field[:-len('_interes')]}_interest")
+    return (field,)
+
+
+def _fallback_for_template_field(field: str) -> str:
+    if field == "nombre":
+        return "Cliente"
+    if field.startswith("moto_"):
+        return "nuestro catálogo"
+    return "No disponible"
+
+
+def _resolve_template_parameter(prospect_data: dict[str, Any], field: str) -> str:
+    for candidate in _template_field_candidates(field):
+        value = prospect_data.get(candidate)
+        if value is None:
+            continue
+        text = str(value).strip()
+        if text:
+            return text
+    fallback = _fallback_for_template_field(field)
+    logger.warning(
+        "Campo '%s' ausente o vacío en prospecto; usando fallback '%s'.",
+        field,
+        fallback,
+    )
+    return fallback
+
+
 async def _resolve_existing_docs(db: Any, collection_name: str, normalized_phone: str) -> list:
     plus_id, plain_id = _docid_candidates(normalized_phone)
     ref_plus = db.collection(collection_name).document(plus_id)
@@ -698,6 +732,29 @@ async def start_campaign(
         fields_a = await template_service.get_template_fields(request.template_a)
         fields_b = await template_service.get_template_fields(request.template_b)
 
+        missing_templates: list[str] = []
+        for template_name, template_fields in (
+            (request.template_a, fields_a),
+            (request.template_b, fields_b),
+        ):
+            if template_fields is None and template_name not in missing_templates:
+                missing_templates.append(template_name)
+        if missing_templates:
+            logger.error(
+                "❌ Config de plantilla ausente en template_configs: %s",
+                ", ".join(missing_templates),
+            )
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": (
+                        "template_config_missing: falta la configuración de la plantilla "
+                        "en template_configs; no se envió ningún mensaje."
+                    ),
+                    "template_config_missing": missing_templates,
+                },
+            )
+
         processed_count = 0
         variants_count = {"a": 0, "b": 0}
         errors: list[dict[str, Any]] = []
@@ -724,10 +781,10 @@ async def start_campaign(
             template_to_use = request.template_a if variant == "a" else request.template_b
             fields_to_use = fields_a if variant == "a" else fields_b
 
-            parameters = []
-            for field in fields_to_use or []:
-                val = str(prospect_data.get(field)).strip()
-                parameters.append({"type": "text", "text": val})
+            parameters = [
+                {"type": "text", "text": _resolve_template_parameter(prospect_data, field)}
+                for field in fields_to_use or []
+            ]
             components = []
             if parameters:
                 components = [{"type": "body", "parameters": parameters}]
