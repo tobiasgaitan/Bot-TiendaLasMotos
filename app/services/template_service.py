@@ -34,19 +34,22 @@ class TemplateService:
             self.db = firestore.AsyncClient()
         return self.db
 
-    async def get_template_fields(self, template_name: str) -> List[str]:
+    async def get_template_fields(self, template_name: str) -> Optional[List[str]]:
         """
         Retrieves the required fields for a given template from Firestore.
         Uses a 5-minute TTL cache.
-        
+
         Args:
             template_name: The ID of the template configuration in Firestore.
-            
+
         Returns:
-            A list of field names. Returns empty list if not found or on error.
+            A list of field names when the config exists ([] means the template
+            has zero placeholders). Returns None when the config document is
+            missing or cannot be read, so callers can fail closed instead of
+            silently sending zero parameters.
         """
         current_time = time.time()
-        
+
         # Check cache
         if template_name in self._cache:
             cache_entry = self._cache[template_name]
@@ -55,31 +58,31 @@ class TemplateService:
                 return cache_entry['fields']
             else:
                 logger.debug(f"♻️ Cache for template '{template_name}' expired.")
-                
+
         try:
             db = self._get_db()
             doc_ref = db.collection("template_configs").document(template_name)
             doc = await doc_ref.get()
-            
+
             if doc.exists:
-                data = doc.to_dict()
-                fields = data.get("fields", [])
-                
+                data = doc.to_dict() or {}
+                fields = data.get("fields") or []
+
                 # Update cache
                 self._cache[template_name] = {
                     'fields': fields,
                     'timestamp': current_time
                 }
-                
+
                 logger.info(f"✅ Template '{template_name}' fetched from Firestore and cached. Fields: {fields}")
                 return fields
-            else:
-                logger.warning(f"⚠️ Template config '{template_name}' not found in Firestore. Returning empty fields.")
-                return []
-                
+
+            logger.warning(f"⚠️ Template config '{template_name}' not found in Firestore. Returning None (config missing).")
+            return None
+
         except Exception as e:
             logger.error(f"❌ Error fetching template config '{template_name}': {e}", exc_info=True)
-            return []
+            return None
 
 # Singleton instance
 template_service = TemplateService()
