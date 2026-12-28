@@ -374,14 +374,21 @@ class WhatsAppService:
                         for p in params:
                             if isinstance(p, dict):
                                 text_val = p.get("text")
-                                if text_val is not None:
-                                    safe_text = str(text_val).strip()
-                                    if safe_text:
-                                        valid_params.append({"type": p.get("type", "text"), "text": safe_text})
+                                safe_text = str(text_val).strip() if text_val is not None else ""
+                                if not safe_text:
+                                    logger.warning(
+                                        "⚠️ Parámetro de plantilla vacío; se usa 'No disponible' para preservar el conteo."
+                                    )
+                                    safe_text = "No disponible"
+                                valid_params.append({"type": p.get("type", "text"), "text": safe_text})
                             elif isinstance(p, str):
                                 safe_text = str(p).strip()
-                                if safe_text:
-                                    valid_params.append({"type": "text", "text": safe_text})
+                                if not safe_text:
+                                    logger.warning(
+                                        "⚠️ Parámetro de plantilla vacío; se usa 'No disponible' para preservar el conteo."
+                                    )
+                                    safe_text = "No disponible"
+                                valid_params.append({"type": "text", "text": safe_text})
                         if valid_params:
                             final_components.append({
                                 "type": comp.get("type", "body"),

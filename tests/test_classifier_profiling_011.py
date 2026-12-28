@@ -122,6 +122,7 @@ class TestMemoryPurgeConditional:
         mock_doc_ref = AsyncMock()
         mock_doc_ref.get.return_value = mock_doc_snap
         mock_doc_ref.set = AsyncMock()
+        mock_doc_ref.create = AsyncMock()
 
         def collection_side_effect(name):
             col_mock = MagicMock()
@@ -129,6 +130,7 @@ class TestMemoryPurgeConditional:
                 doc_mock = MagicMock()
                 doc_mock.get = mock_doc_ref.get
                 doc_mock.set = mock_doc_ref.set
+                doc_mock.create = mock_doc_ref.create
                 historial_mock = MagicMock()
                 historial_mock.stream.return_value = AsyncStreamMock([])
                 doc_mock.collection.return_value = historial_mock

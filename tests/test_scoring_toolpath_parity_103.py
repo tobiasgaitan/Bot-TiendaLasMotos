@@ -597,6 +597,9 @@ async def test_pin_21_persistencia_sella_model_version():
     parent_doc = MagicMock()
     hist_doc = MagicMock()
     parent_doc.collection.return_value.document.return_value = hist_doc
+    parent_doc.get = AsyncMock(
+        return_value=MagicMock(exists=True, to_dict=lambda: {})
+    )
     db.collection.return_value.document.return_value = parent_doc
 
     await memory.persist_credit_score_result(

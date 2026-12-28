@@ -3,13 +3,12 @@ Pins de Paridad Ponytail en vía Admin — [M3-DEUDA-VIVA-001 / DV-2]
 
 Invariante BOT-PONYTAIL-200: la activación de `human_help_requested` debe
 despriorizar el ponytail (campo `ponytail_status` = "DEPRIORITIZED") en paridad
-byte/valor con la vía router (`_mark_ponytail_deprioritized`, whatsapp.py L688,
-pineada por CH-4 en tests/test_characterization_etapa1.py).
+byte/valor con la vía router.
 
-La vía admin (`_set_human_help_status_direct`, autosuficiente y síncrona) inyecta
-el campo/valor canónico en el MISMO payload Firestore (commit atómico
-flag+ponytail), SOLO en activación (status=True). En reanudación (status=False)
-no se toca `ponytail_status`: la vía router no tiene flujo de reanudación.
+[BOT-STATE-LATCH-ATOMIC-001] Identidad única: la vía admin resuelve docId con
+el resolvedor central bare-first (fallback +57... legado) y crea doc BARE con
+precondición create() cuando no existe ninguno. Ya no existe query legacy por
+campo `celular` ni creación de doc `+57...`.
 """
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -18,33 +17,34 @@ from app.routers import admin
 from app.routers.admin import _set_human_help_status_direct
 
 PHONE_RAW = "573192564288"
+BARE_ID = "573192564288"
+PLUS_ID = "+573192564288"
 
 
-def _build_firestore_mock(doc_exists: bool, legacy_hit: bool):
-    """Firestore mockeado para las 3 ramas del helper admin.
-
-    Devuelve (mock_db, doc_ref, legacy_doc): doc_ref captura el update/set de la
-    rama de ID directo y de la rama de creación; legacy_doc captura el update de
-    la rama de query por campo `celular`.
-    """
+def _build_firestore_mock(*, bare_exists: bool, plus_exists: bool = False):
+    """Firestore sync mockeado con resolvedor dual bare/+57."""
     mock_db = MagicMock()
-    prospectos_ref = mock_db.collection.return_value
+    prospectos = mock_db.collection.return_value
 
-    # ATTEMPT 1: lookup por ID directo (y ref de creación si no existe).
-    doc_ref = prospectos_ref.document.return_value
-    doc_ref.get.return_value.exists = doc_exists
+    bare_ref = MagicMock(name="bare_ref")
+    bare_ref.get.return_value.exists = bare_exists
+    bare_ref.create = MagicMock(name="bare_ref.create")
+    bare_ref.update = MagicMock(name="bare_ref.update")
 
-    # ATTEMPT 2 (fallback): query por campo `celular`.
-    legacy_doc = MagicMock()
-    prospectos_ref.where.return_value.limit.return_value.get.return_value = (
-        [legacy_doc] if legacy_hit else []
-    )
-    return mock_db, doc_ref, legacy_doc
+    plus_ref = MagicMock(name="plus_ref")
+    plus_ref.get.return_value.exists = plus_exists
+    plus_ref.create = MagicMock(name="plus_ref.create")
+    plus_ref.update = MagicMock(name="plus_ref.update")
+
+    refs = {BARE_ID: bare_ref, PLUS_ID: plus_ref}
+    prospectos.document.side_effect = lambda doc_id: refs[doc_id]
+    return mock_db, bare_ref, plus_ref
 
 
 def _run_helper(mock_db, status: bool) -> None:
     with patch.object(admin, "firestore") as mock_firestore:
         mock_firestore.Client.return_value = mock_db
+        mock_firestore.SERVER_TIMESTAMP = "SERVER_TS"
         _set_human_help_status_direct(PHONE_RAW, status)
 
 
@@ -53,50 +53,71 @@ def _single_payload(write_mock) -> dict:
     return write_mock.call_args[0][0]
 
 
-# ── DV-2-PIN-1: rama doc directo ──────────────────────────────────────────────
+# ── DV-2-PIN-1: actualización de doc existente (bare) ─────────────────────────
 
 def test_dv2_direct_doc_activation_deprioritizes_ponytail():
-    """DV-2-PIN-1: activación (status=True) vía doc directo inyecta
+    """DV-2-PIN-1: activación (status=True) sobre doc bare existente inyecta
     ponytail_status=DEPRIORITIZED en el mismo payload (paridad CH-4)."""
-    mock_db, doc_ref, _ = _build_firestore_mock(doc_exists=True, legacy_hit=False)
+    mock_db, bare_ref, plus_ref = _build_firestore_mock(bare_exists=True)
     _run_helper(mock_db, status=True)
 
-    payload = _single_payload(doc_ref.update)
+    payload = _single_payload(bare_ref.update)
     assert payload["human_help_requested"] is True
     assert payload["ponytail_status"] == "DEPRIORITIZED", (
         f"Falta despriorizado ponytail (BOT-PONYTAIL-200) en rama directa: {payload}"
     )
+    assert bare_ref.create.call_count == 0
+    assert plus_ref.update.call_count == 0
+    assert plus_ref.create.call_count == 0
 
 
-# ── DV-2-PIN-2: rama legacy query ─────────────────────────────────────────────
+# ── DV-2-PIN-2: fallback +57... legado (sin bare) ─────────────────────────────
 
-def test_dv2_legacy_query_activation_deprioritizes_ponytail():
-    """DV-2-PIN-2: activación (status=True) vía legacy query inyecta
-    ponytail_status=DEPRIORITIZED en el mismo payload (paridad CH-4)."""
-    mock_db, _, legacy_doc = _build_firestore_mock(doc_exists=False, legacy_hit=True)
+def test_dv2_plus_only_fallback_updates_plus_doc_and_never_creates_bare():
+    """Si solo existe el doc +57... legado, se actualiza ese doc (fallback) y
+    no se crea un duplicado bare."""
+    mock_db, bare_ref, plus_ref = _build_firestore_mock(
+        bare_exists=False, plus_exists=True
+    )
     _run_helper(mock_db, status=True)
 
-    payload = _single_payload(legacy_doc.reference.update)
+    payload = _single_payload(plus_ref.update)
     assert payload["human_help_requested"] is True
-    assert payload["ponytail_status"] == "DEPRIORITIZED", (
-        f"Falta despriorizado ponytail (BOT-PONYTAIL-200) en rama legacy: {payload}"
-    )
+    assert payload["ponytail_status"] == "DEPRIORITIZED"
+    assert bare_ref.create.call_count == 0
+    assert bare_ref.update.call_count == 0
 
 
-# ── DV-2-PIN-3: rama creación de documento ────────────────────────────────────
+# ── DV-2-PIN-3: creación de documento bare con precondición create() ──────────
 
 def test_dv2_create_new_doc_activation_deprioritizes_ponytail():
-    """DV-2-PIN-3: el prospecto creado con handoff activo nace con
-    ponytail_status=DEPRIORITIZED desde el primer commit."""
-    mock_db, doc_ref, _ = _build_firestore_mock(doc_exists=False, legacy_hit=False)
+    """DV-2-PIN-3: sin docs, el prospecto nace en docId bare con
+    ponytail_status=DEPRIORITIZED desde el primer commit (create())."""
+    mock_db, bare_ref, plus_ref = _build_firestore_mock(
+        bare_exists=False, plus_exists=False
+    )
     _run_helper(mock_db, status=True)
 
-    payload = _single_payload(doc_ref.set)
+    payload = _single_payload(bare_ref.create)
     assert payload["human_help_requested"] is True
     assert payload["ponytail_status"] == "DEPRIORITIZED", (
         f"Falta despriorizado ponytail (BOT-PONYTAIL-200) en rama creación: {payload}"
     )
-    assert payload["celular"]
+    assert payload["celular"] == BARE_ID
+    assert plus_ref.create.call_count == 0
+
+
+# ── DV-2-PIN-3b: dual -> prevalece bare ───────────────────────────────────────
+
+def test_dv2_dual_docid_bare_prevails():
+    mock_db, bare_ref, plus_ref = _build_firestore_mock(
+        bare_exists=True, plus_exists=True
+    )
+    _run_helper(mock_db, status=True)
+
+    payload = _single_payload(bare_ref.update)
+    assert payload["ponytail_status"] == "DEPRIORITIZED"
+    assert plus_ref.update.call_count == 0
 
 
 # ── DV-2-PIN-4: no-regresión de reanudación ───────────────────────────────────
@@ -104,23 +125,29 @@ def test_dv2_create_new_doc_activation_deprioritizes_ponytail():
 def test_dv2_resume_never_touches_ponytail():
     """DV-2-PIN-4: reanudación (status=False) NO escribe ponytail_status en
     ninguna rama (la vía router no tiene flujo de reanudación que replicar)."""
-    for doc_exists, legacy_hit in [(True, False), (False, True), (False, False)]:
-        mock_db, doc_ref, legacy_doc = _build_firestore_mock(
-            doc_exists=doc_exists, legacy_hit=legacy_hit
+    scenarios = [
+        (True, False),   # bare existente
+        (False, True),   # fallback plus-only
+        (False, False),  # creación bare
+        (True, True),    # dual -> bare
+    ]
+    for bare_exists, plus_exists in scenarios:
+        mock_db, bare_ref, plus_ref = _build_firestore_mock(
+            bare_exists=bare_exists, plus_exists=plus_exists
         )
         _run_helper(mock_db, status=False)
 
-        if doc_exists:
-            payload = _single_payload(doc_ref.update)
-        elif legacy_hit:
-            payload = _single_payload(legacy_doc.reference.update)
+        if bare_exists:
+            payload = _single_payload(bare_ref.update)
+        elif plus_exists:
+            payload = _single_payload(plus_ref.update)
         else:
-            payload = _single_payload(doc_ref.set)
+            payload = _single_payload(bare_ref.create)
 
         assert payload["human_help_requested"] is False
         assert "ponytail_status" not in payload, (
             f"Reanudación contaminó ponytail_status "
-            f"(doc_exists={doc_exists}, legacy_hit={legacy_hit}): {payload}"
+            f"(bare_exists={bare_exists}, plus_exists={plus_exists}): {payload}"
         )
 
 

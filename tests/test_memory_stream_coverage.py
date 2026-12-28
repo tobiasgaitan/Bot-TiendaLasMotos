@@ -31,7 +31,11 @@ async def test_clear_memory_batch_execution():
     historial_collection_mock.stream.return_value = stream_mock
     
     # Configuramos la ruta: collection("prospectos").document(phone).collection("historial")
-    mock_db.collection.return_value.document.return_value.collection.return_value = historial_collection_mock
+    mock_doc_ref = mock_db.collection.return_value.document.return_value
+    mock_doc_ref.collection.return_value = historial_collection_mock
+    mock_doc_ref.get = AsyncMock(
+        return_value=MagicMock(exists=True, to_dict=lambda: {})
+    )
     
     # Mock del batch
     batch_mock = MagicMock()
@@ -74,7 +78,11 @@ async def test_get_chat_history_stream_iteration():
     historial_collection_mock.order_by.return_value.limit.return_value = query_mock
     
     # Configuramos la ruta: collection("prospectos").document(phone).collection("historial")
-    mock_db.collection.return_value.document.return_value.collection.return_value = historial_collection_mock
+    mock_doc_ref = mock_db.collection.return_value.document.return_value
+    mock_doc_ref.collection.return_value = historial_collection_mock
+    mock_doc_ref.get = AsyncMock(
+        return_value=MagicMock(exists=True, to_dict=lambda: {})
+    )
     
     history = await ms.get_chat_history(phone_number, limit=10)
     

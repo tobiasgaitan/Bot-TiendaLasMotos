@@ -440,6 +440,9 @@ El bot escribe en `prospectos/{phone}` únicamente los campos de su contrato can
 ### C5 nuevos (298–298)
 - **C5-298 (SEGURIDAD, ABIERTO):** org policy `iam.disableServiceAccountKeyCreation`/`Upload` sin enforce: `roles/owner` no incluye `orgpolicy.policy.set`; `roles/orgpolicy.policyAdmin` no otorgable a nivel proyecto ni elegible para rol custom; sin organización padre visible. Requiere admin de organización. Alerta de clave creada como control compensatorio (`15931436938521329364`).
 
+### C5 nuevos (299–299)
+- **C5-299 (HIGH, CERRADO — beta 507a20d; fix 6cea7ae; F4.5 liberado; UAT post-fix 2026-12-28T21:56–22:00Z: 573121234567 bare IN_PROGRESS sin +57, toggle 573001234568 y reactivar 573192564288 con human_help_requested correcto en el doc bare, +57 intactos; acuse failed 131026 persistido en el doc objetivo; no se declara delivered):** `MemoryService.transition_to_in_progress` no es atómico (get + `if status == PENDING` + update sin transacción ni precondición; dos requests concurrentes pueden reclamar y enviar ambos) y `_find_prospect_ref`/`get_ref` normaliza a `+57XXXXXXXXXX`, por lo que no encuentra los 17 PENDING vivos con docId `57XXXXXXXXXX` (19 IN_PROGRESS + 1 otro con `+57…`; 0 contrapartes `+` para los PENDING). Afecta el flujo normal del bot (`whatsapp.py:770`). Ticket separado HIGH `BOT-STATE-LATCH-ATOMIC-001`; NO absorbido por BOT-CAMPAIGN-TARGETS-001 (que usa su propio claim transaccional con resolución dual).
+
 🎯   Próximos Pasos
 •  Flip `llm_runtime/global.hybrid_routing_enabled=true` en beta (F5) + monitoreo 48h de costo y backstops.
 •  Dashboard de ruteo híbrido y backstops en Langfuse.
