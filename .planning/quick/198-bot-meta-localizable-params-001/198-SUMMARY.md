@@ -1,7 +1,7 @@
 # Quick Task 198: BOT-META-LOCALIZABLE-PARAMS-001 — Summary
 
 **Executed:** 2026-12-27
-**Status:** Complete en código/tests; UAT runtime beta pendiente
+**Status:** Complete en código/tests; UAT runtime beta OK; F4.5 liberado
 
 ## What Was Done
 
@@ -42,7 +42,7 @@
 - Fix: `3e19ebb` — `[BOT-META-LOCALIZABLE-PARAMS-001] fix(campaign): config de plantilla fail-fast, alias y params Meta sin drop`
 - Docs: `docs(quick-198): plan, summary y cierre BOT-META-LOCALIZABLE-PARAMS-001`
 
-## UAT runtime beta (pendiente)
+## UAT runtime beta (OK; F4.5 liberado)
 
 1. **C2 — Seed ANTES del redeploy:** crear en Firestore `template_configs/contactos_impulsa` el doc `{"fields": ["nombre", "moto_interes"]}` (Firebase Console o `uv run python scripts/init_templates.py`, que también crea `leads_brilla_invitation`).
 2. **C3 — El Director verifica** en Firebase Console que el doc existe con `fields: ["nombre", "moto_interes"]`.
