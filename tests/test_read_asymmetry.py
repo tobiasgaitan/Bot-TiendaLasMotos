@@ -43,6 +43,7 @@ async def test_template_sanitization_initialization(memory_service):
     mock_doc_ref = AsyncMock()
     mock_doc_ref.get.return_value = mock_doc_snap
     mock_doc_ref.set = AsyncMock()
+    mock_doc_ref.create = AsyncMock()
 
     def collection_side_effect(name):
         col_mock = MagicMock()
@@ -51,6 +52,7 @@ async def test_template_sanitization_initialization(memory_service):
             doc_mock = MagicMock()
             doc_mock.get = mock_doc_ref.get
             doc_mock.set = mock_doc_ref.set
+            doc_mock.create = mock_doc_ref.create
             # historial subcollection for clear_memory zombie purge
             historial_mock = MagicMock()
             historial_mock.stream.return_value = AsyncStreamMock([])
@@ -68,8 +70,8 @@ async def test_template_sanitization_initialization(memory_service):
     phone = "573001234567"
     await memory_service.create_prospect_if_missing(phone)
 
-    mock_doc_ref.set.assert_called_once()
-    sent_data = mock_doc_ref.set.call_args[0][0]
+    mock_doc_ref.create.assert_called_once()
+    sent_data = mock_doc_ref.create.call_args[0][0]
 
     # Canonical keys (v7.7.0)
     assert "habeas_data_accepted" in sent_data, "Must use canonical key 'habeas_data_accepted'"

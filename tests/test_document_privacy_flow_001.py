@@ -134,7 +134,8 @@ async def test_mdp0_register_document_creates_metadata_doc():
     ms._db.collection.assert_called_once_with("documentos")
     collection.document.assert_called_once_with(DOC_ID)
     payload = doc_ref.create.call_args.args[0]
-    assert payload["prospecto_id"] == PhoneNormalizer.normalize(PHONE_E164)
+    # [BOT-STATE-LATCH-ATOMIC-001] identidad canónica única: prospecto_id bare
+    assert payload["prospecto_id"] == PHONE_E164.lstrip("+")
     assert payload["tipo"] == "CEDULA"
     assert payload["content_type"] == "image/jpeg"
     assert payload["size"] == len(IMAGE_BYTES)

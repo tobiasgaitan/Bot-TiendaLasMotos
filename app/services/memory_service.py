@@ -53,6 +53,7 @@ from google.api_core import exceptions as gcp_exceptions
 from app.core.utils import PhoneNormalizer
 from app.core.config import settings
 from app.services import paso1_gate
+from app.services import prospect_identity
 from app.services.scoring_service import SCORING_MODEL_VERSION
 
 logger = logging.getLogger(__name__)
@@ -365,9 +366,19 @@ class MemoryService:
     # ──────────────────────────────────────────────────────────────────
 
     async def get_ref(self, phone_number: str):
-        """Returns DocumentReference for the prospect."""
-        clean_phone = PhoneNormalizer.normalize(phone_number)
-        return self._db.collection(self.collection_name).document(clean_phone)
+        """Devuelve la referencia resuelta del prospecto (identidad única).
+
+        Bare-first (``57...``); fallback a ``+57...`` solo si es el único doc
+        existente. Si no existe ninguno devuelve la referencia bare canónica
+        (para creaciones/updates idempotentes). Nunca crea ni renombra docs.
+        """
+        resolved = await prospect_identity.resolve_existing_async(
+            self._db, self.collection_name, phone_number
+        )
+        if resolved is not None:
+            return resolved.ref
+        bare_id, _ = prospect_identity.docid_candidates(phone_number)
+        return self._db.collection(self.collection_name).document(bare_id)
 
     async def _find_prospect_ref(self, phone_number: str):
         """
@@ -378,16 +389,38 @@ class MemoryService:
         """
         return await self.get_ref(phone_number)
 
+    def _canonical_prospect_payload(self, bare_id: str) -> dict:
+        """Payload base de un prospecto nuevo con identidad bare canónica."""
+        return {
+            "celular": bare_id,
+            "nombre": "",
+            "ciudad": "",
+            "moto_interest": "",
+            "forma_pago": "",
+            "chatbot_status": "ACTIVE",
+            "status": "PENDING",
+            "source": "whatsapp_bot",
+            "human_help_requested": False,
+            "habeas_data_accepted": False,
+            "habeas_data_accepted_sent": False,
+            "servicios_publicos": None,
+            "created_at": firestore.SERVER_TIMESTAMP,
+            "fecha": firestore.SERVER_TIMESTAMP,
+            "current_agent": "expert",
+            "total_tokens_consumed": 0,
+            "session_cost_usd": 0.0,
+        }
+
     # ──────────────────────────────────────────────────────────────────
     # CRUD operations (async, linear blocking — NO create_task)
     # ──────────────────────────────────────────────────────────────────
 
     async def save_message(self, phone_number: str, role: str, content: str) -> None:
-        """Persist a single chat message to prospectos/{phone}/historial."""
+        """Persist a single chat message to the resolved prospect historial."""
         try:
             clean_phone = PhoneNormalizer.normalize(phone_number)
-            doc_ref = self._db.collection(self.collection_name).document(clean_phone) \
-                .collection("historial").document()
+            parent_ref = await self.get_ref(phone_number)
+            doc_ref = parent_ref.collection("historial").document()
             await self._firestore_io(
                 doc_ref.set({"role": role, "content": content, "timestamp": firestore.SERVER_TIMESTAMP}),
                 phone=clean_phone, label="save_message"
@@ -469,7 +502,7 @@ class MemoryService:
             return
 
         dedup_id = self._score_historial_dedup_id(clean_phone, content)
-        parent_ref = self._db.collection(self.collection_name).document(clean_phone)
+        parent_ref = await self.get_ref(phone_number)
         hist_ref = parent_ref.collection("historial").document(dedup_id)
 
         structured: Dict[str, Any] = {
@@ -562,11 +595,11 @@ class MemoryService:
             return False
 
     async def get_chat_history(self, phone_number: str, limit: int = 10) -> List[Dict[str, Any]]:
-        """Retrieve last N messages from historial, ordered ascending."""
+        """Retrieve last N messages from the resolved prospect historial."""
         clean_phone = PhoneNormalizer.normalize(phone_number)
         try:
-            query_ref = self._db.collection(self.collection_name).document(clean_phone) \
-                .collection("historial") \
+            parent_ref = await self.get_ref(phone_number)
+            query_ref = parent_ref.collection("historial") \
                 .order_by("timestamp", direction=firestore.Query.DESCENDING) \
                 .limit(limit)
             # WHY: stream() devuelve AsyncGenerator — se consuma dentro del timeout
@@ -655,36 +688,17 @@ class MemoryService:
         """
         try:
             clean_phone = PhoneNormalizer.normalize(phone_number)
-            doc_ref = self._db.collection(self.collection_name).document(clean_phone)
-            doc_snap = await self._firestore_io(doc_ref.get(), phone=clean_phone, label="create_prospect_if_missing.get")
-
-            if not doc_snap.exists:
-                payload = {
-                    "celular": clean_phone,
-                    "nombre": "",
-                    "ciudad": "",
-                    "moto_interest": "",
-                    "forma_pago": "",
-                    "chatbot_status": "ACTIVE",
-                    "status": "PENDING", # [SYNC-CRM] Ancla para el Dashboard
-                    "source": "whatsapp_bot",
-                    "human_help_requested": False,
-                    "habeas_data_accepted": False,
-                    "habeas_data_accepted_sent": False,
-                    "servicios_publicos": None,
-                    "created_at": firestore.SERVER_TIMESTAMP,
-                    "fecha": firestore.SERVER_TIMESTAMP,
-                    "current_agent": "expert",
-                    "total_tokens_consumed": 0,
-                    "session_cost_usd": 0.0
-                }
-                await self._firestore_io(doc_ref.set(payload), phone=clean_phone, label="create_prospect_if_missing.set")
-                logger.info(f"✅ Prospect created for {clean_phone} (Status: PENDING)")
-
-                # Zombie purge — clear stale historial docs under prospectos/{phone}/historial
-                # WHY: Ensures idempotency for /reset by wiping orphan history.
-                # ONLY executed on fresh doc creation (see docstring above).
-                await self.clear_memory(clean_phone)
+            resolved, created = await self._firestore_io(
+                prospect_identity.create_bare_or_resolve_async(
+                    self._db, self.collection_name, phone_number,
+                    self._canonical_prospect_payload,
+                ),
+                phone=clean_phone, label="create_prospect_if_missing.resolve_or_create"
+            )
+            if created:
+                logger.info(f"✅ Prospect created for {resolved.doc_id} (Status: PENDING)")
+                # Zombie purge — clear stale historial docs under the created doc
+                await self.clear_memory(resolved.doc_id)
         except (asyncio.TimeoutError, gcp_exceptions.ServiceUnavailable, gcp_exceptions.DeadlineExceeded) as e:
             logger.exception(f"🔌 [NETWORK_ERR] Fallo de red/timeout de Firestore en create_prospect_if_missing para {phone_number}: {e}")
             raise
@@ -704,8 +718,8 @@ class MemoryService:
         """
         try:
             clean_phone = PhoneNormalizer.normalize(phone_number)
-            history_ref = self._db.collection(self.collection_name).document(clean_phone) \
-                .collection("historial")
+            parent_ref = await self.get_ref(phone_number)
+            history_ref = parent_ref.collection("historial")
 
             batch = self._db.batch()
             count = 0
@@ -734,31 +748,37 @@ class MemoryService:
         try:
             clean_phone = PhoneNormalizer.normalize(phone_number)
             logger.warning(f"☢️ [NUCLEAR RESET] Starting multi-scan wipe for {clean_phone}")
-            
-            # --- 1. PURGE HISTORIAL (Subcolección bajo prospectos) ---
-            try:
-                await self.clear_memory(clean_phone)
-            except Exception as e:
-                logger.warning(f"⚠️ Failed to purge historial for {clean_phone}: {e}")
-            
+            bare_id, plus_id = prospect_identity.docid_candidates(phone_number)
+
+            # --- 1. PURGE HISTORIAL (ambos candidatos de identidad) ---
+            for candidate_id in (bare_id, plus_id):
+                try:
+                    parent_ref = self._db.collection(self.collection_name).document(candidate_id)
+                    history_ref = parent_ref.collection("historial")
+                    batch = self._db.batch()
+                    count = 0
+                    async for doc in history_ref.stream():
+                        batch.delete(doc.reference)
+                        count += 1
+                        if count % 400 == 0:
+                            await batch.commit()
+                            batch = self._db.batch()
+                    await batch.commit()
+                except Exception as e:
+                    logger.warning(f"⚠️ Failed to purge historial for {candidate_id}: {e}")
+
             # --- 2. PURGE PROSPECT DATA (CRM MULTI-SCAN) ---
             prospectos_ref = self._db.collection(self.collection_name)
-            
-            # Search by ID, celular field, and Variations
-            variations = [clean_phone]
-            if clean_phone.startswith("+"):
-                variations.append(clean_phone.replace("+", ""))
-            
-            # Search and destroy all matches
+            variations = [bare_id, plus_id]
             query = prospectos_ref.where("celular", "in", list(set(variations))).limit(10)
             docs = await query.get()
-            
             for doc in docs:
                 logger.info(f"🧹 [NUCLEAR WIPE] Removing record {doc.id}")
                 await doc.reference.delete()
-            
-            # Ensure the normalized ID document is gone
-            await prospectos_ref.document(clean_phone).delete()
+            # Borrado explícito de AMBOS candidatos (no migración ni limpieza al resolver)
+            await prospectos_ref.document(bare_id).delete()
+            if plus_id != bare_id:
+                await prospectos_ref.document(plus_id).delete()
             
             logger.info(f"✅ [NUCLEAR RESET] Finished multi-scan wipe for {clean_phone}")
             return True
@@ -900,9 +920,14 @@ class MemoryService:
         Required metadata keys: doc_id, prospecto_id, tipo, content_type,
         size, sha256, bucket, object_key. Optional: generation,
         uploaded_by, estado.
+
+        [BOT-STATE-LATCH-ATOMIC-001] ``prospecto_id`` se persiste como docId
+        canónico BARE (57...), la misma identidad que ``prospectos/{docId}``;
+        no es una tercera representación ni E.164 con '+'.
         """
         doc_id = str(metadata["doc_id"])
-        clean_phone = PhoneNormalizer.normalize(str(metadata["prospecto_id"]))
+        # [BOT-STATE-LATCH-ATOMIC-001] Identidad canónica única: docId bare (57...).
+        clean_phone = prospect_identity.bare_doc_id(str(metadata["prospecto_id"]))
         payload: Dict[str, Any] = {
             "prospecto_id": clean_phone,
             "tipo": metadata["tipo"],
@@ -1127,30 +1152,25 @@ class MemoryService:
             return False
 
     async def transition_to_in_progress(self, phone_number: str) -> bool:
-        """
-        [ARCH-BULK-META-010] Transición atómica PENDING → IN_PROGRESS con Latch guard.
+        """Transición atómica PENDING -> IN_PROGRESS (BOT-STATE-LATCH-ATOMIC-001).
+
+        Lee ambos candidatos (bare y +57) DENTRO de una transacción Firestore y
+        aplica bare-first. Dos requests concurrentes no pueden reclamar ambos.
         """
         try:
-            doc_ref = await self._find_prospect_ref(phone_number)
-            doc_snap = await self._firestore_io(doc_ref.get(), phone=phone_number, label="transition_to_in_progress.get")
-            
-            if not doc_snap.exists:
-                return False
-
-            current_data = doc_snap.to_dict() or {}
-            current_status = current_data.get("status", "")
-            
-            if current_status != "PENDING":
-                logger.info(f"⏭️ [STATE] Prospecto {phone_number} ya está en '{current_status}'. Transición omitida.")
-                return False
-
-            await self._firestore_io(
-                doc_ref.update({"status": "IN_PROGRESS", "fecha": firestore.SERVER_TIMESTAMP}),
-                phone=phone_number, label="transition_to_in_progress.update"
+            outcome = await self._firestore_io(
+                prospect_identity.claim_pending_async(self._db, self.collection_name, phone_number),
+                phone=phone_number, label="transition_to_in_progress.claim",
             )
-            logger.info(f"🟢 [STATE] Prospecto {phone_number}: PENDING → IN_PROGRESS")
+            if not outcome.ok:
+                if outcome.reason == "not_pending":
+                    logger.info(
+                        f"⏭️ [STATE] Prospecto {outcome.doc_id or phone_number} ya está en "
+                        f"'{outcome.status}'. Transición omitida."
+                    )
+                return False
+            logger.info(f"🟢 [STATE] Prospecto {outcome.doc_id}: PENDING → IN_PROGRESS")
             return True
-
         except (asyncio.TimeoutError, gcp_exceptions.ServiceUnavailable, gcp_exceptions.DeadlineExceeded):
             raise
         except Exception as e:
@@ -1174,7 +1194,7 @@ class MemoryService:
             activo para observabilidad de escrituras de infraestructura (Condición #2).
         """
         try:
-            doc_ref = self._db.collection(self.collection_name).document(phone_number)
+            doc_ref = await self.get_ref(phone_number)
             await self._firestore_io(
                 doc_ref.set({"fecha": firestore.SERVER_TIMESTAMP}, merge=True),
                 phone=phone_number, label="update_last_interaction.set"
@@ -1200,32 +1220,29 @@ class MemoryService:
             raise
 
     async def set_human_help_status(self, phone_number: str, status: bool) -> bool:
-        """
-        Set the human_help_requested flag. When True, the bot remains silent.
-        Restored from v9.5.0 to handle missing prospects (Auto-Creation).
-        """
+        """Set human_help_requested en la identidad resuelta (crea bare si falta)."""
         try:
-            doc_ref = await self._find_prospect_ref(phone_number)
-            
-            if doc_ref:
-                await self._firestore_io(
-                    doc_ref.update({"human_help_requested": status, "fecha": firestore.SERVER_TIMESTAMP}),
-                    phone=phone_number, label="set_human_help_status.update"
-                )
-                logger.info(f"✅ Updated human_help_requested={status} for {phone_number}")
-                return True
-
-            # No existing document found - create new one (CRITICAL for Judge Fallback)
             clean_phone = PhoneNormalizer.normalize(phone_number)
-            logger.warning(f"⚠️ No prospect found for {phone_number}, creating new document for help request")
-            await self.create_prospect_if_missing(clean_phone)
-            
-            # Re-fetch and update
-            doc_ref = await self._find_prospect_ref(clean_phone)
-            await self._firestore_io(
-                doc_ref.update({"human_help_requested": status, "fecha": firestore.SERVER_TIMESTAMP}),
-                phone=clean_phone, label="set_human_help_status.update_refetch"
+            resolved = await self._firestore_io(
+                prospect_identity.resolve_existing_async(
+                    self._db, self.collection_name, phone_number
+                ),
+                phone=clean_phone, label="set_human_help_status.resolve",
             )
+            if resolved is None:
+                logger.warning(f"⚠️ No prospect found for {phone_number}, creating canonical bare document for help request")
+                resolved, _created = await self._firestore_io(
+                    prospect_identity.create_bare_or_resolve_async(
+                        self._db, self.collection_name, phone_number,
+                        self._canonical_prospect_payload,
+                    ),
+                    phone=clean_phone, label="set_human_help_status.create_bare",
+                )
+            await self._firestore_io(
+                resolved.ref.update({"human_help_requested": status, "fecha": firestore.SERVER_TIMESTAMP}),
+                phone=clean_phone, label="set_human_help_status.update"
+            )
+            logger.info(f"✅ Updated human_help_requested={status} for {resolved.doc_id}")
             return True
         except (asyncio.TimeoutError, gcp_exceptions.ServiceUnavailable, gcp_exceptions.DeadlineExceeded):
             raise
@@ -1241,66 +1258,110 @@ class MemoryService:
         errors: Optional[List[dict]] = None
     ) -> None:
         """
-        [ARCH-BULK-META-010] Actualiza el sub-campo metadata.whatsapp y campos de nivel superior.
-        Incluye guardrail para evitar retrodegradación del status CRM.
+        [ARCH-BULK-META-010] Actualiza metadata.whatsapp y campos top-level en la
+        identidad resuelta (BOT-STATE-LATCH-ATOMIC-001).
+
+        - Resuelve dual bare-first (fallback +57... legado).
+        - sent/delivered sin documento existente se ignoran.
+        - read sin documento crea el doc BARE canónico con precondición create();
+          si otra carrera lo crea primero, re-resuelve y actualiza el ganador.
         """
         try:
             clean_phone = PhoneNormalizer.normalize(phone_number)
-            doc_ref = await self._find_prospect_ref(clean_phone)
-            
-            # --- GUARDRAIL: Leer status CRM actual antes de escribir ---
-            doc_snap = await self._firestore_io(doc_ref.get(), phone=clean_phone, label="update_whatsapp_status.get")
-            
-            # RECOBRAMIENTO DE EMERGENCIA POST-NUCLEAR WIPE (/RESET)
-            is_new_doc = not doc_snap.exists
-            current_data = doc_snap.to_dict() if doc_snap.exists else {}
-            current_crm_status = current_data.get("status", "")
             protected_statuses = {"IN_PROGRESS", "DONE", "DISCARDED"}
 
-            # Sincronía de nivel superior para el Dashboard CRM
-            payload = {
-                "metadata.whatsapp.last_status": status_value,
-                "metadata.whatsapp.last_status_timestamp": firestore.SERVER_TIMESTAMP,
-                "metadata.whatsapp.last_wamid": wamid,
-                "whatsapp_delivery_status": status_value, # [SYNC-CRM] Top-level field
-                "whatsapp_delivery_updated_at": firestore.SERVER_TIMESTAMP,
-            }
+            resolved = await self._firestore_io(
+                prospect_identity.resolve_existing_async(
+                    self._db, self.collection_name, phone_number
+                ),
+                phone=clean_phone, label="update_whatsapp_status.resolve",
+            )
 
-            # Si el documento fue borrado por un /reset, inicializamos las llaves mínimas de estructura
-            if is_new_doc:
+            def _acuse_payload(current_data: dict) -> dict:
+                payload = {
+                    "metadata.whatsapp.last_status": status_value,
+                    "metadata.whatsapp.last_status_timestamp": firestore.SERVER_TIMESTAMP,
+                    "metadata.whatsapp.last_wamid": wamid,
+                    "whatsapp_delivery_status": status_value,
+                    "whatsapp_delivery_updated_at": firestore.SERVER_TIMESTAMP,
+                }
+                if status_value == "read" and "whatsapp_read_at" not in current_data:
+                    payload["whatsapp_read_at"] = firestore.SERVER_TIMESTAMP
+                if errors:
+                    payload["metadata.whatsapp.last_error"] = errors
+                    if isinstance(errors, list) and len(errors) > 0:
+                        error_summary = errors[0]
+                        payload["last_whatsapp_error"] = error_summary.get("message")
+                        payload["whatsapp_error_details"] = error_summary
+                return payload
+
+            if resolved is None:
                 if status_value in ("sent", "delivered"):
-                    logger.info(f"🛡️ [STATUSES] Ignorando acuse '{status_value}' para prospecto inexistente/purgado {clean_phone} (Bypass de Webhook Recovery).")
+                    logger.info(
+                        f"🛡️ [STATUSES] Ignorando acuse '{status_value}' para prospecto "
+                        f"inexistente/purgado {clean_phone} (Bypass de Webhook Recovery)."
+                    )
                     return
-                logger.warning(f"⚠️ [WEBHOOK_RECOVERY] Registrando acuse '{status_value}' en prospecto inexistente/purgado {clean_phone}. Inicializando claves canónicas.")
-                payload.update({
-                    "celular": clean_phone,
-                    "chatbot_status": "ACTIVE",
-                    "status": "PENDING",
-                    "source": "whatsapp_bot",
-                    "human_help_requested": False,
-                    "habeas_data_accepted": False,
-                    "habeas_data_accepted_sent": False,
-                    "created_at": firestore.SERVER_TIMESTAMP
-                })
+                logger.warning(
+                    f"⚠️ [WEBHOOK_RECOVERY] Registrando acuse '{status_value}' en prospecto "
+                    f"inexistente/purgado {clean_phone}. Creando doc bare canónico."
+                )
 
-            # Idempotencia para whatsapp_read_at
-            if status_value == "read" and "whatsapp_read_at" not in current_data:
-                payload["whatsapp_read_at"] = firestore.SERVER_TIMESTAMP
+                def _build_create_payload(bare_id: str) -> dict:
+                    payload = self._canonical_prospect_payload(bare_id)
+                    payload["metadata"] = {
+                        "whatsapp": {
+                            "last_status": status_value,
+                            "last_status_timestamp": firestore.SERVER_TIMESTAMP,
+                            "last_wamid": wamid,
+                        }
+                    }
+                    payload["whatsapp_delivery_status"] = status_value
+                    payload["whatsapp_delivery_updated_at"] = firestore.SERVER_TIMESTAMP
+                    if status_value == "read":
+                        payload["whatsapp_read_at"] = firestore.SERVER_TIMESTAMP
+                    if errors:
+                        payload["metadata"]["whatsapp"]["last_error"] = errors
+                        if isinstance(errors, list) and len(errors) > 0:
+                            error_summary = errors[0]
+                            payload["last_whatsapp_error"] = error_summary.get("message")
+                            payload["whatsapp_error_details"] = error_summary
+                    return payload
 
-            if errors:
-                payload["metadata.whatsapp.last_error"] = errors
-                if isinstance(errors, list) and len(errors) > 0:
-                    error_summary = errors[0]
-                    payload["last_whatsapp_error"] = error_summary.get("message")
-                    payload["whatsapp_error_details"] = error_summary
-            
+                resolved, created = await self._firestore_io(
+                    prospect_identity.create_bare_or_resolve_async(
+                        self._db, self.collection_name, phone_number,
+                        _build_create_payload,
+                    ),
+                    phone=clean_phone, label="update_whatsapp_status.create_bare",
+                )
+                if created:
+                    logger.info(
+                        f"✅ [STATUSES] Acuse '{status_value}' registrado con éxito "
+                        f"en doc bare {resolved.doc_id}"
+                    )
+                    return
+
+            current_data = resolved.data()
+            current_crm_status = current_data.get("status", "")
+            payload = _acuse_payload(current_data)
+
             # Guardrail de máquina de estados
             if status_value == "read" and current_crm_status in protected_statuses:
-                logger.info(f"🛡️ [STATUSES] Guardrail activo: status '{current_crm_status}' no se altera por acuse 'read'.")
+                logger.info(
+                    f"🛡️ [STATUSES] Guardrail activo: status '{current_crm_status}' "
+                    f"no se altera por acuse 'read'."
+                )
 
-            # CONMUTACIÓN QUIRÚRGICA: set(merge=True) tolera la no existencia física del nodo padre
-            await self._firestore_io(doc_ref.set(payload, merge=True), phone=clean_phone, label="update_whatsapp_status.set_merge")
-            logger.info(f"✅ [STATUSES] Acuse '{status_value}' registrado con éxito para {clean_phone}")
+            await self._firestore_io(
+                resolved.ref.set(payload, merge=True),
+                phone=clean_phone,
+                label="update_whatsapp_status.set_merge",
+            )
+            logger.info(
+                f"✅ [STATUSES] Acuse '{status_value}' registrado con éxito para "
+                f"{resolved.doc_id}"
+            )
         except (asyncio.TimeoutError, gcp_exceptions.ServiceUnavailable, gcp_exceptions.DeadlineExceeded) as e:
             logger.exception(
                 f"❌ [BOT-BUG-040] gRPC/Timeout error en update_whatsapp_status para {phone_number}: {e}. "

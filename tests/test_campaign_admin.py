@@ -309,7 +309,7 @@ async def test_preflight_mixed_list_fails_422_and_sends_nothing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_preflight_rejects_dual_docid_and_non_pending() -> None:
+async def test_preflight_dual_resolves_bare_and_rejects_non_pending(caplog) -> None:
     db = FakeFirestore({COLLECTION: {
         "573001234567": _pending("573001234567"),
         "+573001234567": _pending("+573001234567"),
@@ -322,8 +322,27 @@ async def test_preflight_rejects_dual_docid_and_non_pending() -> None:
     assert exc.value.status_code == 422
     assert captured["send"].await_count == 0
     by_cel = {item["celular"]: item for item in exc.value.detail["invalid_targets"]}
-    assert by_cel["+573001234567"]["reason"] == "dual_docid_candidates"
+    assert "+573001234567" not in by_cel  # dual ya no es inválido: prevalece bare
     assert by_cel["+573001234568"]["reason"] == "not_pending"
+
+
+@pytest.mark.asyncio
+async def test_campaign_dual_docid_uses_bare_and_leaves_plus_untouched(caplog) -> None:
+    db = FakeFirestore({COLLECTION: {
+        "573001234567": _pending("573001234567", "Bare"),
+        "+573001234567": _pending("+573001234567", "Plus"),
+    }})
+    with caplog.at_level("CRITICAL"):
+        response, send_mock, _save, _events = await _invoke(
+            db, _request(["573001234567"])
+        )
+    assert response.success is True and response.processed == 1
+    assert send_mock.await_count == 1
+    assert db.doc("573001234567")["status"] == "IN_PROGRESS"
+    assert db.doc("+573001234567")["status"] == "PENDING"
+    assert len(db.subdocs("573001234567")) == 1
+    assert db.subdocs("+573001234567") == {}
+    assert "DUAL_DOCID" in caplog.text
 
 
 @pytest.mark.asyncio

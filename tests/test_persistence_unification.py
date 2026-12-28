@@ -211,6 +211,9 @@ async def test_save_message_uses_prospectos_historial(memory_service):
 
     mock_phone_doc = MagicMock()
     mock_phone_doc.collection.return_value = mock_historial_col
+    mock_phone_doc.get = AsyncMock(
+        return_value=MagicMock(exists=True, to_dict=lambda: {})
+    )
 
     mock_prospectos_col = MagicMock()
     mock_prospectos_col.document.return_value = mock_phone_doc
@@ -222,12 +225,10 @@ async def test_save_message_uses_prospectos_historial(memory_service):
     # Verify the collection call used "prospectos" (via self.collection_name)
     memory_service._db.collection.assert_called_with("prospectos")
 
-    # Verify the document was created under the correct phone
-    mock_prospectos_col.document.assert_called_once()
-    call_phone = mock_prospectos_col.document.call_args[0][0]
-    assert "573001234567" in call_phone or "+573001234567" in call_phone, (
-        f"Document ID '{call_phone}' does not match expected phone number."
-    )
+    # Verify the document was resolved under the canonical bare phone
+    doc_calls = mock_prospectos_col.document.call_args_list
+    assert doc_calls[0].args[0] == "573001234567"
+    assert any("573001234567" in str(c) for c in doc_calls)
 
     # Verify subcollection is "historial"
     mock_phone_doc.collection.assert_called_once_with("historial")
@@ -252,6 +253,9 @@ async def test_get_chat_history_uses_prospectos_historial(memory_service):
 
     mock_phone_doc = MagicMock()
     mock_phone_doc.collection.return_value = mock_historial_col
+    mock_phone_doc.get = AsyncMock(
+        return_value=MagicMock(exists=True, to_dict=lambda: {})
+    )
 
     mock_prospectos_col = MagicMock()
     mock_prospectos_col.document.return_value = mock_phone_doc

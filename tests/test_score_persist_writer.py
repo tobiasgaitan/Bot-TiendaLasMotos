@@ -60,6 +60,10 @@ def setup_firestore_chain(memory_service, mock_transaction):
         mock_hist_doc = MagicMock()
         mock_hist_doc.set = AsyncMock()
         mock_parent_doc.collection.return_value.document.return_value = mock_hist_doc
+        # [BOT-STATE-LATCH-ATOMIC-001] get_ref resuelve identidad leyendo docs
+        mock_parent_doc.get = AsyncMock(
+            return_value=MagicMock(exists=True, to_dict=lambda: {})
+        )
 
         memory_service._db.collection.return_value.document.return_value = mock_parent_doc
 

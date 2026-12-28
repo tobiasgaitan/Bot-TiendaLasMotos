@@ -11,27 +11,14 @@ async def test_memory_service_sync_and_content_assertion():
     2. La aserción de contenido prohíbe que una mutación de llaves devuelva None
        o strings vacíos para campos críticos, verificando explícitamente "Ficha Tecnica:".
     """
-    mock_db = MagicMock()
-    memory_service = MemoryService(db=mock_db)
+    from tests.prospect_firestore_fake import AsyncFakeDB, FakeStore
+    store = FakeStore({("prospectos", "573227303760"): {"status": "PENDING"}})
+    memory_service = MemoryService(db=AsyncFakeDB(store))
 
-    # 1. Mock persistence
-    mock_doc_ref = MagicMock()
-    mock_doc_ref.get = AsyncMock()
-    mock_doc_snap = MagicMock()
-    mock_doc_snap.exists = True
-    mock_doc_snap.to_dict.return_value = {"status": "PENDING"}
-    mock_doc_ref.get.return_value = mock_doc_snap
-    mock_doc_ref.update = AsyncMock()
-
-    memory_service._find_prospect_ref = AsyncMock(return_value=mock_doc_ref)
-
-    # Execute transition
+    # Execute transition (transacción atómica del resolvedor único)
     result = await memory_service.transition_to_in_progress("3227303760")
     assert result is True
-    
-    # Assert that update was called and awaited 
-    # (if it wasn't awaited in _firestore_io, the test would show a RuntimeWarning)
-    mock_doc_ref.update.assert_called_once()
+    assert store.get("prospectos", "573227303760")["status"] == "IN_PROGRESS"
     
     # 2. Content Assertion Guardrail (PCC Pro)
     # Verificamos que si se consulta el catálogo, no devuelva None o vacío,
