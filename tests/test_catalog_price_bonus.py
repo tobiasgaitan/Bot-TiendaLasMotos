@@ -8,7 +8,7 @@ import os
 # Add app to path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from app.services.catalog_service import CatalogService
+from app.services.catalog_service import CatalogService, PRICE_PACKAGE_ANCHOR
 
 logging.basicConfig(level=logging.INFO)
 
@@ -170,6 +170,15 @@ class TestCatalogPriceBonus(unittest.TestCase):
         truncated_active = results_active[0]
         self.assertEqual(truncated_active["bonusAmount"], 250000)
         self.assertEqual(truncated_active["bonusEndDate"], future_date)
+
+        # [BOT-BUILD-FRONTERA-WEB-BONO-001] Bono vigente bonifica el contado;
+        # raw_price (base de crédito) permanece SIN bono.
+        self.assertEqual(
+            truncated_active["price"],
+            f"$4.750.000 {PRICE_PACKAGE_ANCHOR}",
+        )
+        self.assertEqual(truncated_active["formatted_price"], truncated_active["price"])
+        self.assertEqual(truncated_active["raw_price"], 5000000)
         
         # 2. Search expired
         results_expired = self.service.search_items("expired")
@@ -177,6 +186,11 @@ class TestCatalogPriceBonus(unittest.TestCase):
         truncated_expired = results_expired[0]
         self.assertEqual(truncated_expired["bonusAmount"], 0)
         self.assertIsNone(truncated_expired["bonusEndDate"])
+        self.assertEqual(
+            truncated_expired["price"],
+            f"$5.000.000 {PRICE_PACKAGE_ANCHOR}",
+        )
+        self.assertEqual(truncated_expired["raw_price"], 5000000)
 
     def test_search_catalog_markdown_mutation(self):
         """
@@ -218,10 +232,14 @@ class TestCatalogPriceBonus(unittest.TestCase):
         res_active = self.service.search_catalog("active")
         self.assertIn("[BONO EXCLUSIVO DE CONTADO: $250.000 válido hasta", res_active)
         self.assertIn(future_date, res_active)
+        # [BOT-BUILD-FRONTERA-WEB-BONO-001] El Markdown expone el contado bonificado.
+        self.assertIn("$4.750.000", res_active)
+        self.assertNotIn("$5.000.000 (incluye", res_active)
         
         # 2. Search expired
         res_expired = self.service.search_catalog("expired")
         self.assertNotIn("[BONO EXCLUSIVO DE CONTADO", res_expired)
+        self.assertIn("$5.000.000", res_expired)
 
 if __name__ == '__main__':
     unittest.main()

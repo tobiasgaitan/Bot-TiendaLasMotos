@@ -5,11 +5,18 @@ Pure Python implementation for caching semantic query results to mitigate latenc
 
 import logging
 import re
+import time
 import unicodedata
-from typing import Dict, Optional, Tuple, List, Set
+from typing import Callable, Dict, Optional, Tuple, List, Set
 from collections import Counter
 
 logger = logging.getLogger(__name__)
+
+# [BOT-BUILD-FRONTERA-WEB-BONO-001] TTL de la caché semántica: 5 minutos.
+# WHY: la respuesta cacheada puede contener un precio contado bonificado; sin
+# TTL, un bono vencido seguiría sirviéndose indefinidamente mientras viva el
+# proceso (el catálogo se mantiene en memoria con cache de larga vida).
+DEFAULT_CACHE_TTL_SECONDS = 300.0
 
 class SemanticCacheService:
     """
@@ -18,10 +25,34 @@ class SemanticCacheService:
     to evaluate semantic equivalence without external libraries.
     """
 
-    def __init__(self):
+    def __init__(
+        self,
+        ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS,
+        now_fn: Optional[Callable[[], float]] = None,
+    ):
         # Dictionary storing normalized query -> Markdown string response
         self._cache: Dict[str, str] = {}
-        logger.info("🧠 SemanticCacheService initialized (In-Memory)")
+        # Timestamps (reloj inyectable, monotonic por defecto) por query normalizada
+        self._timestamps: Dict[str, float] = {}
+        self._ttl_seconds = float(ttl_seconds)
+        self._now: Callable[[], float] = now_fn or time.monotonic
+        logger.info("🧠 SemanticCacheService initialized (In-Memory, TTL=%.0fs)", self._ttl_seconds)
+
+    def _is_expired(self, norm_query: str, now: float) -> bool:
+        """True si la entrada no tiene timestamp o ya cumplió el TTL."""
+        created_at = self._timestamps.get(norm_query)
+        if created_at is None:
+            return True
+        return (now - created_at) >= self._ttl_seconds
+
+    def _purge_expired(self, now: float) -> None:
+        """Elimina entradas vencidas de cache y timestamps."""
+        expired = [key for key in self._cache if self._is_expired(key, now)]
+        for key in expired:
+            self._cache.pop(key, None)
+            self._timestamps.pop(key, None)
+        if expired:
+            logger.debug("🧹 Semantic cache purged %d expired entries.", len(expired))
 
     def _normalize_text(self, text: str) -> str:
         """Lowercases, removes accents, and non-alphanumeric chars."""
@@ -60,6 +91,10 @@ class SemanticCacheService:
         if not query or not self._cache:
             return None, 0.0
 
+        self._purge_expired(self._now())
+        if not self._cache:
+            return None, 0.0
+
         best_score = 0.0
         best_match_key = None
 
@@ -91,9 +126,11 @@ class SemanticCacheService:
             return
             
         self._cache[norm_query] = response
+        self._timestamps[norm_query] = self._now()
         logger.debug(f"💾 Saved query '{query}' to semantic cache.")
 
     def clear(self) -> None:
         """Clears the cache."""
         self._cache.clear()
+        self._timestamps.clear()
         logger.info("🧹 Semantic cache cleared.")

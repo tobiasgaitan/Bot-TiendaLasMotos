@@ -8,7 +8,7 @@ import json
 import logging
 import re
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse, urlunparse
 from typing import List, Dict, Any, Optional, Union
 
@@ -20,6 +20,12 @@ from app.services.semantic_cache_service import SemanticCacheService
 logger = logging.getLogger(__name__)
 
 PRICE_PACKAGE_ANCHOR = "(incluye SOAT, Matrícula, y tramites)"
+
+# [BOT-BUILD-FRONTERA-WEB-BONO-001] Zona horaria canónica del contrato de
+# frontera: América/Bogotá. Colombia no observa horario de verano (UTC-5 fijo),
+# por lo que se usa un offset fijo y no se depende del tzdata del contenedor
+# (python:3.13-slim no garantiza /usr/share/zoneinfo ni el paquete tzdata).
+CONTRACT_TZ = timezone(timedelta(hours=-5), "America/Bogota")
 
 
 def _ensure_price_anchor(formatted_price: str) -> str:
@@ -139,6 +145,9 @@ class CatalogService:
     
     _class_category_aliases: Dict[str, Any] = {}
     _category_aliases = CategoryAliasesDescriptor()
+    # [BOT-BUILD-FRONTERA-WEB-BONO-001] Reloj inyectable del contrato
+    # (América/Bogotá). Devuelve un datetime aware; sustituible en tests.
+    _clock = staticmethod(lambda: datetime.now(CONTRACT_TZ))
     
     def __init__(self):
         """Initialize the catalog service with empty state."""
@@ -1115,6 +1124,9 @@ class CatalogService:
             if item["id"] not in seen_ids:
                 # --- PRICE CONSOLIDATION (Audit v6.8.0) ---
                 # [BOT-BUILD-PRICE-REGRESSION-195] Delegated to SSOT builder.
+                # [BOT-BUILD-FRONTERA-WEB-BONO-001] Precio contado = (price - bono
+                # vigente) + matrícula. `raw_price` permanece SIN bono porque es la
+                # base del simulador de crédito (iteración 033).
                 base_price = item.get("price", 0)
                 cc = item.get("cc")
                 category = item.get("category")
@@ -1122,12 +1134,28 @@ class CatalogService:
                 reg_cost = config_service.get_registration_cost(cc=cc, category=category)
                 total_price = base_price + reg_cost
 
-                formatted_w_soat = CatalogService.build_commercial_price(
-                    price=base_price, cc=cc, category=category,
+                now_local = self._local_now()
+                bonus_info = self._get_active_bonus_info(
+                    item.get("bonusAmount"), item.get("bonusEndDate"), now=now_local
                 )
-                
-                bonus_info = self._get_active_bonus_info(item.get("bonusAmount"), item.get("bonusEndDate"))
-                
+                cash_details = CatalogService.build_cash_price(
+                    price=base_price,
+                    bonus_amount=item.get("bonusAmount"),
+                    bonus_end_date=item.get("bonusEndDate"),
+                    cc=cc,
+                    category=category,
+                    now=now_local,
+                )
+                if cash_details is not None:
+                    formatted_w_soat = cash_details["formatted"]
+                    raw_cash_price = cash_details["raw_cash"]
+                else:
+                    # price inválido (<= 0 / no numérico): conservar formato legado.
+                    formatted_w_soat = CatalogService.build_commercial_price(
+                        price=base_price, cc=cc, category=category,
+                    )
+                    raw_cash_price = total_price
+
                 item_name = item.get("name") or "Moto"
                 item_summary = item.get("summary") or self._summarize(item.get("description", ""))
                 
@@ -1137,6 +1165,7 @@ class CatalogService:
                     "name": item_name,
                     "price": formatted_w_soat, 
                     "raw_price": total_price, 
+                    "raw_cash_price": raw_cash_price,
                     "formatted_price": formatted_w_soat,
                     "category": item.get("category", "Moto") or "Moto",
                     "image_url": item.get("image_url") or "https://tiendalasmotos.com/images/default.jpg",
@@ -1144,8 +1173,8 @@ class CatalogService:
                     "summary": item_summary
                 }
                 
-                if bonus_info:
-                    truncated_item["bonusAmount"] = bonus_info["amount"]
+                if bonus_info and cash_details is not None and cash_details["bonus_applied"]:
+                    truncated_item["bonusAmount"] = cash_details["bonus_amount"]
                     truncated_item["bonusEndDate"] = bonus_info["end_date"]
                 else:
                     truncated_item["bonusAmount"] = 0
@@ -1321,9 +1350,99 @@ class CatalogService:
             return clean_text
         return " ".join(words[:max_words]) + "..."
 
-    def _get_active_bonus_info(self, bonus_amount: Any, bonus_end_date: Any) -> Optional[Dict[str, Any]]:
+    @staticmethod
+    def _to_contract_tz(dt: datetime) -> datetime:
+        """Normaliza un datetime a la zona canónica del contrato (América/Bogotá).
+
+        Un datetime naive se interpreta como hora local de Bogotá (no como la
+        zona del contenedor, que en Cloud Run suele ser UTC).
         """
-        Validates the bonus and returns formatted amount and date if active.
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=CONTRACT_TZ)
+        return dt.astimezone(CONTRACT_TZ)
+
+    @staticmethod
+    def _resolve_contract_now(now: Optional[datetime] = None) -> datetime:
+        """Resuelve el reloj del contrato en hora de Bogotá (reloj inyectable)."""
+        if now is None:
+            now = CatalogService._clock()
+        return CatalogService._to_contract_tz(now)
+
+    def _local_now(self, now: Optional[datetime] = None) -> datetime:
+        """Reloj del contrato en zona canónica; admite sustitución por instancia."""
+        if now is None:
+            now = self._clock()
+        return CatalogService._to_contract_tz(now)
+
+    @staticmethod
+    def _parse_bonus_end_datetime(bonus_end_date: Any) -> Optional[datetime]:
+        """Convierte bonusEndDate a datetime aware en la zona del contrato.
+
+        Acepta Firestore Timestamp / datetime, string solo-fecha (YYYY-MM-DD),
+        string ISO con o sin zona, y epoch. Devuelve None si no es interpretable.
+        """
+        if hasattr(bonus_end_date, "timestamp"):
+            # Firestore Timestamp o datetime
+            dt = bonus_end_date
+            if hasattr(dt, "to_datetime"):
+                dt = dt.to_datetime()
+            if not isinstance(dt, datetime):
+                return None
+            return CatalogService._to_contract_tz(dt)
+
+        if isinstance(bonus_end_date, str):
+            raw = bonus_end_date.strip()
+            if not raw:
+                return None
+            date_only = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", raw)
+            if date_only:
+                try:
+                    return datetime(
+                        int(date_only.group(1)),
+                        int(date_only.group(2)),
+                        int(date_only.group(3)),
+                        tzinfo=CONTRACT_TZ,
+                    )
+                except ValueError:
+                    return None
+            cleaned = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
+            try:
+                return CatalogService._to_contract_tz(datetime.fromisoformat(cleaned))
+            except ValueError:
+                for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S.%fZ"):
+                    try:
+                        return CatalogService._to_contract_tz(datetime.strptime(raw, fmt))
+                    except ValueError:
+                        continue
+                return None
+
+        if isinstance(bonus_end_date, (int, float)) and not isinstance(bonus_end_date, bool):
+            try:
+                return datetime.fromtimestamp(bonus_end_date, tz=CONTRACT_TZ)
+            except (OverflowError, OSError, ValueError):
+                return None
+
+        return None
+
+    def _get_active_bonus_info(
+        self, bonus_amount: Any, bonus_end_date: Any, now: Optional[datetime] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Wrapper de instancia: inyecta el reloj local del contrato."""
+        return CatalogService._active_bonus_info(
+            bonus_amount, bonus_end_date, now=self._local_now(now)
+        )
+
+    @staticmethod
+    def _active_bonus_info(
+        bonus_amount: Any, bonus_end_date: Any, now: Optional[datetime] = None
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Valida el bono y devuelve monto/fecha formateados si está vigente.
+
+        [BOT-BUILD-FRONTERA-WEB-BONO-001] Vigencia inclusiva en fecha local
+        canónica (América/Bogotá): el bono está vigente durante todo el día
+        calendario de bonusEndDate. Ej.: bonusEndDate=2026-12-29 sigue activo
+        a las 23:59:59 hora Bogotá y expira a las 00:00:00 del 2026-12-30.
         """
         try:
             amt = int(float(bonus_amount or 0))
@@ -1336,83 +1455,39 @@ class CatalogService:
             return None
 
         try:
-            now = datetime.now()
-            dt = None
-            
-            # 1. Handle objects with 'timestamp' or 'to_datetime' (like Firestore Timestamp or datetime)
-            if hasattr(bonus_end_date, 'timestamp'):
-                dt = bonus_end_date
-                if hasattr(dt, 'to_datetime'):
-                    dt = dt.to_datetime()
-                if dt.tzinfo is not None:
-                    # Make now tz-aware using the same timezone
-                    now_tz = datetime.now(dt.tzinfo)
-                    if now_tz <= dt:
-                        pass
-                    else:
-                        return None
-                else:
-                    if now <= dt:
-                        pass
-                    else:
-                        return None
-                        
-            # 2. Handle string formats
-            elif isinstance(bonus_end_date, str):
-                parsed = False
-                for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S.%fZ"):
-                    try:
-                        dt_parsed = datetime.strptime(bonus_end_date.split('.')[0].replace('Z', ''), fmt[:len(bonus_end_date.split('.')[0].replace('Z', ''))])
-                        if now <= dt_parsed:
-                            dt = dt_parsed
-                            parsed = True
-                            break
-                        else:
-                            return None
-                    except ValueError:
-                        continue
-                if not parsed:
-                    match = re.match(r'(\d{4})-(\d{2})-(\d{2})', bonus_end_date)
-                    if match:
-                        dt = datetime(int(match.group(1)), int(match.group(2)), int(match.group(3)))
-                        dt = dt.replace(hour=23, minute=59, second=59)
-                        if now <= dt:
-                            pass
-                        else:
-                            return None
-                    else:
-                        return None
-            # 3. Handle epoch timestamp
-            elif isinstance(bonus_end_date, (int, float)):
-                dt = datetime.fromtimestamp(bonus_end_date)
-                if now <= dt:
-                    pass
-                else:
-                    return None
-            else:
+            now_local = CatalogService._resolve_contract_now(now)
+            dt_local = CatalogService._parse_bonus_end_datetime(bonus_end_date)
+            if dt_local is None:
+                logger.warning(
+                    "⚠️ [BONUS-END-DATE-INVALID] bonusEndDate=%r no es interpretable "
+                    "como fecha local; bono tratado como no vigente.",
+                    bonus_end_date,
+                )
                 return None
 
-            if dt:
-                # Format date Y: YYYY-MM-DD
-                date_str = dt.strftime("%Y-%m-%d")
-                # Format amount X: e.g. $500.000 (Colombia format)
-                amt_str = f"${amt:,.0f}".replace(",", ".")
-                return {
-                    "amount": amt,
-                    "formatted_amount": amt_str,
-                    "end_date": date_str,
-                    "raw_end_date": bonus_end_date
-                }
-        except Exception as e:
-            logger.error(f"⚠️ Error evaluating bonusEndDate '{bonus_end_date}': {str(e)}")
-            return None
-        return None
+            # Comparación por fecha calendario local (inclusiva): hoy <= fin.
+            if now_local.date() > dt_local.date():
+                return None
 
-    def _is_bonus_active(self, bonus_amount: Any, bonus_end_date: Any) -> bool:
+            # Format date Y: YYYY-MM-DD
+            date_str = dt_local.strftime("%Y-%m-%d")
+            # Format amount X: e.g. $500.000 (Colombia format)
+            amt_str = f"${amt:,.0f}".replace(",", ".")
+            return {
+                "amount": amt,
+                "formatted_amount": amt_str,
+                "end_date": date_str,
+                "raw_end_date": bonus_end_date
+            }
+        except Exception as e:
+            logger.exception(f"⚠️ Error evaluating bonusEndDate '{bonus_end_date}': {e}")
+            return None
+
+    def _is_bonus_active(self, bonus_amount: Any, bonus_end_date: Any, now: Optional[datetime] = None) -> bool:
         """
-        Validates if the bonus is greater than 0 and active (current date <= bonus_end_date).
+        Valida si el bono es > 0 y está vigente (fecha local inclusiva).
         """
-        return self._get_active_bonus_info(bonus_amount, bonus_end_date) is not None
+        return self._get_active_bonus_info(bonus_amount, bonus_end_date, now=now) is not None
 
     def _extract_cc(self, data: Dict[str, Any]) -> int:
         """
@@ -1591,29 +1666,104 @@ class CatalogService:
         return f"${total_price:,.0f}".replace(",", ".") + f" {PRICE_PACKAGE_ANCHOR}"
 
     @staticmethod
+    def build_cash_price(
+        price: float,
+        bonus_amount: Any = 0,
+        bonus_end_date: Any = None,
+        cc: Optional[int] = None,
+        category: Optional[str] = None,
+        now: Optional[datetime] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        [BOT-BUILD-FRONTERA-WEB-BONO-001] SSOT del precio CONTADO bonificado.
+
+        Regla de frontera web: contado = price - bonusAmount si bonusAmount > 0
+        y bonusEndDate está vigente (fecha local inclusiva, América/Bogotá).
+        En el bot el contado conserva su convención de paquete:
+            contado = (price - bonusAmount) + matrícula/SOAT + ancla legal.
+
+        Guardas:
+        - `price` debe ser numérico base (> 0). NUNCA recibe un formatted_price
+          ya bonificado, lo que garantiza idempotencia (no doble descuento).
+        - Si price - bonusAmount <= 0, se RECHAZA el bono: se mantiene el precio
+          de lista (price + matrícula) y se registra el motivo (ZSF).
+        - Sin bono vigente delega en build_commercial_price (precio de lista).
+
+        Returns dict {"formatted", "raw_cash", "bonus_applied", "bonus_amount"}
+        o None si `price` no es un número positivo válido.
+        """
+        if isinstance(price, bool) or not isinstance(price, (int, float)) or price <= 0:
+            return None
+
+        from app.services.config_service import config_service
+
+        bonus_info = CatalogService._active_bonus_info(
+            bonus_amount, bonus_end_date, now=now
+        )
+        effective_bonus = 0
+        if bonus_info is not None:
+            if int(price) - int(bonus_info["amount"]) <= 0:
+                logger.warning(
+                    "⚠️ [CASH-PRICE-BONUS-REJECTED] price=%s bonusAmount=%s: "
+                    "price - bonusAmount <= 0. Se mantiene el precio de lista sin bono "
+                    "(motivo=non_positive_cash_price).",
+                    price,
+                    bonus_info["amount"],
+                )
+            else:
+                effective_bonus = int(bonus_info["amount"])
+
+        cash_base = int(price) - effective_bonus
+        formatted = CatalogService.build_commercial_price(
+            price=cash_base, cc=cc, category=category
+        )
+        reg_cost = config_service.get_registration_cost(cc=cc, category=category)
+        return {
+            "formatted": formatted,
+            "raw_cash": cash_base + reg_cost,
+            "bonus_applied": effective_bonus > 0,
+            "bonus_amount": effective_bonus,
+        }
+
+    @staticmethod
     def _rehydrate_formatted_price(item: Dict[str, Any]) -> str:
         """
         [BOT-BUILD-PRICE-REGRESSION-195] Recompute canonical formatted_price
-        via build_commercial_price (SSOT builder). Always adds registration
-        cost regardless of whether a legacy formatted_price exists on the item.
+        via build_cash_price/build_commercial_price (SSOT builders). Always adds
+        registration cost regardless of whether a legacy formatted_price exists.
+        [BOT-BUILD-FRONTERA-WEB-BONO-001] Bonus-aware e idempotente: computa
+        SIEMPRE desde el price numérico base (nunca desde formatted_price ya
+        bonificado) para no restar el bono dos veces.
         Falls back to extracting numeric value from formatted_price string
         when raw price is absent.
         """
         price = item.get("price")
-        if price is not None and isinstance(price, (int, float)):
-            return CatalogService.build_commercial_price(
+        if price is not None and isinstance(price, (int, float)) and not isinstance(price, bool):
+            cash = CatalogService.build_cash_price(
                 price=price,
+                bonus_amount=item.get("bonusAmount", 0),
+                bonus_end_date=item.get("bonusEndDate"),
                 cc=item.get("cc"),
                 category=item.get("category"),
             )
+            if cash is not None:
+                return cash["formatted"]
+        raw_cash = item.get("raw_cash_price")
+        if (
+            isinstance(raw_cash, (int, float))
+            and not isinstance(raw_cash, bool)
+            and raw_cash > 0
+        ):
+            return f"${raw_cash:,.0f}".replace(",", ".") + f" {PRICE_PACKAGE_ANCHOR}"
         formatted = item.get("formatted_price")
         if not formatted:
             return ""
-        import re
         match = re.search(r'\$([\d.,]+)', str(formatted))
         if match:
             try:
                 price = int(match.group(1).replace(".", "").replace(",", ""))
+                # Fallback legacy: formatted_price pudo venir ya bonificado; no se
+                # aplica bono aquí para evitar doble descuento.
                 return CatalogService.build_commercial_price(
                     price=price,
                     cc=item.get("cc"),
@@ -1627,19 +1777,26 @@ class CatalogService:
     def _ensure_formatted_price(item: Dict[str, Any]) -> None:
         """
         [BOT-BUILD-PRICE-REGRESSION-195] Mutate-safe hydration:
-        always recomputes formatted_price via build_commercial_price (SSOT builder).
+        always recomputes formatted_price via build_cash_price (SSOT builder).
+        [BOT-BUILD-FRONTERA-WEB-BONO-001] Bonus-aware e idempotente: usa el
+        price numérico base (item["price"] no se muta), así una segunda llamada
+        produce el mismo resultado y no resta el bono dos veces.
         No-op if price is missing or non-numeric.
         """
         price = item.get("price")
         if not price:
             return
-        if not isinstance(price, (int, float)):
+        if not isinstance(price, (int, float)) or isinstance(price, bool):
             return
-        item["formatted_price"] = CatalogService.build_commercial_price(
+        cash = CatalogService.build_cash_price(
             price=price,
+            bonus_amount=item.get("bonusAmount", 0),
+            bonus_end_date=item.get("bonusEndDate"),
             cc=item.get("cc"),
             category=item.get("category"),
         )
+        if cash is not None:
+            item["formatted_price"] = cash["formatted"]
 
     def match_catalog_item_by_image(self, vision_response) -> Optional[Dict[str, Any]]:
         """
