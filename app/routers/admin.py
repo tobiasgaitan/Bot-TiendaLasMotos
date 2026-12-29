@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import settings
 from app.core.utils import PhoneNormalizer
-from app.services import prospect_identity
+from app.services import campaign_eligibility, prospect_identity
 
 # --- LAZY PROXY FOR TEST MOCKING ---
 class LazyProxy:
@@ -515,11 +515,15 @@ def _resolve_template_parameter(prospect_data: dict[str, Any], field: str) -> st
 
 
 async def _preflight_targets(db: Any, collection_name: str, targets: list) -> list:
-    """Preflight todo-o-nada: formato/duplicados/existencia/PENDING antes de red.
+    """Preflight todo-o-nada: formato/duplicados/existencia/PENDING/elegibilidad antes de red.
 
     Resuelve identidad con el resolvedor único (bare-first; fallback +57...
-    legado; si ambos existen prevalece bare y se registra DUAL_DOCID). Cualquier
-    fallo => HTTP 422 con detalle y cero llamadas a Meta.
+    legado; si ambos existen prevalece bare y se registra DUAL_DOCID). Aplica
+    el gate determinista de elegibilidad de campaña
+    ([BOT-BUILD-FRONTERA-WEB-CONSENT-001]): solo targets con consentimiento
+    Habeas Data verificable (accepted + source marker o accepted_at) pasan;
+    targets inelegibles no hacen claim, no escriben ni llaman a Meta.
+    Cualquier fallo => HTTP 422 con detalle y cero llamadas a Meta.
     """
     invalid = []
     resolved_targets = []
@@ -552,6 +556,25 @@ async def _preflight_targets(db: Any, collection_name: str, targets: list) -> li
                 "doc_id": resolved.doc_id,
             })
             continue
+        eligibility = campaign_eligibility.evaluate_campaign_eligibility(
+            data,
+            consent_required=settings.campaign_consent_gate_enabled,
+            age_required=settings.campaign_age_gate_enabled,
+        )
+        if not eligibility.eligible:
+            logger.info(
+                "[CAMPAIGN-ELIGIBILITY] doc_id=%s reason=%s detail=%s",
+                resolved.doc_id,
+                eligibility.reason,
+                eligibility.detail,
+            )
+            invalid.append({
+                "index": index,
+                "celular": phone,
+                "reason": eligibility.reason,
+                "doc_id": resolved.doc_id,
+            })
+            continue
         resolved_targets.append({
             "index": index,
             "celular": phone,
@@ -559,11 +582,16 @@ async def _preflight_targets(db: Any, collection_name: str, targets: list) -> li
             "data": data,
         })
     if invalid:
+        summary: dict[str, int] = {}
+        for item in invalid:
+            reason = str(item.get("reason") or "unknown")
+            summary[reason] = summary.get(reason, 0) + 1
         raise HTTPException(
             status_code=422,
             detail={
                 "message": "Targets inválidos; preflight fail-closed: no se envió ningún mensaje.",
                 "invalid_targets": invalid,
+                "summary": summary,
             },
         )
     return resolved_targets

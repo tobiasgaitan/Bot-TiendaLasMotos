@@ -8,7 +8,10 @@ Cubre:
 - claim transaccional PENDING -> IN_PROGRESS con concurrencia (un ganador);
 - clasificación de errores Meta: solo rechazo definitivo revierte a PENDING;
   retryable/config/uncertain retienen el claim y registran outcome;
-- sin consulta de cola legacy ni metadata.source.
+- sin consulta de cola legacy ni metadata.source;
+- [BOT-BUILD-FRONTERA-WEB-CONSENT-001] gate determinista de elegibilidad de
+  consentimiento en el preflight (todo-o-nada 422, estado intacto), flags con
+  default seguro y parseo fail-safe, hook de edad apagado por defecto.
 
 Firestore y transporte son dobles en memoria; no se ejecuta ninguna campaña real.
 """
@@ -22,7 +25,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import ValidationError
 
+from app.core.config import Settings
 from app.routers import admin
+from app.services.paso1_gate import HABEAS_CONSENT_SOURCE
 
 COLLECTION = "prospectos"
 API_KEY = "TEST_MASTER_KEY"
@@ -181,7 +186,20 @@ def _request(celulares: list[str], **overrides) -> admin.CampaignRequest:
 
 
 def _pending(celular: str = "573001234567", nombre: str = "Ana") -> dict:
-    return {"status": "PENDING", "celular": celular, "nombre": nombre}
+    """Prospecto PENDING elegible: consentimiento Habeas Data verificado.
+
+    [BOT-BUILD-FRONTERA-WEB-CONSENT-001 C-4] Al activar el gate de campaña,
+    los casos existentes deben representar leads elegibles (accepted=True +
+    source marker canónico). Los casos sin consentimiento viven solo en los
+    tests negativos nuevos.
+    """
+    return {
+        "status": "PENDING",
+        "celular": celular,
+        "nombre": nombre,
+        "habeas_data_accepted": True,
+        "habeas_data_accepted_source": HABEAS_CONSENT_SOURCE,
+    }
 
 
 async def _invoke(
@@ -423,6 +441,8 @@ async def test_alias_moto_interes_resolved_from_template_moto_interest() -> None
             "celular": "573154625477",
             "nombre": "Gloria prueba",
             "moto_interes": "TVS Sport 100",
+            "habeas_data_accepted": True,
+            "habeas_data_accepted_source": HABEAS_CONSENT_SOURCE,
         },
     }})
     response, send_mock, _save, _events = await _invoke(
@@ -454,6 +474,8 @@ async def test_empty_prospect_fields_use_generic_fallback() -> None:
             "celular": "573001234567",
             "nombre": "   ",
             "moto_interes": None,
+            "habeas_data_accepted": True,
+            "habeas_data_accepted_source": HABEAS_CONSENT_SOURCE,
         },
     }})
     response, send_mock, _save, _events = await _invoke(
@@ -477,6 +499,8 @@ async def test_components_have_exactly_n_non_empty_params() -> None:
             "celular": "573001234567",
             "nombre": "Ana",
             "moto_interes": "ADVANCE R 125",
+            "habeas_data_accepted": True,
+            "habeas_data_accepted_source": HABEAS_CONSENT_SOURCE,
         },
     }})
     response, send_mock, _save, _events = await _invoke(
@@ -823,3 +847,238 @@ async def test_auth_unauthorized_does_not_touch_firestore() -> None:
             )
     assert exc.value.status_code == 401
     assert db.doc("573001234567")["status"] == "PENDING"
+
+
+# ── Gate de elegibilidad de campaña (BOT-BUILD-FRONTERA-WEB-CONSENT-001) ────
+
+
+@pytest.mark.asyncio
+async def test_preflight_rejects_target_without_habeas_consent() -> None:
+    original = {"status": "PENDING", "celular": "573001234567", "nombre": "Ana"}
+    db = FakeFirestore({COLLECTION: {"573001234567": dict(original)}})
+    captured: dict = {}
+    with pytest.raises(admin.HTTPException) as exc:
+        await _invoke(db, _request(["573001234567"]), captured=captured)
+    assert exc.value.status_code == 422
+    detail = exc.value.detail
+    assert detail["invalid_targets"] == [{
+        "index": 0,
+        "celular": "+573001234567",
+        "reason": "missing_consent",
+        "doc_id": "573001234567",
+    }]
+    assert detail["summary"] == {"missing_consent": 1}
+    # Cero claims, cero escrituras, cero llamadas a Meta.
+    assert captured["send"].await_count == 0
+    assert captured["save"].await_count == 0
+    assert db.doc("573001234567") == original
+    assert db.subdocs("573001234567") == {}
+
+
+@pytest.mark.asyncio
+async def test_preflight_rejects_consent_without_persisted_evidence() -> None:
+    original = {
+        "status": "PENDING",
+        "celular": "573001234567",
+        "nombre": "Ana",
+        "habeas_data_accepted": True,
+    }
+    db = FakeFirestore({COLLECTION: {"573001234567": dict(original)}})
+    captured: dict = {}
+    with pytest.raises(admin.HTTPException) as exc:
+        await _invoke(db, _request(["573001234567"]), captured=captured)
+    assert exc.value.status_code == 422
+    assert exc.value.detail["invalid_targets"][0]["reason"] == "consent_without_evidence"
+    assert exc.value.detail["summary"] == {"consent_without_evidence": 1}
+    assert captured["send"].await_count == 0
+    assert captured["save"].await_count == 0
+    assert db.doc("573001234567") == original
+
+
+@pytest.mark.asyncio
+async def test_preflight_rejects_sent_without_evidence() -> None:
+    # habeas_data_accepted_sent=True solo acredita envío del script, NO aceptación.
+    original = {
+        "status": "PENDING",
+        "celular": "573001234567",
+        "nombre": "Ana",
+        "habeas_data_accepted": True,
+        "habeas_data_accepted_sent": True,
+        "habeas_data_accepted_source": "",
+        "habeas_data_accepted_at": None,
+    }
+    db = FakeFirestore({COLLECTION: {"573001234567": dict(original)}})
+    captured: dict = {}
+    with pytest.raises(admin.HTTPException) as exc:
+        await _invoke(db, _request(["573001234567"]), captured=captured)
+    assert exc.value.status_code == 422
+    assert exc.value.detail["invalid_targets"][0]["reason"] == "consent_without_evidence"
+    assert captured["send"].await_count == 0
+    assert captured["save"].await_count == 0
+    assert db.doc("573001234567") == original
+
+
+@pytest.mark.asyncio
+async def test_preflight_accepts_consent_with_source_marker() -> None:
+    db = FakeFirestore({COLLECTION: {"573001234567": _pending("573001234567", "Ana")}})
+    response, send_mock, _save, _events = await _invoke(
+        db, _request(["573001234567"])
+    )
+    assert response.success is True
+    assert response.processed == 1
+    assert send_mock.await_count == 1
+    assert db.doc("573001234567")["status"] == "IN_PROGRESS"
+
+
+@pytest.mark.asyncio
+async def test_preflight_accepts_consent_with_timestamp() -> None:
+    db = FakeFirestore({COLLECTION: {
+        "573001234567": {
+            "status": "PENDING",
+            "celular": "573001234567",
+            "nombre": "Ana",
+            "habeas_data_accepted": True,
+            "habeas_data_accepted_at": "2026-12-29T12:00:00+00:00",
+        },
+    }})
+    response, send_mock, _save, _events = await _invoke(
+        db, _request(["573001234567"])
+    )
+    assert response.success is True
+    assert response.processed == 1
+    assert send_mock.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_legacy_name_city_exemption_does_not_apply_to_campaign() -> None:
+    original = {
+        "status": "PENDING",
+        "celular": "573001234567",
+        "nombre": "Ana",
+        "ciudad": "Bogotá",
+    }
+    db = FakeFirestore({COLLECTION: {"573001234567": dict(original)}})
+    captured: dict = {}
+    with pytest.raises(admin.HTTPException) as exc:
+        await _invoke(db, _request(["573001234567"]), captured=captured)
+    assert exc.value.status_code == 422
+    assert exc.value.detail["invalid_targets"][0]["reason"] == "missing_consent"
+    assert captured["send"].await_count == 0
+    assert captured["save"].await_count == 0
+    assert db.doc("573001234567") == original
+
+
+def test_consent_gate_default_is_true(monkeypatch, capsys) -> None:
+    monkeypatch.delenv("CAMPAIGN_CONSENT_GATE_ENABLED", raising=False)
+    monkeypatch.delenv("CAMPAIGN_AGE_GATE_ENABLED", raising=False)
+    fresh = Settings()
+    capsys.readouterr()
+    assert fresh.campaign_consent_gate_enabled is True
+    assert fresh.campaign_age_gate_enabled is False
+
+
+@pytest.mark.asyncio
+async def test_gate_flag_off_is_documented_rollback_only(monkeypatch, capsys) -> None:
+    monkeypatch.setenv("CAMPAIGN_CONSENT_GATE_ENABLED", "false")
+    fresh = Settings()
+    capsys.readouterr()
+    assert fresh.campaign_consent_gate_enabled is False
+
+    db = FakeFirestore({COLLECTION: {
+        "573001234567": {"status": "PENDING", "celular": "573001234567", "nombre": "Ana"},
+    }})
+    monkeypatch.setattr(admin.settings, "campaign_consent_gate_enabled", False)
+    response, send_mock, _save, _events = await _invoke(
+        db, _request(["573001234567"])
+    )
+    assert response.success is True
+    assert response.processed == 1
+    assert send_mock.await_count == 1
+
+
+def test_gate_flag_parse_failsafe(monkeypatch, capsys) -> None:
+    monkeypatch.delenv("CAMPAIGN_AGE_GATE_ENABLED", raising=False)
+    for raw in ("", "   ", "maybe", "2", "null", "enabled-ish"):
+        monkeypatch.setenv("CAMPAIGN_CONSENT_GATE_ENABLED", raw)
+        fresh = Settings()
+        capsys.readouterr()
+        assert fresh.campaign_consent_gate_enabled is True, raw
+        assert fresh.campaign_age_gate_enabled is False, raw
+    monkeypatch.setenv("CAMPAIGN_CONSENT_GATE_ENABLED", "false")
+    assert Settings().campaign_consent_gate_enabled is False
+    monkeypatch.setenv("CAMPAIGN_CONSENT_GATE_ENABLED", "true")
+    assert Settings().campaign_consent_gate_enabled is True
+    monkeypatch.setenv("CAMPAIGN_AGE_GATE_ENABLED", "quizas")
+    assert Settings().campaign_age_gate_enabled is False
+    monkeypatch.setenv("CAMPAIGN_AGE_GATE_ENABLED", "true")
+    assert Settings().campaign_age_gate_enabled is True
+    capsys.readouterr()
+
+
+@pytest.mark.asyncio
+async def test_age_hook_inactive_by_default() -> None:
+    from app.services import campaign_eligibility
+
+    eligible_data = {
+        "status": "PENDING",
+        "habeas_data_accepted": True,
+        "habeas_data_accepted_source": HABEAS_CONSENT_SOURCE,
+    }
+    result = campaign_eligibility.evaluate_campaign_eligibility(eligible_data)
+    assert result.eligible is True
+    assert result.reason == ""
+    assert admin.settings.campaign_age_gate_enabled is False
+
+    # Wired: si el hook se activa, exige edad entera >= 18.
+    assert campaign_eligibility.evaluate_campaign_eligibility(
+        eligible_data, age_required=True
+    ).reason == "missing_age"
+    assert campaign_eligibility.evaluate_campaign_eligibility(
+        {**eligible_data, "edad": 17}, age_required=True
+    ).reason == "minor"
+    assert campaign_eligibility.evaluate_campaign_eligibility(
+        {**eligible_data, "edad": 18}, age_required=True
+    ).eligible is True
+
+    # Endpoint con hook apagado: lead elegible sin `edad` pasa el preflight.
+    db = FakeFirestore({COLLECTION: {"573001234567": _pending()}})
+    response, send_mock, _save, _events = await _invoke(
+        db, _request(["573001234567"])
+    )
+    assert response.success is True
+    assert response.processed == 1
+    assert send_mock.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_422_contract_is_additive() -> None:
+    db = FakeFirestore({COLLECTION: {
+        "573001234567": _pending("573001234567"),
+        "573001234568": {
+            "status": "PENDING",
+            "celular": "573001234568",
+            "nombre": "Sin",
+        },
+    }})
+    with pytest.raises(admin.HTTPException) as exc:
+        await _invoke(
+            db, _request(["573001234567", "573001234568", "573009999999"])
+        )
+    assert exc.value.status_code == 422
+    detail = exc.value.detail
+    # Contrato previo conservado literalmente...
+    assert detail["message"] == (
+        "Targets inválidos; preflight fail-closed: no se envió ningún mensaje."
+    )
+    assert detail["invalid_targets"] == [
+        {
+            "index": 1,
+            "celular": "+573001234568",
+            "reason": "missing_consent",
+            "doc_id": "573001234568",
+        },
+        {"index": 2, "celular": "+573009999999", "reason": "not_found"},
+    ]
+    # ...y `summary` solo se agrega con el conteo por razón.
+    assert detail["summary"] == {"missing_consent": 1, "not_found": 1}
+    assert set(detail.keys()) == {"message", "invalid_targets", "summary"}

@@ -64,6 +64,30 @@ def _env_int(
     return value
 
 
+_ENV_TRUE_VALUES = frozenset({"1", "true", "yes", "si", "sí", "on", "enabled", "activo"})
+_ENV_FALSE_VALUES = frozenset({"0", "false", "no", "off", "disabled", "inactivo"})
+
+
+def _env_bool_fail_safe(name: str, default: bool) -> bool:
+    """[BOT-BUILD-FRONTERA-WEB-CONSENT-001] Bool de entorno fail-safe.
+
+    Ausente, vacío o no reconocido => `default` (nunca apaga un gate activo
+    por accidente). Solo valores explícitamente reconocidos cambian el default.
+    """
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return default
+    normalized = str(raw).strip().lower()
+    if normalized in _ENV_TRUE_VALUES:
+        return True
+    if normalized in _ENV_FALSE_VALUES:
+        return False
+    print(
+        f"⚠️ [CONFIG] {name} inválido ({raw!r}); usando default fail-safe {default}"
+    )
+    return default
+
+
 class Settings:
     """
     Application settings loaded directly from environment variables using os.getenv.
@@ -171,6 +195,23 @@ class Settings:
         )
         self.payload_order_gate_settle_s: float = _env_float(
             "PAYLOAD_ORDER_GATE_SETTLE_S", 1.0, min_value=0.0, max_value=10.0
+        )
+
+        # [BOT-BUILD-FRONTERA-WEB-CONSENT-001] Gate determinista de elegibilidad
+        # de campaña saliente (consentimiento Habeas Data verificable).
+        # Default SEGURO: True apaga la brecha de envío sin consentimiento.
+        # Parseo fail-safe: vacío/inválido resuelve al default (no apaga el gate).
+        # ROLLBACK AUTORIZADO Y DOCUMENTADO: solo ante regresión certificada,
+        # setear CAMPAIGN_CONSENT_GATE_ENABLED=false (o 0/off) en Cloud Run y
+        # redeploy; restaurar a true al cerrar el incidente. Prohibido usar
+        # consent_required=False en el flujo normal.
+        self.campaign_consent_gate_enabled: bool = _env_bool_fail_safe(
+            "CAMPAIGN_CONSENT_GATE_ENABLED", True
+        )
+        # Hook de edad (D2): APAGADO en v1. El campo `edad` no existe en ningún
+        # prospecto; activarlo exige ticket de producto que defina la fuente.
+        self.campaign_age_gate_enabled: bool = _env_bool_fail_safe(
+            "CAMPAIGN_AGE_GATE_ENABLED", False
         )
         
         # Langfuse Observability Configuration
