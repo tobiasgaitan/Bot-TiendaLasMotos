@@ -1,6 +1,6 @@
 # Estado del Proyecto - Bot-TiendaLasMotos
 
-Versión: v10.78.43 | Hito: BOT-BUILD-FRONTERA-WEB-CONSENT-001 — fix(campaign): gate fail-closed de consentimiento Habeas Data en preflight saliente | Coherence Score:  1.000 (Certificado vía GSD Framework — SHA a46207f1d8a73276d5c23ce694ee958dd445d00e; 2008/2009 items puntuables PASSED, 0 failed, 0 errors, 1 skipped (integration-sin-credenciales); subtests 2 passed / 0 failed; perímetro canónico: repo completo = 2009 items recolectados = 1948 tests/ + 61 scripts/; skips incluidos en el Score)
+Versión: v10.78.44 | Hito: BOT-BUILD-FRONTERA-WEB-BONO-001 — fix(catalog): precio contado con bono vigente (price - bonusAmount) y TTL de cache semantica | Coherence Score:  1.000 (Certificado vía GSD Framework — SHA c799c9c45c214988bdf4e952f411b5df4b304c07; 2036/2037 items puntuables PASSED, 0 failed, 0 errors, 1 skipped (integration-sin-credenciales); subtests 2 passed / 0 failed; perímetro canónico: repo completo = 2037 items recolectados = 1976 tests/ + 61 scripts/; skips incluidos en el Score)
 
 ### Reconciliación documental (v10.78.10)
 Backfill v10.78.1–v10.78.10; hito 43 reparado; hitos 44–54 agregados.
@@ -12,6 +12,15 @@ Sincronización previa a la certificación de BOT-BUILD-PAYLOAD-ORDER-ACK-GATE-0
 Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a certificar hito 72
 
 ### Current Position
+**Phase:** BOT-BUILD-FRONTERA-WEB-BONO-001 (v10.78.44) — fix(catalog): precio contado con bono vigente (price - bonusAmount) y TTL de cache semantica.
+- **Evidencia:** [BOT-BUILD-FRONTERA-WEB-BONO-001] fix(catalog): precio contado con bono vigente (price - bonusAmount) y TTL de cache semantica
+- **Componentes:** `app/services/catalog_service.py`, `app/services/semantic_cache_service.py`, `tests/test_catalog_cash_price_bono_001.py`, `tests/test_catalog_price_bonus.py`, `tests/test_semantic_cache_ttl_001.py`
+- **Certificación: SHA c799c9c45c214988bdf4e952f411b5df4b304c07; pytest 2036 passed / 0 failed / 0 errors / 1 skipped; subtests 2 passed / 0 failed; denominador M4-003: 2037 (1976 tests/ + 61 scripts/); Score 1.000 (skips incluidos); C4 intacto.
+**Status:** CERTIFICADO — F5 COMPLETADO (v10.78.44):
+  - **Documento Maestro:** hito 89 agregado a “Últimos Hitos Consolidados” y fila agregada a la Matriz Histórica.
+  - **STATE.md / ROADMAP.md:** sincronizados a v10.78.44.
+  - **Verificación:** `npx agent-cli eval` → SHA c799c9c45c214988bdf4e952f411b5df4b304c07; 2036/2037 PASSED, 0 failed, 0 errors, 1 skipped, subtests 2 passed / 0 failed; Score 1.000 (skips incluidos).
+### Posición anterior (BOT-BUILD-FRONTERA-WEB-CONSENT-001)
 **Phase:** BOT-BUILD-FRONTERA-WEB-CONSENT-001 (v10.78.43) — fix(campaign): gate fail-closed de consentimiento Habeas Data en preflight saliente.
 - **Evidencia:** Gate determinista fail-closed en _preflight_targets: elegible solo si habeas_data_accepted is True y (habeas_data_accepted_source == HABEAS_CONSENT_SOURCE o habeas_data_accepted_at presente); habeas_data_accepted_sent no acredita aceptacion; exencion legacy nombre+ciudad no aplica. Flags fail-safe: campaign_consent_gate_enabled=True, campaign_age_gate_enabled=False (hook de edad apagado). 422 aditivo con summary por razon; inelegibles sin claim, sin escritura y sin llamada a Meta. 11 tests nuevos y fixtures C-4 actualizados. C4 intacto.
 - **Componentes:** `app/core/config.py`, `app/routers/admin.py`, `app/services/campaign_eligibility.py`, `tests/test_campaign_admin.py`
@@ -655,9 +664,9 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 ### Hallazgos descartados
 - **C5-203:** DESCARTADO (evidencia física, 2026-12-08) — hipótesis refutada; sin acción pendiente. Evidencia: `tests/test_f5_doc_sync.py::test_neg_08_npx_or_uv_missing` inyecta `FileNotFoundError` vía `monkeypatch` sobre `f5.subprocess.run` (`_patch_run`); `tests/test_f5_doc_sync.py::test_neg_10_score_not_1` inyecta `run_eval_and_capture` vía `monkeypatch`; ambos testcases pasan (`2 passed`). No existía registro previo de `C5-203` en el repo. Estado: DESCARTADO (no CERRADO).
 
-**Previous:** BOT-CERTIFICACION-VIGENTE-001 (v10.78.42) — feat(ci): F3 gate físico de promoción — QA reusable workflow + needs en deploy y deploy-beta.
-**Current:** BOT-BUILD-FRONTERA-WEB-CONSENT-001 (v10.78.43) — fix(campaign): gate fail-closed de consentimiento Habeas Data en preflight saliente.
-**Next:** Pendiente de definición.
+**Previous:** BOT-BUILD-FRONTERA-WEB-CONSENT-001 (v10.78.43) — fix(campaign): gate fail-closed de consentimiento Habeas Data en preflight saliente.
+**Current:** BOT-BUILD-FRONTERA-WEB-BONO-001 (v10.78.44) — fix(catalog): precio contado con bono vigente (price - bonusAmount) y TTL de cache semantica.
+**Next:** BOT-BUILD-FRONTERA-WEB-BONO-001: precio contado con bono vigente y TTL de caché semántica; F4.5 liberado; LOW aceptados.
 
 ### Tooling local (MCP, sin bump documental — BOT-BUILD-GRAPHIFY-MCP-024)
 - `graphify-backend` MCP registrado en ~/.config/opencode/opencode.json (bloque local vía /opt/homebrew/bin/uv + graphifyy 0.9.38 + graph.json; timeout 30000; enabled true). Invariante serena intacto (SHA-256 canónico 24545b4f…bbffc). Completado: reinicio + panel MCP verificado (graphify-backend Connected + serena Connected) + graph_stats coherente con GRAPH_REPORT.md — 2026-08-11.
@@ -668,4 +677,4 @@ Reconciliación documental: corrige desync STATE/ROADMAP .28→.29 previo a cert
 - **opencode/deepseek-v4.1-flash:** ID de modelo certificado para planner/orquestador. Display name en UI: 'DeepSeek V4.1 Flash 1017'. No es la herramienta OpenCode ni la app DSH.
 
 ---
-*Last updated: 2026-12-29 (BOT-BUILD-FRONTERA-WEB-CONSENT-001 completado; hito 88; v10.78.43)*
+*Last updated: 2026-12-29 (BOT-BUILD-FRONTERA-WEB-BONO-001 completado; hito 89; v10.78.44)*
