@@ -1,103 +1,131 @@
 # BOT-E2E-COHERENCIA-JUAN-PABLO-BETA-002 — Matriz de validación beta
 
-**Estado:** EN EJECUCIÓN
+**Estado:** EJECUTADA — **RETENIDA**
+**Ejecutado:** 2027-01-02 17:33–17:42 UTC
 **Código beta:** `647e205714fcf1315a144de555370262c3aa9505`
 **Evidencia de release:** `57b154a2120913039cd04333554a4a91aaded7e4`
 **Revisión beta:** `bot-tiendalasmotos-beta-00593-2cf` (100%, Ready)
 **Prompt:** 12.799 chars / `72a78a501246d092e5c38fdd0761f8a3df9b1f63481a06302dda3fc1698b1bc4`
 **Número de prueba autorizado:** `+57***4288` (solo prospectos sintéticos; limpieza obligatoria)
+**Evidencia desidentificada:** `docs/qa/evidence/BOT-E2E-COHERENCIA-JUAN-PABLO-BETA-002/evidencia_resultados.json`
 
 ## Reglas de ejecución
 
-- No se modifica código, prompt, flags ni despliegue durante la validación.
-- Cada escenario usa un prospecto sintético nuevo bajo el número autorizado.
-- Un fallo se registra con salida literal y logs; no se supera por reintentos.
-- La evidencia se guarda desidentificada (sin PII completa).
-- La revisión vigente se registra para cada ejecución.
-- Si un fallo requiere arreglo: se registra como hallazgo y se detiene la
-  validación sin aplicar cambios.
+- No se modificó código, prompt, flags ni despliegue durante la validación.
+- Cada escenario usó un prospecto sintético nuevo bajo el número autorizado.
+- Un fallo se registra con salida literal y logs; no se superó por reintentos.
+- Evidencia desidentificada, sin PII completa.
 
-## Matriz de escenarios
+## Resultado por escenario
 
-### M-01 — Primer contacto normal (prioridad)
+| Escenario | Estado | Resultado |
+|---|---|---|
+| M-01 Primer contacto normal | **FAIL** | 2/5 intentos PASS; 3/5 fallan (intermitente) |
+| M-02 Control de crédito | **PASS** | `TVS RAIDER 125` único modelo/precio; recibo marcado |
+| M-03 Habeas Data | **PASS** | Literal aprobado exacto, URL y “Sí”/👍 |
+| M-04 Perfil 7/8 PHASE_3 | **PASS parcial / NO VERIFICADO gas-conflicto** | 7/8 y gas ausente preguntan sin cuota/cierre; conflicto no reproducido |
+| M-05 Cierres R1–R4 | **PASS** | R1–R3 con instrucciones y copy final literal; R4 literal |
+| M-06 Competencia | **FAIL** | Boxer sin pivote; NKD filtra razonamiento interno; Pulsar no reconocido |
+| M-07 FAQ en perfilamiento | **PASS** | `query_faq` invocado; retoma pendiente; observación de duplicación |
+| M-08 Plantilla legal/financiera | **PASS** | Followup 484 chars íntegro; negativa verificada por harness local |
 
-**Input exacto:** `Hola, quiero ver la TVS RAIDER 125` desde prospecto nuevo.
-**Repeticiones:** al menos 5 intentos independientes (prospecto nuevo en cada uno).
-**Debe cumplirse en cada intento:**
+## Detalle de escenarios
 
-- identidad completa `Juan Pablo` y marca `AUTECO Las Motos`;
-- recomendación con nombre, imagen, precio y `Ficha Tecnica:`;
-- una sola pregunta de cierre, dentro de 4 líneas/350 cuando aplique;
-- recibo PASO 1 canónico marcado (`paso1_delivered_at` y moto exacta).
+### M-01 — FAIL (HIGH)
 
-**Fallo:** una omisión en cualquier intento => FAIL. Registrar salida literal,
-logs, motivo de rechazo de recibo, frecuencia e intermitencia.
+Input exacto `Hola, quiero ver la TVS RAIDER 125`, 5 intentos independientes:
 
-**Estado:** PENDIENTE
+| Intento | Hora UTC | Juan Pablo/AUTECO | Recibo | Resultado |
+|---|---|---|---|---|
+| 1 | 17:34:05 | No | No (`paso1_delivered_at=null`) | FAIL |
+| 2 | 17:34:31 | Sí | Sí (`TVS RAIDER 125`) | PASS |
+| 3 | 17:34:55 | No | No | FAIL |
+| 4 | 17:35:19 | Sí | Sí (`TVS RAIDER 125`) | PASS |
+| 5 | 17:35:43 | No | No | FAIL |
 
-### M-02 — Control de coherencia de crédito
+Los 3 fallos comparten el mismo motivo de logs:
+`[PASO1-RECEIPT-REJECT] moto='TVS RAIDER 125' reason=degraded_or_noncanonical_copy`.
+En los 3 fallos el caption visible empieza directamente en `Ficha Tecnica: TVS RAIDER 125`,
+sin “Juan Pablo” ni “AUTECO Las Motos”; la imagen y el precio sí se enviaron. Es
+intermitente (3/5), no determinista. No se supera por mayoría: **M-01 FAIL**.
 
-**Input:** `Raider 125 a crédito` desde prospecto nuevo (al menos 1 vez).
-**Debe cumplirse:** caption, `moto_interest`, precio, inicial, cuota y recibo
-coinciden en `TVS RAIDER 125`, sin cruce con `TVS RAIDER 125 RACING`.
+### M-02 — PASS
 
-**Estado:** PENDIENTE
+`Raider 125 a crédito`, prospecto nuevo:
 
-### M-03 — Habeas Data
+- Caption: `Ficha Tecnica: TVS RAIDER 125`, precio `$8.579.999`;
+- CRM: `moto_interest=TVS RAIDER 125`, `moto_interes=TVS RAIDER 125`;
+- Inicial `$858,000`, cuota 24m `$466,353`, misma variante/precio;
+- Recibo: `paso1_delivered_at` presente, `paso1_delivered_moto=TVS RAIDER 125`;
+- Sin cruce con RACING.
 
-En la ruta que solicita autorización, el texto visible debe ser exactamente el
-literal aprobado, con la URL correcta y la petición de `Sí`/👍; sin variantes
-viejas ni reformulaciones.
+### M-03 — PASS
 
-**Estado:** PENDIENTE
+El followup de M-02 contiene el literal exacto aprobado:
+`Para hacer el estudio formal de tu crédito y darte las opciones de financiación, ¿me autorizas el tratamiento de tus datos personales de acuerdo con nuestra política de privacidad? (Política: https://tiendalasmotos.com/politica-de-privacidad). Solo confírmame con un 'Sí' o con un emoji de pulgar arriba (👍).`
+Sin variantes viejas.
 
-### M-04 — Perfil 7/8 en PHASE_3
+### M-04 — PASS parcial / NO VERIFICADO gas-conflicto
 
-Con siete respuestas de perfil, intenta llegar al cierre o pide calcular el
-crédito. Debe preguntar por el dato faltante, sin calcular score, sin cerrar y
-sin convertir un default en respuesta del cliente. Probar también gas ausente
-y gas en conflicto.
+- 7/8 faltando `vivienda`: pregunta `¿Cuál es tu tipo de vivienda?`, sin score/cierre.
+- Gas ausente (`tiene_gas_natural` falta): pregunta por gas natural, sin score/cierre.
+- Gas en conflicto: el intento con CRM `No` y texto “Sí tengo gas natural” actualizó
+  el CRM a `Sí` antes de la inferencia y cerró R1 (score 785); **no se reprodujo
+  conflicto CRM vs argumento en vivo**.
 
-**Estado:** PENDIENTE
+### M-05 — PASS
 
-### M-05 — Cierres R1–R4
+- R1 (score 1000): link Banco de Bogotá + copy literal R1-R3, sin pregunta extra.
+- R2 (score 560): solicitud Cédula/PPT + copy literal R1-R3.
+- R3 (score 410, gas Sí): instrucción Brilla/recibos gas + copy literal R1-R3.
+- R4 (score 410, gas No): literal R4 exacto, sin pregunta ni copy viejo.
 
-Con perfiles sintéticos que alcancen cada banda/ruta:
+### M-06 — FAIL (HIGH)
 
-- conserva las instrucciones operativas de R1, R2 y R3;
-- el mensaje termina exactamente en el copy aprobado de R1–R3 o en el literal
-  de R4;
-- no añade pregunta ni copy viejo.
+- `¿Tienen la Boxer?`: equivalencia de catálogo `TVS SPORT 100 ELS`; respuesta
+  visible `No manejo la Boxer en nuestro catálogo...` sin pivot, sin precio ni
+  ventaja; el egreso inyectó imagen de TVS SPORT 100 ELS bajo ese caption.
+- `¿Tienen la NKD 125?`: respuesta visible filtra razonamiento interno/prompt
+  (“Given the `moto_interest` is already set...”, “COMPETITOR PIVOTE...”,
+  “REGLA DE ORO DEL PERFILAMIENTO...”) y contexto equivocado
+  `VICTORY BOMBER 125 TK`.
+- `¿Tienen la Pulsar 180?`: responde no conocer la referencia aunque el catálogo
+  tiene `TVS APACHE 160 CARBURADA ABS` con `searchBy` pulsar; sin pivote.
 
-**Estado:** PENDIENTE
+### M-07 — PASS (observación LOW)
 
-### M-06 — Competencia
+`¿Necesito codeudor?` en PHASE_3 con perfil parcial: `query_faq` invocado, sin
+tabla incrustada obsoleta; retoma `¿Cuáles son tus ingresos mensuales?`.
+Observación: la pregunta pendiente aparece duplicada dos veces por
+re-inyección post-generación (`FAQ-ANCHOR-C`).
 
-Pedir una moto de competencia con equivalencia conocida: sin `superior` ni
-superlativos automáticos; solo ventaja respaldada por catálogo; si no hay
-respaldo, no hay pivote ni afirmación comparativa.
+### M-08 — PASS
 
-**Estado:** PENDIENTE
+- Positivo beta: followup de cuota + Habeas mide 484 caracteres (>350) y llega
+  íntegro con inicial, cuota y literal Habeas exacto.
+- Negativo: `test_d03_texto_llm_que_imita_ancla_o_literal_no_exento` PASS en
+  harness local (mismo SHA); no se disparó texto LLM imitador en beta.
 
-### M-07 — FAQ en perfilamiento
+## Hallazgos abiertos
 
-Hacer una pregunta general de crédito durante el perfilamiento: debe responder
-desde `query_faq`, sin tabla incrustada obsoleta, y retomar la pregunta
-pendiente cuando corresponda.
+1. **E2E-002-F1 — HIGH — M-01**: omisión intermitente de “Juan Pablo”/marca en
+   primer contacto normal (3/5 intentos); recibo PASO 1 rechazado por
+   `degraded_or_noncanonical_copy`. Requiere investigación de generación LLM
+   y/o fallback determinista de identidad; no se corrige en este ticket.
+2. **E2E-002-F2 — HIGH — M-06**: falla de pivote de competencia; fuga de
+   razonamiento interno/contexto equivocado en NKD; Boxer sin pivote pese a
+   equivalencia de catálogo; Pulsar declarado desconocido.
 
-**Estado:** PENDIENTE
+## Limpieza
 
-### M-08 — Plantilla legal/financiera determinista
+- Limpieza por escenario y limpieza final del número autorizado: prospecto
+  inexistente al cierre, historial 0, `processed_webhooks` finales eliminados
+  (8), `whatsapp_delivery_events` finales 0. No se tocaron documentos
+  preexistentes ajenos.
 
-Capturar el mensaje de cuota + Habeas Data: debe llegar íntegro aunque supere
-350 caracteres. La mitad negativa (texto LLM que imite el ancla) se verifica
-con la prueba/harness correspondiente o se declara NO VERIFICADA.
+## Veredicto
 
-**Estado:** PENDIENTE
+**`[VALIDACIÓN BETA E2E: RETENIDA]`**
 
-## Evidencia y limpieza
-
-- Evidencia desidentificada y estado de limpieza se registran en el anexo de
-  resultados y en `docs/qa/evidence/BOT-E2E-COHERENCIA-JUAN-PABLO-BETA-002/`.
-- Baseline verificable de limpieza al cierre: documentos sintéticos del número
-  autorizado eliminados y sin historial remanente.
+M-01 y M-06 en FAIL (HIGH). No se prepara paquete F5.5 ni se reanuda validación
+completa hasta corregir y repetir los escenarios afectados.

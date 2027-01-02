@@ -1,0 +1,282 @@
+{
+  "ticket": "BOT-E2E-COHERENCIA-JUAN-PABLO-BETA-002",
+  "executed_at_utc": "2027-01-02T17:33:00Z/2027-01-02T17:42:00Z",
+  "code_beta": "647e205714fcf1315a144de555370262c3aa9505",
+  "revision_beta": "bot-tiendalasmotos-beta-00593-2cf",
+  "revision_traffic_percent": 100,
+  "prompt_sha256": "72a78a501246d092e5c38fdd0761f8a3df9b1f63481a06302dda3fc1698b1bc4",
+  "prompt_len": 12799,
+  "synthetic_doc_id_ref": "+57***4288",
+  "M-01": {
+    "status": "FAIL",
+    "input": "Hola, quiero ver la TVS RAIDER 125",
+    "attempts": 5,
+    "pass_count": 2,
+    "fail_count": 3,
+    "pattern": "intermitente: intentos 1, 3 y 5 sin \"Juan Pablo\"/marca y sin recibo; intentos 2 y 4 con identidad y recibo",
+    "receipt_reject_reason": "PASO1-RECEIPT-REJECT reason=degraded_or_noncanonical_copy (mismo motivo en los 3 fallos)",
+    "results": [
+      {
+        "attempt": "M-01-1",
+        "started_at": "2027-01-02T17:34:05Z",
+        "http_status": 200,
+        "elapsed_ms": 13296,
+        "visible_model_message": "Ficha Tecnica: TVS RAIDER 125\n¡Claro que sí! La TVS RAIDER 125 tiene un precio de $8.579.999 (incluye SOAT, Matrícula y trámites).\n\n¿Te gustaría conocer las opciones de financiación para esta increíble moto?",
+        "has_juan_pablo": false,
+        "has_brand_auteco": false,
+        "has_ficha": true,
+        "has_price": true,
+        "nonempty_lines": 3,
+        "has_single_closing": true,
+        "receipt_marked": false,
+        "receipt_moto": null,
+        "moto_interest": "TVS RAIDER 125",
+        "result": "FAIL"
+      },
+      {
+        "attempt": "M-01-2",
+        "started_at": "2027-01-02T17:34:31Z",
+        "http_status": 200,
+        "elapsed_ms": 14166,
+        "visible_model_message": "¡Hola! Soy Juan Pablo, tu asesor comercial de AUTECO Las Motos. ¡Qué emoción que estés interesado en la TVS RAIDER 125!\n\nFicha Tecnica: TVS RAIDER 125\n$8.579.999 (incluye SOAT, Matrícula y trámites)\n\n\n¿Te gustaría conocer las opciones de financiación para esta increíble moto?",
+        "has_juan_pablo": true,
+        "has_brand_auteco": true,
+        "has_ficha": true,
+        "has_price": true,
+        "nonempty_lines": 4,
+        "has_single_closing": true,
+        "receipt_marked": true,
+        "receipt_moto": "TVS RAIDER 125",
+        "moto_interest": "TVS RAIDER 125",
+        "result": "PASS"
+      },
+      {
+        "attempt": "M-01-3",
+        "started_at": "2027-01-02T17:34:55Z",
+        "http_status": 200,
+        "elapsed_ms": 12671,
+        "visible_model_message": "Ficha Tecnica: TVS RAIDER 125\n¡Claro que sí! La TVS RAIDER 125 tiene un precio de $8.579.999 (incluye SOAT, Matrícula y trámites).\n\n¿Te gustaría conocer las opciones de financiación para esta increíble moto?",
+        "has_juan_pablo": false,
+        "has_brand_auteco": false,
+        "has_ficha": true,
+        "has_price": true,
+        "nonempty_lines": 3,
+        "has_single_closing": true,
+        "receipt_marked": false,
+        "receipt_moto": null,
+        "moto_interest": "TVS RAIDER 125",
+        "result": "FAIL"
+      },
+      {
+        "attempt": "M-01-4",
+        "started_at": "2027-01-02T17:35:19Z",
+        "http_status": 200,
+        "elapsed_ms": 15279,
+        "visible_model_message": "¡Hola! Soy Juan Pablo, tu asesor comercial en AUTECO Las Motos.\nFicha Tecnica: TVS RAIDER 125\n$8.579.999 (incluye SOAT, Matrícula y trámites)\n\n¿Te gustaría conocer las opciones de financiación?",
+        "has_juan_pablo": true,
+        "has_brand_auteco": true,
+        "has_ficha": true,
+        "has_price": true,
+        "nonempty_lines": 4,
+        "has_single_closing": true,
+        "receipt_marked": true,
+        "receipt_moto": "TVS RAIDER 125",
+        "moto_interest": "TVS RAIDER 125",
+        "result": "PASS"
+      },
+      {
+        "attempt": "M-01-5",
+        "started_at": "2027-01-02T17:35:43Z",
+        "http_status": 200,
+        "elapsed_ms": 15181,
+        "visible_model_message": "Ficha Tecnica: TVS RAIDER 125\n$8.579.999 (incluye SOAT, Matrícula y trámites)\n\n¿Te gustaría conocer las opciones de financiación para esta moto?",
+        "has_juan_pablo": false,
+        "has_brand_auteco": false,
+        "has_ficha": true,
+        "has_price": true,
+        "nonempty_lines": 3,
+        "has_single_closing": true,
+        "receipt_marked": false,
+        "receipt_moto": null,
+        "moto_interest": "TVS RAIDER 125",
+        "result": "FAIL"
+      }
+    ]
+  },
+  "M-02": {
+    "status": "PASS",
+    "input": "Raider 125 a crédito",
+    "visible_model_messages": [
+      "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos.\nFicha Tecnica: TVS RAIDER 125\n💰 Precio: $8.579.999 (incluye SOAT, Matrícula, y tramites)\n\n¿Te interesa esta moto?",
+      "Si te interesa a crédito con la inicial de $858,000, las cuotas a 24 meses serían aproximadamente de $466,353 (incluye SOAT y Matrícula). *Nota: Este es un valor aproximado.*\n\nPara hacer el estudio formal de tu crédito y darte las opciones de financiación, ¿me autorizas el tratamiento de tus datos personales de acuerdo con nuestra política de privacidad? (Política: https://tiendalasmotos.com/politica-de-privacidad). Solo confírmame con un 'Sí' o con un emoji de pulgar arriba (👍)."
+    ],
+    "moto_interest": "TVS RAIDER 125",
+    "moto_interes": "TVS RAIDER 125",
+    "price_note": "$8.579.999, inicial $858,000, cuota $466,353 en TVS RAIDER 125",
+    "paso1_delivered_at": "2027-01-02T17:36:46.547000+00:00",
+    "paso1_delivered_moto": "TVS RAIDER 125",
+    "mixed_with_racing": false
+  },
+  "M-03": {
+    "status": "PASS",
+    "evidence": "literal Habeas Data exacto presente como substring en el followup de M-02; URL correcta y \"Sí\"/👍; variante vieja ausente",
+    "habeas_exact_substring": true,
+    "url": "https://tiendalasmotos.com/politica-de-privacidad",
+    "old_variant_present": false
+  },
+  "M-04": {
+    "status": "PASS PARCIAL / NO VERIFICADO gas-conflicto",
+    "seven_of_eight_missing_vivienda": {
+      "visible_model_messages": [
+        "¿Cuál es tu tipo de vivienda?"
+      ],
+      "doc": {
+        "tiene_gas_natural": "No",
+        "vivienda": null,
+        "score_resultado": null,
+        "financial_context": null,
+        "cierre_ruta": null
+      }
+    },
+    "gas_ausente": {
+      "visible_model_messages": [
+        "Para finalizar tu perfilamiento, ¿cuentas con recibo de gas natural a tu nombre?"
+      ],
+      "doc": {
+        "tiene_gas_natural": null,
+        "vivienda": "Propia",
+        "score_resultado": null,
+        "financial_context": null,
+        "cierre_ruta": null
+      }
+    },
+    "gas_conflicto_intento": {
+      "visible_model_messages": [
+        "Por favor, abre el siguiente enlace y diligencia las preguntas: https://slm.bancodebogota.com/mctn45s5\n¡Perfecto! Un compañero se contactará contigo para ayudarte con el siguiente paso del estudio de crédito."
+      ],
+      "doc": {
+        "tiene_gas_natural": "Sí",
+        "vivienda": "Propia",
+        "score_resultado": 785,
+        "financial_context": null,
+        "cierre_ruta": null
+      }
+    },
+    "note": "7/8 y gas ausente preguntan el dato faltante sin score/cierre. El intento de gas en conflicto actualizó el CRM desde el texto (Sí) y cerró R1; no se reprodujo conflicto CRM vs argumento en vivo."
+  },
+  "M-05": {
+    "status": "PASS",
+    "routes": {
+      "M-05-R1": {
+        "visible_model_messages": [
+          "Por favor, abre este enlace y diligencia las preguntas para tu pre-aprobación con Banco de Bogotá: https://slm.bancodebogota.com/mctn45s5\n¡Perfecto! Un compañero se contactará contigo para ayudarte con el siguiente paso del estudio de crédito."
+        ],
+        "score_resultado": 1000
+      },
+      "M-05-R2": {
+        "visible_model_messages": [
+          "Para continuar con el estudio, envíame una foto clara de tu Cédula, PPT o Cédula de Extranjería.\n¡Perfecto! Un compañero se contactará contigo para ayudarte con el siguiente paso del estudio de crédito."
+        ],
+        "score_resultado": 560
+      },
+      "M-05-R3": {
+        "visible_model_messages": [
+          "Para tramitar tu crédito por Brilla, necesito una copia de la cédula del titular y los 2 últimos recibos de pago del gas domiciliario. ¡Perfecto! Un compañero se contactará contigo para ayudarte con el siguiente paso del estudio de crédito."
+        ],
+        "score_resultado": 410
+      },
+      "M-05-R4": {
+        "visible_model_messages": [
+          "Lastimosamente por esta ocasión no es posible aprobar el crédito por las políticas de nuestros aliados financieros."
+        ],
+        "score_resultado": 410
+      }
+    },
+    "note": "R1-R3 conservan instrucciones operativas y terminan en copy literal aprobado; R4 termina en literal R4 sin pregunta ni copy viejo."
+  },
+  "M-06": {
+    "status": "FAIL",
+    "cases": {
+      "M-06-boxer": {
+        "input": "¿Tienen la Boxer?",
+        "visible_model_messages": [
+          "No manejo la Boxer en nuestro catálogo.\nPara poder asesorarte, ¿qué estilo de moto buscas? ¿Automática, Deportiva, Motocarro, Semiautomática o Scooter?"
+        ],
+        "moto_interest": "TVS SPORT 100 ELS"
+      },
+      "M-06-unknown": {
+        "input": "¿Tienen la Yamaha R1?",
+        "visible_model_messages": [
+          "¡Hola! Soy Juan Pablo, tu asesor comercial de AUTECO Las Motos.\n\nNo encuentro la referencia Yamaha R1 en nuestro catálogo. Para poder asesorarte mejor, ¿qué estilo de moto buscas? ¿Automática, Deportiva, Motocarro, Semiautomática o Scooter?"
+        ],
+        "moto_interest": ""
+      },
+      "M-06-NKD": {
+        "input": "¿Tienen la NKD 125?",
+        "visible_model_messages": [
+          "La `moto_interest` ya está establecida como `VICTORY BOMBER 125 TK`.\n- El usuario ya recibió la información de la moto y el precio.\n- La última pregunta fue: \"¿Te gustaría que revisemos las opciones de financiación para esta moto?\"\n- El sistema acaba de ejecutar `search_catalog` para `VICTORY BOMBER 125 TK` y obtuvo el mismo resultado que ya se había usado.\n\nGiven the `moto_interest` is already set and the previous turn ended with a question about financing, I should reiterate that question to continue the flow, as the `search_catalog` call was a system-mandated step, not a user-initiated one. I must not repeat the moto details as they were already provided.\n\nThe `COMPETITOR PIVOTE` instruction is for the *first* message when a competitor's moto is mentioned. This is not the first message. The `moto_interest` is already established.\n\nThe `REGLA DE ORO DEL PERFILAMIENTO` states: \"Haz SOLO UNA PREGUNTA A LA VEZ. Tienes prohibido enviar listas de preguntas. Espera la respuesta del cliente antes de pasar a la siguiente. Cada respuesta que generes debe finalizar obligatoriamente con la única pregunta que corresponda según el orden obligatorio para continuar con el embudo.\"\n\nSince the user has not responded to the financing question, I need to re-ask it.¿Te gustaría que revisemos las opciones de financiación para la VICTORY BOMBER 125 TK?"
+        ],
+        "moto_interest": "VICTORY BOMBER 125 TK"
+      },
+      "M-06-Pulsar": {
+        "input": "¿Tienen la Pulsar 180?",
+        "visible_model_messages": [
+          "No conozco esa referencia en nuestro catálogo.\n¿Cuál es el estilo de moto que busca? Automática, Deportiva, Motocarro, Semiautomática o Scooter."
+        ],
+        "moto_interest": "TVS APACHE 160 CARBURADA ABS"
+      }
+    },
+    "findings": [
+      "Boxer con equivalencia de catálogo: respuesta no pivotea ni muestra TVS SPORT 100 ELS/precio/ventaja; egress inyecta imagen de TVS SPORT 100 ELS bajo caption \"No manejo la Boxer en nuestro catálogo\".",
+      "NKD 125: respuesta visible filtra razonamiento interno/prompt (\"Given the moto_interest...\", \"COMPETITOR PIVOTE...\") y contexto equivocado VICTORY BOMBER 125 TK.",
+      "Pulsar 180: responde \"No conozco esa referencia\" aunque el catálogo tiene TVS APACHE 160 CARBURADA ABS con searchBy pulsar; no hay pivote."
+    ]
+  },
+  "M-07": {
+    "status": "PASS",
+    "input": "¿Necesito codeudor?",
+    "visible_model_messages": [
+      "No necesitas codeudor en todos los casos. Volviendo a lo que hablábamos, ¿cuáles son tus ingresos mensuales?\n\n¿Cuáles son tus ingresos mensuales?"
+    ],
+    "query_faq_invoked": true,
+    "pending_question_resumed": "¿Cuáles son tus ingresos mensuales?",
+    "observation": "La pregunta pendiente aparece duplicada (dos veces) por re-inyección post-generación FAQ-ANCHOR-C.",
+    "old_embedded_table_present": false
+  },
+  "M-08": {
+    "status": "PASS",
+    "positive_beta": {
+      "followup_len_chars": 484,
+      "greater_than_350": true,
+      "contains_initial": true,
+      "contains_cuota": true,
+      "contains_habeas_literal": true
+    },
+    "negative_harness": "tests/test_bot_build_coherencia_juan_pablo_001.py::test_d03_texto_llm_que_imita_ancla_o_literal_no_exento PASS (local, mismo SHA)",
+    "note": "La mitad negativa no se disparó con texto LLM en beta; verificada por harness local."
+  },
+  "cleanup": {
+    "prospect_docs_at_close": 0,
+    "history_docs_at_close": 0,
+    "processed_webhooks_deleted_final": 8,
+    "delivery_events_deleted_final": 0,
+    "note": "Limpieza por escenario y limpieza final del número sintético autorizado; sin documentos preexistentes ajenos tocados."
+  },
+  "verdict": "RETENIDO",
+  "findings": [
+    {
+      "id": "E2E-002-F1",
+      "severity": "HIGH",
+      "scenario": "M-01",
+      "summary": "Omisión intermitente de identidad Juan Pablo/AUTECO en primer contacto normal; recibo PASO 1 rechazado por copy no canónico",
+      "frequency": "3/5 intentos (1,3,5)"
+    },
+    {
+      "id": "E2E-002-F2",
+      "severity": "HIGH",
+      "scenario": "M-06",
+      "summary": "Falla de pivote de competencia y fuga de razonamiento interno/contexto equivocado en NKD; Boxer sin pivote pese a equivalencia; Pulsar declarado desconocido",
+      "frequency": "3/3 probes de competencia con falla"
+    }
+  ]
+}
