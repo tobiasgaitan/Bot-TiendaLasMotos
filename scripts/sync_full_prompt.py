@@ -10,12 +10,14 @@ LEGACY (parches puntuales históricos, no prompt completo).
 
 Protocolo de actualización dual con re-sync forense:
   PRE-WRITE  (repo):    paridad prompts.py == personality.json; 0 "Crediorbe";
-                        presencia "Brilla de Gases" / "nuestro sistema".
+                        presencia "Brilla de Gases" / literal Habeas Data D-02 /
+                        marca "AUTECO Las Motos".
   WRITE     (Firestore): update del campo system_instruction desde el SSOT.
   READ-BACK (forense):  triple aserción sobre el documento remoto:
                         (i) paridad byte-exacta remoto == local,
                         (ii) 0 ocurrencias "Crediorbe"/"CrediOrbe" en remoto,
-                        (iii) presencia "Brilla de Gases" y "nuestro sistema".
+                        (iii) presencia "Brilla de Gases", literal Habeas Data
+                        D-02 y marca "AUTECO Las Motos".
   EVIDENCIA:            JSON archivado en scripts/evidence/ con timestamp y hash.
 
 Uso:
@@ -41,7 +43,11 @@ FIELD = "system_instruction"
 EVIDENCE_DIR = os.path.join("scripts", "evidence")
 
 FORBIDDEN = ("Crediorbe", "CrediOrbe", "crediorbe")
-REQUIRED = ("Brilla de Gases", "nuestro sistema")
+REQUIRED = (
+    "Brilla de Gases",
+    "tratamiento de tus datos personales",
+    "AUTECO Las Motos",
+)
 
 
 def _sha256(text: str) -> str:
@@ -62,7 +68,7 @@ def assert_repo_ssot() -> None:
         assert bad not in JUAN_PABLO_SYSTEM_INSTRUCTION, f"PRE-WRITE FALLA: '{bad}' presente en el SSOT local."
     for req in REQUIRED:
         assert req in JUAN_PABLO_SYSTEM_INSTRUCTION, f"PRE-WRITE FALLA: '{req}' ausente del SSOT local."
-    print("✅ PRE-WRITE: paridad prompts.py ≡ personality.json; 0 'Crediorbe'; 'Brilla de Gases'/'nuestro sistema' presentes.")
+    print("✅ PRE-WRITE: paridad prompts.py ≡ personality.json; 0 'Crediorbe'; 'Brilla de Gases'/literal Habeas Data D-02/'AUTECO Las Motos' presentes.")
 
 
 def forensic_readback(remote_si: str, local_si: str) -> dict:
@@ -70,7 +76,7 @@ def forensic_readback(remote_si: str, local_si: str) -> dict:
     return {
         "parity_byte_exact": remote_si == local_si,
         "crediorbe_eradicated_remote": all(bad not in remote_si for bad in FORBIDDEN),
-        "brilla_and_nuestro_sistema_present_remote": all(req in remote_si for req in REQUIRED),
+        "brilla_and_habeas_literal_present_remote": all(req in remote_si for req in REQUIRED),
     }
 
 
@@ -129,12 +135,15 @@ def main() -> int:
         "assertions": assertions,
         "all_assertions_passed": all(assertions.values()),
     }
-    evidence_path = archive_evidence(report)
+    evidence_path = None if check_only else archive_evidence(report)
 
     print("\n📋 TRIPLE ASERCIÓN POST-SYNC (read-back forense):")
     for key, ok in assertions.items():
         print(f"   {'✅' if ok else '❌'} {key}")
-    print(f"🗂️  Evidencia archivada: {evidence_path}")
+    if evidence_path:
+        print(f"🗂️  Evidencia archivada: {evidence_path}")
+    else:
+        print("🗂️  CHECK-ONLY: sin escritura de evidencia local.")
 
     if not all(assertions.values()):
         print("❌ FALLA FORENSE: una o más aserciones no se cumplen en el remoto.")

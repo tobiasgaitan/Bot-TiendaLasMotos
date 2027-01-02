@@ -44,7 +44,7 @@ CANONICAL_IMAGE = (
     "https://firebasestorage.googleapis.com/v0/b/tiendalasmotos-documents/o/x.png?alt=media"
 )
 PASO1 = (
-    "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos.\n"
+    "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos.\n"
     "Ficha Tecnica: VICTORY NEW LIFE\n"
     "💰 Precio: $8.329.000\n"
     "¿Te interesa esta moto?"

@@ -33,7 +33,7 @@ MATCH: dict[str, Any] = {
 CANONICAL_RESPONSE = "\n".join(
     [
         "No manejo la NKD 150 directamente, pero tengo la VICTORY BOMBER 125 TK "
-        "que es su equivalente ideal y superior por estilo retro.",
+        "que es su equivalente por estilo retro.",
         f"Ficha Tecnica: {MATCH_NAME}",
         MATCH_PRICE,
         "¿Quieres avanzar con esta moto?",
@@ -188,7 +188,7 @@ async def test_force_pivot_reinjects_competitor_instruction_as_final_text_part()
     pivot = _pivot_text_part(parts)
     assert "[SYSTEM: COMPETITOR PIVOTE" in pivot.text
     assert "force_competitor_pivot=true" in pivot.text
-    assert "que es su equivalente ideal y superior por <[Ventaja verificada con match.summary/features]>." in pivot.text
+    assert "que es su equivalente por <[Ventaja verificada con match.summary/features]>." in pivot.text
     assert "Esta instrucción es la instrucción final vigente" in pivot.text
 
 
@@ -272,7 +272,7 @@ def test_render_verified_pivot_accepts_literal_motor_124cc_and_estilo_retro() ->
         ai_response = "\n".join(
             [
                 "No manejo la NKD 150 directamente, pero tengo la VICTORY BOMBER 125 TK "
-                f"que es su equivalente ideal y superior por {advantage}.",
+                f"que es su equivalente por {advantage}.",
                 f"Ficha Tecnica: {MATCH_NAME}",
                 MATCH_PRICE,
                 "¿Quieres avanzar con esta moto?",
@@ -298,7 +298,7 @@ def test_render_verified_pivot_rejects_paraphrase_and_unsupported_advantage() ->
         ai_response = "\n".join(
             [
                 "No manejo la NKD 150 directamente, pero tengo la VICTORY BOMBER 125 TK "
-                f"que es su equivalente ideal y superior por {advantage}.",
+                f"que es su equivalente por {advantage}.",
                 f"Ficha Tecnica: {MATCH_NAME}",
                 MATCH_PRICE,
                 "¿Quieres avanzar con esta moto?",

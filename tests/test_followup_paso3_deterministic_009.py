@@ -757,7 +757,7 @@ def test_g1_closing_constant_is_canonical():
 
 def test_g2_restore_replaces_identity_question():
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos.\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos.\n"
         "Ficha Tecnica: VICTORY NEW LIFE\n"
         "💰 Precio: $8.329.000\n"
         "¿Con quién tengo el gusto?"

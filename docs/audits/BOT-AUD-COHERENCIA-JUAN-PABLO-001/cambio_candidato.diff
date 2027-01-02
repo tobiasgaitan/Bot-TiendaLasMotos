@@ -1,0 +1,2222 @@
+diff --git a/app/services/ai_brain.py b/app/services/ai_brain.py
+index 885b8b6..3e55def 100644
+--- a/app/services/ai_brain.py
++++ b/app/services/ai_brain.py
+@@ -19,7 +19,11 @@ from app.utils.json_processor import clean_json_voorhees
+ from app.core.exceptions import HabeasDataBypassInterrupt
+ from app.services.credit_faq_taxonomy import is_abstract_credit_faq, classify_credit_turn, TurnIntent
+ from app.services.faq_service import get_faq_answer, get_location_info
+-from app.services.scoring_service import is_gas_affirmative, scoring_service
++from app.services.scoring_service import (
++    is_gas_affirmative,
++    is_gas_negative,
++    scoring_service,
++)
+ from app.services.financial_service import SIMULATION_ENTITY
+ from app.services import credit_term
+ from app.services import paso1_gate
+@@ -300,6 +304,25 @@ def _is_filled(value: Any) -> bool:
+     return value is not None and str(value).strip() != ""
+ 
+ 
++def _resolve_closure_gas(
++    prospect_data: Optional[Dict[str, Any]],
++    f_args: Optional[Dict[str, Any]] = None,
++):
++    """Resuelve gas explícito para cierre con la precedencia existente.
++
++    Los argumentos explícitos del tool call se consultan primero (respuesta
++    más reciente del turno) y el CRM después. Devuelve el valor original
++    (afirmativo o negativo) o ``None`` si no hay respuesta interpretable. No
++    infiere "No" a partir de ausencia.
++    """
++    crm = prospect_data or {}
++    args = f_args or {}
++    for value in (args.get("tiene_gas_natural"), crm.get("tiene_gas_natural")):
++        if is_gas_affirmative(value) or is_gas_negative(value):
++            return value
++    return None
++
++
+ def _format_initial_phrase(inicial: float) -> str:
+     """Copy canónico de la inicial: monto en pesos, o 'sin inicial' si es 0.
+ 
+@@ -1608,88 +1631,6 @@ La FAQ no avanza el embudo. {one_shot}
+         logger.info("🧠 Loaded system instruction from code constant (Fallback)")
+         return JUAN_PABLO_SYSTEM_INSTRUCTION
+ 
+-    def _assemble_skip_greeting_prompt(self, instruction: str, prospect_data: Optional[Dict[str, Any]] = None, texto: str = "") -> str:
+-        """
+-        Runtime Prompt Assembly helper to suppress/rewrite greeting rules when skip_greeting is True.
+-        """
+-        try:
+-            lines = instruction.splitlines()
+-            new_lines = []
+-            for line in lines:
+-                line_lower = line.lower()
+-                # If the line defines PASO 1 (Enganche) or similar, rewrite it to forbid greetings
+-                if ("paso 1" in line_lower or "paso1" in line_lower or "enganche de valor" in line_lower):
+-                    new_lines.append("- PASO 1 (Enganche de Valor): Tienes PROHIBIDO saludar, decir 'Hola', dar la bienvenida o presentarte como Juan Pablo. Inicia tu respuesta directamente presentando la motocicleta (información, Imagen y Precio).")
+-                # If the line orders greetings, welcoming, or presenting yourself, suppress or modify it
+-                elif "saludo" in line_lower or "saludar" in line_lower or "bienvenida" in line_lower or "presentarse" in line_lower or "preséntate" in line_lower:
+-                    if "eres" in line_lower and "juan pablo" in line_lower:
+-                        # Maintain identity but forbid greeting/presenting
+-                        new_lines.append(line + " (NOTA: Tienes PROHIBIDO saludar o presentarte en este mensaje, inicia directamente con la motocicleta).")
+-                    else:
+-                        # Suppress conflictive greeting rule
+-                        new_lines.append(f"# [REGLA SUPRIMIDA POR skip_greeting: {line}]")
+-                else:
+-                    new_lines.append(line)
+-            
+-            assembled = "\n".join(new_lines)
+-            # Append absolute unbreakable instruction
+-            assembled += (
+-                "\n\n⚠️ INSTRUCCIÓN INQUEBRANTABLE: skip_greeting es True. "
+-                "Tienes estrictamente PROHIBIDO saludar (ej. decir 'Hola', 'Buenos días', 'Buenas tardes'), "
+-                "dar la bienvenida o hacer presentaciones personales (ej. decir 'Soy Juan Pablo'). "
+-                "Inicia tu respuesta directamente con la presentación de la motocicleta."
+-            )
+-
+-            # --- CORRECCIÓN COLISIÓN TRANSICIÓN CATEGORÍA A MODELO ---
+-            # Evitamos inyectar la instrucción de error de referencia si el usuario menciona
+-            # explícitamente una moto del catálogo en su mensaje, previniendo falsos negativos.
+-            moto_interest = prospect_data.get("moto_interest") if prospect_data else None
+-            if not moto_interest or not str(moto_interest).strip():
+-                has_explicit_model = False
+-                if self._catalog_service and texto:
+-                    t_norm = texto.lower().strip()
+-                    # Reutilizar el pool cached pre-hidratado llamando directamente a get_all_items()
+-                    items = self._catalog_service.get_all_items()
+-                    for item in items:
+-                        ref_val = str(item.get("ref", "")).lower().strip()
+-                        name_val = str(item.get("name", "")).lower().strip()
+-                        if (ref_val and ref_val in t_norm) or (name_val and name_val in t_norm):
+-                            has_explicit_model = True
+-                            break
+-                        
+-                        # Check search_tags / searchBy
+-                        search_tags = item.get("search_tags", []) or item.get("searchBy", [])
+-                        if isinstance(search_tags, list):
+-                            for tag in search_tags:
+-                                tag_norm = str(tag).lower().strip()
+-                                if tag_norm and tag_norm in t_norm:
+-                                    if len(tag_norm) > 3: # Evitar falsos positivos con palabras de ruido ultra cortas
+-                                        has_explicit_model = True
+-                                        break
+-                            if has_explicit_model:
+-                                break
+-                
+-                if not has_explicit_model:
+-                    # Inyectar instrucción de error de referencia
+-                    assembled += (
+-                        "\n\n[SISTEMA: ERROR DE REFERENCIA. El usuario no ha indicado un interés en una moto válida "
+-                        "y no existe un 'moto_interest' registrado. Indica amablemente que no conocemos ese modelo o referencia.]"
+-                    )
+-                else:
+-                    # Búsqueda prioritaria permitida sin inyectar error
+-                    assembled += (
+-                        "\n\n[SISTEMA: BÚSQUEDA PRIORITARIA. El usuario ha mencionado explícitamente el modelo en su mensaje. "
+-                        "Tienes permitido usar 'search_catalog' para ese modelo de manera prioritaria. "
+-                        "Presenta la motocicleta con Imagen y Precio. "
+-                        "INCLUYE OBLIGATORIAMENTE la imagen en Markdown usando el formato exacto: "
+-                        "`![Nombre de la moto](URL)` donde URL es el 'Image URL' que te devuelva search_catalog.]"
+-                    )
+-            
+-            return assembled
+-        except Exception as e:
+-            logger.exception(f"❌ Error during _assemble_skip_greeting_prompt: {e}")
+-            raise e
+-    
+     def _extract_visual_blocks(self, text: str) -> List[str]:
+         """Extrae líneas con precios ($), cuotas o imágenes Markdown (v1.3.2)."""
+         extracted = []
+@@ -3113,9 +3054,6 @@ REGLAS ESTRICTAS DE USO:
+                             continue
+                         _pivot_base_lines.append(_pivot_line)
+                     base_instruction = "\n".join(_pivot_base_lines)
+-                elif skip_greeting:
+-                    base_instruction = self._assemble_skip_greeting_prompt(base_instruction, prospect_data, texto)
+-
+                 intercepcion_faq_xml = (
+                     f"\n    <intercepcion_faq>{turn_intent.value}</intercepcion_faq>"
+                     if is_faq_intercept and not force_competitor_pivot else ""
+@@ -3212,7 +3150,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
+                 if force_competitor_pivot:
+                     # `CRITICAL IDENTITY`, FAQ and CRM anchors cannot override verified pivote.
+                     pass
+-                elif prospect_data and prospect_data.get("nombre"):
++                elif not skip_greeting and prospect_data and prospect_data.get("nombre"):
+                     p_name = prospect_data.get("nombre")
+                     has_occupation = bool(str(prospect_data.get("ocupacion") or "").strip())
+                     if phase == "PHASE_3_CREDIT_PROFILING" or has_occupation:
+@@ -4339,13 +4277,12 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
+                                         break
+                             if turn_intent == TurnIntent.FAQ_ONLY and faq_check_text and self._is_abstract_credit_faq(faq_check_text):
+                                 reject_faq_msg = (
+-                                    "[MANDATO FAQ CREDITO] Pregunta abstracta de requisitos detectada.\n"
+-                                    "Responde SOLO con la informacion de credit_matrix_rules del system instruction:\n"
+-                                    "- Empleados: Requieren Cedula, email, celular.\n"
+-                                    "- Reportados: Requieren Cedula + 10% de inicial OBLIGATORIA.\n"
+-                                    "- Extranjeros: Requieren PPT/PEP + Pasaporte + Direccion fisica.\n"
+-                                    "- Brilla: Requieren Cedula + 2 ultimos recibos de gas pagados.\n"
+-                                    "PROHIBIDO calcular cuotas, ejecutar simulacion o pedir Habeas Data."
++                                    "[MANDATO FAQ CREDITO] Pregunta abstracta de requisitos "
++                                    "detectada. Usa la respuesta de la herramienta query_faq "
++                                    "(base oficial vigente); no la reemplaces por memoria ni "
++                                    "por una copia incrustada. Retoma la pregunta pendiente "
++                                    "del embudo. PROHIBIDO calcular cuotas, ejecutar "
++                                    "simulacion o pedir Habeas Data."
+                                 )
+                                 logger.info(f"🛑 [TOOL REJECTION] FAQ abstracta detectada. Rechazando calculate_credit_score.")
+                                 response_parts.append(types.Part.from_function_response(
+@@ -4354,6 +4291,37 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
+                                 ))
+                                 continue
+ 
++                            # Gate determinista de gas para cierre. Una respuesta
++                            # ausente/ambigua no puede convertirse en "No" y
++                            # ejecutar R4. Se conserva la precedencia existente
++                            # (f_args explícito > CRM explícito).
++                            closure_gas = _resolve_closure_gas(prospect_data, f_args)
++                            if (
++                                phase == "PHASE_3_CREDIT_PROFILING"
++                                and closure_gas is None
++                            ):
++                                gas_question = self._PROFILING_QUESTION_MAP[
++                                    "Gas natural (Brilla)"
++                                ]
++                                reject_gas_msg = (
++                                    "Acción denegada: falta confirmar explícitamente "
++                                    "si el prospecto tiene gas natural antes del cierre. "
++                                    "Tu única acción permitida es preguntar: "
++                                    f"{gas_question} No invoques calculate_credit_score "
++                                    "hasta tener una respuesta explícita Sí/No."
++                                )
++                                logger.info(
++                                    "🛑 [TOOL REJECTION] calculate_credit_score "
++                                    "denegado: gas natural ausente/ambiguo"
++                                )
++                                response_parts.append(
++                                    types.Part.from_function_response(
++                                        name=f_name,
++                                        response={"error": reject_gas_msg},
++                                    )
++                                )
++                                continue
++
+                             # [BOT-BUILD-COHERENCE-WAVE07-02] Crédito Ciego determinista:
+                             # intercepta la invocación ANTES de la ejecución final e inyecta
+                             # los defaults (Brilla de Gases / Empleado / SMLV / Sin experiencia /
+@@ -4407,7 +4375,16 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
+                                             or (prospect_data or {}).get("ingresos_mensuales", "")
+                                         )
+                                         plan_celular_val = f_args.get("plan_celular") or (prospect_data or {}).get("plan_celular", "No")
+-                                        tiene_gas_val = f_args.get("tiene_gas_natural", False) or (prospect_data or {}).get("tiene_gas_natural", False)
++                                        tiene_gas_val = (
++                                            closure_gas
++                                            if closure_gas is not None
++                                            else (
++                                                f_args.get("tiene_gas_natural", False)
++                                                or (prospect_data or {}).get(
++                                                    "tiene_gas_natural", False
++                                                )
++                                            )
++                                        )
+                                         mora_y_paz_val = f_args.get("mora_y_paz_salvo", "") or (prospect_data or {}).get("mora_y_paz_salvo", "")
+ 
+                                         score = await asyncio.to_thread(
+@@ -4474,8 +4451,14 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
+                                         # rama ScoringService; de lo contrario R3/R4 y el
+                                         # score pueden divergir cuando el LLM omite el dato.
+                                         tiene_gas_val = (
+-                                            f_args.get("tiene_gas_natural", False)
+-                                            or (prospect_data or {}).get("tiene_gas_natural", False)
++                                            closure_gas
++                                            if closure_gas is not None
++                                            else (
++                                                f_args.get("tiene_gas_natural", False)
++                                                or (prospect_data or {}).get(
++                                                    "tiene_gas_natural", False
++                                                )
++                                            )
+                                         )
+                                         res = self.motor_financiero.evaluate_profile(
+                                             ocupacion_y_contrato=f_args.get("ocupacion_y_contrato", ""),
+@@ -5725,4 +5708,3 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
+     # The LLM handles survey context-switching naturally via the Firestore system prompt.
+     # Leaving this function was a liability: it could be accidentally re-activated and
+     # would re-introduce the Python-bypasses-LLM antipattern we just fixed.
+-
+diff --git a/app/services/scoring_service.py b/app/services/scoring_service.py
+index 30160c0..f809041 100644
+--- a/app/services/scoring_service.py
++++ b/app/services/scoring_service.py
+@@ -434,5 +434,20 @@ def is_gas_affirmative(value: Any) -> bool:
+     return False
+ 
+ 
++def is_gas_negative(value: Any) -> bool:
++    """True only for an explicit negative gas answer (never for missing data).
++
++    ``resolve_cierre_route`` historically collapsed unknown/missing gas into
++    R4.  Callers that need an adverse-action gate must distinguish a real
++    "No" from absence/ambiguity; this helper is the negative counterpart of
++    ``is_gas_affirmative`` for that decision.
++    """
++    if value is False or value == 0:
++        return True
++    if isinstance(value, str):
++        return value.strip().lower() in {"no", "nunca"}
++    return False
++
++
+ # Global instance
+ scoring_service = ScoringService()
+diff --git a/scripts/sync_full_prompt.py b/scripts/sync_full_prompt.py
+index 71bce23..c0811c7 100644
+--- a/scripts/sync_full_prompt.py
++++ b/scripts/sync_full_prompt.py
+@@ -129,12 +129,15 @@ def main() -> int:
+         "assertions": assertions,
+         "all_assertions_passed": all(assertions.values()),
+     }
+-    evidence_path = archive_evidence(report)
++    evidence_path = None if check_only else archive_evidence(report)
+ 
+     print("\n📋 TRIPLE ASERCIÓN POST-SYNC (read-back forense):")
+     for key, ok in assertions.items():
+         print(f"   {'✅' if ok else '❌'} {key}")
+-    print(f"🗂️  Evidencia archivada: {evidence_path}")
++    if evidence_path:
++        print(f"🗂️  Evidencia archivada: {evidence_path}")
++    else:
++        print("🗂️  CHECK-ONLY: sin escritura de evidencia local.")
+ 
+     if not all(assertions.values()):
+         print("❌ FALLA FORENSE: una o más aserciones no se cumplen en el remoto.")
+diff --git a/tests/test_agentic_loop_async.py b/tests/test_agentic_loop_async.py
+index 318645c..d4d3bed 100644
+--- a/tests/test_agentic_loop_async.py
++++ b/tests/test_agentic_loop_async.py
+@@ -2026,20 +2026,6 @@ async def test_consecutive_catalog_search_suppresses_greeting():
+         assert "bienven" not in response2_lower
+ 
+ 
+-def test_assemble_skip_greeting_prompt_rewrites_paso1():
+-    cerebro = CerebroIA()
+-    from app.core.prompts import JUAN_PABLO_SYSTEM_INSTRUCTION
+-    
+-    modified = cerebro._assemble_skip_greeting_prompt(JUAN_PABLO_SYSTEM_INSTRUCTION)
+-    
+-    # Assert PASO 1 got rewritten
+-    assert "- PASO 1 (Enganche de Valor): Tienes PROHIBIDO saludar" in modified
+-    # Assert it has the unbreakable rule at the end
+-    assert "INSTRUCCIÓN INQUEBRANTABLE: skip_greeting es True" in modified
+-    # Assert other greetings rules are suppressed/annotated
+-    assert "REGLA SUPRIMIDA POR skip_greeting" in modified or "PROHIBIDO saludar" in modified
+-
+-
+ @pytest.mark.asyncio
+ async def test_category_to_specific_model_transition_no_fallback():
+     """
+@@ -2072,14 +2058,11 @@ async def test_category_to_specific_model_transition_no_fallback():
+             "history": history.copy() if history else []
+         })
+         
+-        # Para el test, vamos a simular el prompt assembly de forma interna para asertar que no
+-        # contiene la instrucción de error de referencia:
++        # El prompt autorizado (sin reescritura destructiva) no inyecta el
++        # falso "ERROR DE REFERENCIA" durante una transición categoría→modelo.
+         instruction = cerebro._get_current_instruction()
+-        assembled = cerebro._assemble_skip_greeting_prompt(instruction, prospect_data, texto)
+-        
+-        # El prompt ensamblado NO debe contener la instrucción de error de referencia:
+-        assert "ERROR DE REFERENCIA" not in assembled, "El prompt inyectó el error de referencia en la transición categoría -> modelo!"
+-        assert "BÚSQUEDA PRIORITARIA" in assembled, "El prompt debió inyectar la instrucción de búsqueda prioritaria!"
++        assert "ERROR DE REFERENCIA" not in instruction
++        assert "search_catalog" in instruction
+         
+         # Retornamos la respuesta simulada exitosa
+         return "Aquí tienes la TVS Sport 100. Cuesta $6.200.000. ![TVS Sport](http://img) Ficha Tecnica: 100cc"
+@@ -2251,7 +2234,8 @@ async def test_perimeter_short_tokens_and_greeting_bypass():
+             
+             # Check that the prompt contains skip_greeting instructions
+             assert len(calls_made) == 1
+-            assert "INSTRUCCIÓN INQUEBRANTABLE: skip_greeting es True" in calls_made[0]
++            assert "<saludo_permitido>NO</saludo_permitido>" in calls_made[0]
++            assert "DO NOT under any circumstance start your response" in calls_made[0]
+             assert prospect_data["moto_interest"] == "Victory Venom 14"
+             
+             # 3. Test Greeting Suppression remains active in transition
+@@ -2318,8 +2302,7 @@ async def test_perimeter_short_tokens_and_greeting_bypass():
+             # grounding de catálogo). El propósito del pin (perímetro + greeting
+             # bypass) se preserva íntegro en las aserciones siguientes.
+             assert len(calls_made) == 2
+-            assert "INSTRUCCIÓN INQUEBRANTABLE: skip_greeting es True" in calls_made[0]
++            assert "<saludo_permitido>NO</saludo_permitido>" in calls_made[0]
++            assert "DO NOT under any circumstance start your response" in calls_made[0]
+             assert prospect_data_transition["moto_interest"] == "Kawasaki Ninja 500"
+ 
+-
+-
+diff --git a/tests/test_fix_catalog_profile_001_v2.py b/tests/test_fix_catalog_profile_001_v2.py
+index c86ad01..14bec35 100644
+--- a/tests/test_fix_catalog_profile_001_v2.py
++++ b/tests/test_fix_catalog_profile_001_v2.py
+@@ -80,6 +80,10 @@ def _phase3_prospect() -> dict:
+         "habeas_data_accepted_source": "explicit_user_affirmative",
+         "habeas_data_accepted_sent": True,
+         "ocupacion": "Empleado",
++        # Respuesta explícita necesaria para el gate de cierre por gas; el
++        # fixture conserva el resto de la matriz deliberadamente parcial para
++        # probar el eco de instrucción de fase.
++        "tiene_gas_natural": "No",
+     }
+ 
+ 
+diff --git a/tests/test_fix_e_firestore_parity_guard.py b/tests/test_fix_e_firestore_parity_guard.py
+index 420dbc0..235a788 100644
+--- a/tests/test_fix_e_firestore_parity_guard.py
++++ b/tests/test_fix_e_firestore_parity_guard.py
+@@ -38,6 +38,18 @@ def test_firestore_personality_matches_ssot_forensic_triple_assertion():
+         # Convención del repo (scripts/normalize_imagen_url.py): key.json local
+         # como credencial de servicio para el canal forense.
+         env["GOOGLE_APPLICATION_CREDENTIALS"] = str(candidate)
++    else:
++        # tests/conftest.py siembra una ruta ficticia para aislar la suite.
++        # Si no existe, debe permitirse que google-auth use ADC real (p. ej.
++        # gcloud auth application-default login) en vez de ocultar la lectura.
++        configured = env.get("GOOGLE_APPLICATION_CREDENTIALS")
++        if configured and not pathlib.Path(configured).exists():
++            env.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
++
++    evidence_dir = ROOT / "scripts" / "evidence"
++    evidence_before = {
++        p.name for p in evidence_dir.glob("fix_e_prompt_sync_*.json")
++    }
+ 
+     proc = subprocess.run(
+         [sys.executable, str(SYNC_SCRIPT), "--check"],
+@@ -48,6 +60,13 @@ def test_firestore_personality_matches_ssot_forensic_triple_assertion():
+         env=env,
+     )
+     output = proc.stdout + proc.stderr
++    evidence_after = {
++        p.name for p in evidence_dir.glob("fix_e_prompt_sync_*.json")
++    }
++    assert evidence_after == evidence_before, (
++        "--check se anuncia como solo lectura, pero escribió evidencia local: "
++        f"{sorted(evidence_after - evidence_before)}"
++    )
+ 
+     if "PRE-READ remoto" not in output:
+         pytest.skip(f"integration-sin-credenciales: Sin credenciales/conectividad GCP para el guard continuo FIX-E: {output[-300:]}")
+diff --git a/tests/test_hybrid_router_flag_factory.py b/tests/test_hybrid_router_flag_factory.py
+index c00d927..94571f1 100644
+--- a/tests/test_hybrid_router_flag_factory.py
++++ b/tests/test_hybrid_router_flag_factory.py
+@@ -104,7 +104,12 @@ _C4_PINNED_HASHES: dict[str, str] = {
+     # `_paso1_credit_exception`, helper reutilizable de la rama ciega y capa
+     # reforzante de prompt. Sin cambios en `prompts.py`, `personality.json`,
+     # `_pipeline_egress` ni Firestore `configuracion/juan_pablo_personality`.
+-    "app/services/ai_brain.py": "ca31dd9b50dd126bed2276b938e1dcd8cf519b23bf187598aadc627f6a2b703c",
++    # [BOT-AUD-COHERENCIA-JUAN-PABLO-001] Re-pin local del cambio candidato:
++    # elimina la reescritura destructiva del prompt en warm, condiciona la
++    # regla CRITICAL IDENTITY a saludo permitido, bloquea el cierre con gas
++    # ausente/ambiguo y retira la tabla FAQ incrustada/bloque muerto de la
++    # negativa de tool. Sin tocar prompts.py, personality.json ni Firestore.
++    "app/services/ai_brain.py": "6fc9fdcd6ec5000ef92f2f749b1ecc7cb9b14c8d09edbf4572abd57377744f59",
+     "app/core/prompts.py": "46e8d92ea80df1634231c90f064772ce4214531ce43ab3cf1441640188628b20",
+     "app/core/personality.json": "fb804dd205cd0b277f38304262aa41d54acfb3fdf56ba90de8096157473c7995",
+ }
+diff --git a/tests/test_bot_aud_coherencia_juan_pablo_001.py b/tests/test_bot_aud_coherencia_juan_pablo_001.py
+new file mode 100644
+index 0000000..903b236
+--- /dev/null
++++ b/tests/test_bot_aud_coherencia_juan_pablo_001.py
+@@ -0,0 +1,289 @@
++"""Contratos de conducta de la auditoría BOT-AUD-COHERENCIA-JUAN-PABLO-001.
++
++Casos sintéticos, sin red, sin PII. Los tests sólo fijan conductas que
++sobreviven al ensamblaje real del prompt o al gate de herramientas.
++"""
++
++from types import SimpleNamespace
++from unittest.mock import MagicMock, patch
++
++import pytest
++
++from app.core.prompts import JUAN_PABLO_SYSTEM_INSTRUCTION
++from app.services.ai_brain import CerebroIA, _resolve_closure_gas
++
++
++class _FakeChat:
++    def __init__(self, sink):
++        self._sink = sink
++
++    async def send_message(self, prompt, config=None, routing_hint=None):
++        self._sink.append(prompt)
++        return SimpleNamespace(
++            candidates=[
++                SimpleNamespace(
++                    content=SimpleNamespace(
++                        parts=[
++                            SimpleNamespace(
++                                text="Respuesta sintética de prueba.",
++                                function_call=None,
++                            )
++                        ]
++                    )
++                )
++            ]
++        )
++
++
++class _FakeClient:
++    def __init__(self, sink):
++        self.aio = SimpleNamespace(
++            chats=SimpleNamespace(create=lambda model: _FakeChat(sink))
++        )
++
++
++async def _capture_prompt(
++    *, texto, prospect_data, history, skip_greeting, forced_phase
++):
++    capture = []
++    cerebro = CerebroIA()
++    cerebro._catalog_service = None
++    cerebro._get_current_instruction = lambda: JUAN_PABLO_SYSTEM_INSTRUCTION
++    cerebro.client = _FakeClient(capture)
++    cerebro._model_id = "test-model"
++    await cerebro._generate_with_retry_async(
++        texto,
++        "",
++        prospect_data,
++        history,
++        skip_greeting,
++        forced_phase=forced_phase,
++    )
++    assert capture, "El turno debe llegar a la inferencia."
++    return capture[0]
++
++
++@pytest.mark.asyncio
++async def test_warm_faq_no_recibe_reescritura_destructiva_ni_error_de_referencia():
++    prompt = await _capture_prompt(
++        texto="¿Cuáles son los requisitos de crédito?",
++        prospect_data={
++            "exists": True,
++            "nombre": "Prospecto Sintético",
++            "ciudad": "Ciudad Demo",
++            "forma_pago": "Crédito",
++        },
++        history=[
++            {"role": "user", "content": "Hola"},
++            {"role": "model", "content": "¿En qué moto te ayudo?"},
++        ],
++        skip_greeting=True,
++        forced_phase="PHASE_1_PROFILING",
++    )
++
++    assert "<saludo_permitido>NO</saludo_permitido>" in prompt
++    assert "REGLA SUPRIMIDA POR skip_greeting" not in prompt
++    assert "ERROR DE REFERENCIA" not in prompt
++    assert "CRITICAL IDENTITY RULE" not in prompt
++    # La regla autorizada de PASO 1 y la prohibición de repetir saludos no se
++    # convierten en comentarios por una heurística de texto.
++    assert (
++        "PASO 1 (Enganche de Valor): Si el cliente pregunta por una moto, usa search_catalog."
++        in prompt
++    )
++    assert (
++        "- PROHIBIDO REPETIR SALUDOS: Durante la Matriz de Perfilamiento"
++        in prompt
++    )
++
++
++def test_closure_gas_distingue_ausente_de_negativo_explicito():
++    assert _resolve_closure_gas({}, {}) is None
++    assert _resolve_closure_gas({"tiene_gas_natural": ""}, {}) is None
++    assert _resolve_closure_gas({}, {"tiene_gas_natural": "tal vez"}) is None
++    assert _resolve_closure_gas({"tiene_gas_natural": "Sí"}, {}) == "Sí"
++    assert _resolve_closure_gas({"tiene_gas_natural": "No"}, {}) == "No"
++    assert _resolve_closure_gas({}, {"tiene_gas_natural": "No"}) == "No"
++
++
++class _MockFunctionCall:
++    def __init__(self, name, args):
++        self.name = name
++        self.args = args
++
++
++class _MockPart:
++    def __init__(self, function_call=None, text=None):
++        self.function_call = function_call
++        self.text = text
++
++
++class _MockContent:
++    def __init__(self, parts):
++        self.parts = parts
++
++
++class _MockCandidate:
++    def __init__(self, content):
++        self.content = content
++
++
++class _MockResponse:
++    def __init__(self, candidates):
++        self.candidates = candidates
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    "prospect_gas, tool_gas, services",
++    [
++        (None, None, None),
++        ("", None, None),
++        ("tal vez", None, None),
++        # servicios_publicos capturó la fila legacy, pero no hay Sí/No explícito.
++        (None, None, "Gas natural a su nombre"),
++    ],
++)
++async def test_cierre_con_gas_ausente_o_ambiguo_no_llega_a_r4(
++    prospect_gas, tool_gas, services
++):
++    prospect = {
++        "exists": True,
++        "nombre": "Prospecto Sintético",
++        "ciudad": "Ciudad Demo",
++        "forma_pago": "Crédito",
++        "moto_interest": "TVS Sport 100",
++        "habeas_data_accepted": True,
++        "habeas_data_accepted_sent": True,
++    }
++    if prospect_gas is not None:
++        prospect["tiene_gas_natural"] = prospect_gas
++    if services is not None:
++        prospect["servicios_publicos"] = services
++
++    args = {
++        "ocupacion_y_contrato": "Empleado",
++        "ingresos_demostrables": "SMLV",
++        "historial_datacredito": "Sin experiencia",
++    }
++    if tool_gas is not None:
++        args["tiene_gas_natural"] = tool_gas
++
++    cerebro = CerebroIA()
++    cerebro._catalog_service = None
++    cerebro._model_id = "test-model"
++    cerebro.client = MagicMock()
++
++    first = _MockResponse(
++        [
++            _MockCandidate(
++                _MockContent(
++                    [
++                        _MockPart(
++                            function_call=_MockFunctionCall(
++                                "calculate_credit_score", args
++                            )
++                        )
++                    ]
++                )
++            )
++        ]
++    )
++    second = _MockResponse(
++        [_MockCandidate(_MockContent([_MockPart(text="Respuesta sintética.")]))]
++    )
++    sent: list = []
++
++    async def fake_call(*call_args, **call_kwargs):
++        sent.append(call_args[1] if len(call_args) > 1 else call_args[0])
++        return first if len(sent) == 1 else second
++
++    with patch.object(
++        cerebro, "_call_gemini_with_retry_async", new=fake_call
++    ), patch("app.services.ai_brain.SDK_AVAILABLE", True):
++        await cerebro._generate_with_retry_async(
++            "Continuar con el estudio",
++            "",
++            prospect,
++            [],
++            skip_greeting=True,
++            forced_phase="PHASE_3_CREDIT_PROFILING",
++        )
++
++    assert len(sent) >= 2
++    fn_responses = []
++    for part in sent[1]:
++        response = getattr(getattr(part, "function_response", None), "response", None)
++        if isinstance(response, dict):
++            fn_responses.append(response)
++    assert fn_responses, "Debe volver al modelo con el function_response del gate."
++    error_text = " ".join(str(r.get("error", "")) for r in fn_responses)
++    assert "gas natural" in error_text.lower()
++    assert "¿Cuentas con servicio de gas natural" in error_text
++    assert not prospect.get("_score_resultado"), "Un gas ambiguo no debe fijar score/cierre."
++
++
++@pytest.mark.asyncio
++async def test_faq_only_no_reenvia_tabla_de_credito_obsoleta_ni_bloque_muerto():
++    """La negativa del tool de crédito debe remitir a query_faq, no a una copia
++    incrustada que ya diverge del SSOT ni a <credit_matrix_rules> (eliminado)."""
++    texto = "¿Necesito codeudor?"
++    prospect = {
++        "exists": True,
++        "nombre": "Prospecto Sintético",
++        "ciudad": "Ciudad Demo",
++        "forma_pago": "Crédito",
++        "moto_interest": "TVS Sport 100",
++        "habeas_data_accepted": True,
++        "habeas_data_accepted_sent": True,
++        "tiene_gas_natural": "No",
++    }
++    cerebro = CerebroIA()
++    cerebro._catalog_service = None
++    cerebro._model_id = "test-model"
++    cerebro.client = MagicMock()
++    first = _MockResponse(
++        [
++            _MockCandidate(
++                _MockContent(
++                    [
++                        _MockPart(
++                            function_call=_MockFunctionCall(
++                                "calculate_credit_score", {}
++                            )
++                        )
++                    ]
++                )
++            )
++        ]
++    )
++    second = _MockResponse(
++        [_MockCandidate(_MockContent([_MockPart(text="Respuesta sintética.")]))]
++    )
++    sent: list = []
++
++    async def fake_call(*call_args, **call_kwargs):
++        sent.append(call_args[1] if len(call_args) > 1 else call_args[0])
++        return first if len(sent) == 1 else second
++
++    with patch.object(
++        cerebro, "_call_gemini_with_retry_async", new=fake_call
++    ), patch("app.services.ai_brain.SDK_AVAILABLE", True):
++        await cerebro._generate_with_retry_async(
++            texto,
++            "",
++            prospect,
++            [{"role": "user", "content": texto}],
++            skip_greeting=True,
++            forced_phase="PHASE_3_CREDIT_PROFILING",
++        )
++
++    errors = []
++    for part in sent[1]:
++        response = getattr(getattr(part, "function_response", None), "response", None)
++        if isinstance(response, dict):
++            errors.append(str(response.get("error", "")))
++    error_text = " ".join(errors)
++    assert "query_faq" in error_text
++    assert "credit_matrix_rules" not in error_text
++    assert "Requieren Cedula, email, celular" not in error_text
+diff --git a/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/contrato_conductual.json b/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/contrato_conductual.json
+new file mode 100644
+index 0000000..1e09b40
+--- /dev/null
++++ b/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/contrato_conductual.json
+@@ -0,0 +1,737 @@
++{
++  "ticket": "BOT-AUD-COHERENCIA-JUAN-PABLO-001",
++  "snapshot": {
++    "audited_at": "2026-12-29T22:18:19-05:00",
++    "base_commit": "586d4013cb36e90847d20295780f1ce60df273e9",
++    "branch": "beta",
++    "working_tree": "candidate local sin commit; no tocado Firestore ni producción",
++    "firestore_project": "tiendalasmotos",
++    "firestore_document": "configuracion/juan_pablo_personality.system_instruction",
++    "firestore_read_time_utc": "2026-12-30T03:06:37.327243+00:00",
++    "firestore_update_time_utc": "2026-12-03T05:38:21.980038+00:00",
++    "firestore_synced_at": "2026-08-20T18:30:19.577662Z",
++    "firestore_synced_by": "patch_prompt_ficha_tecnica_086",
++    "system_instruction_len": 11539,
++    "system_instruction_sha256": "dc66f8576b98871ef99821027eb709ce6de4146da65cec2ba23e767e4a2be84c",
++    "prompt_code_sha256_same": "dc66f8576b98871ef99821027eb709ce6de4146da65cec2ba23e767e4a2be84c",
++    "prompt_json_sha256_same": "dc66f8576b98871ef99821027eb709ce6de4146da65cec2ba23e767e4a2be84c",
++    "active_agentic_model_read": "gemini-2.5-flash",
++    "qwen_enabled_read": false,
++    "hybrid_routing_enabled_read": false,
++    "deployed_beta_revision_read": "bot-tiendalasmotos-beta-00590-rmd",
++    "deployed_beta_image_digest": "sha256:f217368cd8d172a539bf478006bb03911891111474415490cce4825668c3245e",
++    "deployed_beta_revision_created_utc": "2026-12-30T00:38:48.567797Z",
++    "deployed_beta_source_commit": "NO VERIFICADO: Cloud Run/Build no anota SHA de commit; la descarga del source archive respondió 403",
++    "source_line_refs": "Los archivo:línea de este contrato son del commit base 586d401 salvo indicación 'candidato'."
++  },
++  "status_vocabulary": {
++    "vigente": "Afirmación aplicable y sin contradicción material demostrada.",
++    "conflicto": "Dos capas vigentes exigen resultados observables incompatibles.",
++    "ambigua": "Admite dos interpretaciones con conducta observable distinta; falta una autoridad que elija.",
++    "duplicado_divergente": "Dos copias pretenden ser el mismo texto/criterio y no son idénticas ni equivalentes.",
++    "huerfana": "La regla apunta a una autoridad, bloque o consumidor que ya no existe.",
++    "obsoleta_por_fuente": "Una fuente posterior y de mayor autoridad sustituyó o derogó la regla.",
++    "no_aplicable_por_herramientas": "La instrucción no puede cumplirse con el esquema de herramientas declarado; otra capa la suple o queda sin garantía."
++  },
++  "authorities": [
++    {
++      "id": "A1",
++      "name": "Prompt vivo de Firestore",
++      "location": "configuracion/juan_pablo_personality.system_instruction",
++      "owner": "NO DOCUMENTADO en el repo; campo synced_by=patch_prompt_ficha_tecnica_086",
++      "date": "synced_at 2026-08-20T18:30:19Z; update_time 2026-12-03T05:38:21Z",
++      "role": "Entrada de política y voz; docs/BUSINESS_RULES.md lo llama SSOT de Ejecución, pero no es la especificación completa ni el prompt efectivo.",
++      "limit": "sin aprobación legal/marca/crédito adjunta; no se infiere vigencia normativa por estar en Firestore"
++    },
++    {
++      "id": "A2",
++      "name": "Copias repo del prompt",
++      "location": "app/core/prompts.py; app/core/personality.json",
++      "owner": "NO DOCUMENTADO",
++      "date": "commit base 586d401 (2026-12-29)",
++      "role": "fallback y fuente revisable; hash idéntico al documento vivo A1",
++      "limit": "la paridad byte no prueba conducta"
++    },
++    {
++      "id": "A3",
++      "name": "Código y datos de runtime",
++      "location": "app/services/ai_brain.py, scoring_service.py, egress_guard_service.py, app/routers/whatsapp.py, app/services/faq_service.py",
++      "owner": "NO DOCUMENTADO por regla; últimos commits firmados por el flujo del repo",
++      "date": "commit base 586d401; reglas de cierre en commit 953cca8 (2026-08-06)",
++      "role": "ejecuta, sustituye, trunca o permite lo que el prompt no puede garantizar",
++      "limit": "es enforcement actual, no una aprobación de política"
++    },
++    {
++      "id": "A4",
++      "name": "Fuentes de producto/marca",
++      "location": "README.md:1; docs/BUSINESS_RULES.md:1; .planning/PROJECT.md:1; app/core/prompts.py:26; app/services/paso1_presentation.py:41-43",
++      "owner": "NO DOCUMENTADO",
++      "date": "no existe fecha de aprobación de marca; commit fe6db8e (2026-02-26) dice 'total rebrand to Auteco Las Motos'; captions Tienda son posteriores",
++      "role": "evidencia de dos denominaciones vigentes; no decide cuál es la marca autorizada"
++    },
++    {
++      "id": "A5",
++      "name": "Fuente legal/Habeas Data",
++      "location": "ningún documento legal aprobado en el repo; sólo dos literales en app/core/prompts.py:57 y app/services/ai_brain.py:59-63",
++      "owner": "NO DOCUMENTADO (responsable legal no nombrado)",
++      "date": "literal A sincronizado 2026-08-20; literal B introducido por commit 6cd04d7 (2026-12-10)",
++      "role": "define autorización de tratamiento de datos; la decisión de texto no puede tomarla ingeniería",
++      "limit": "no se usa antigüedad como derogación; no hay acto de revocatoria"
++    },
++    {
++      "id": "A6",
++      "name": "Reglas de crédito",
++      "location": "app/core/prompts.py:76-84; app/services/scoring_service.py:394-417",
++      "owner": "NO DOCUMENTADO; el comentario de código dice 'Banda canónica (aprobada v1.0)' sin firmante",
++      "date": "commit 953cca8 (2026-08-06)",
++      "role": "bandas 750/500/499 y gate gas; no incluye regla para gas ausente/ambiguo",
++      "limit": "las pruebas actuales fijan None→R4, pero no hay fuente de negocio que autorice esa decisión adversa"
++    },
++    {
++      "id": "A7",
++      "name": "Catálogo y esquema de herramientas",
++      "location": "catalog_service/Firestore searchBy; FunctionDeclaration de calculate_credit_score en ai_brain.py",
++      "owner": "operador de catálogo; NO DOCUMENTADO nominalmente",
++      "date": "lectura de runtime en este snapshot",
++      "role": "precio, imagen, equivalencias y parámetros que el modelo puede enviar",
++      "limit": "la declaración vigente no incluye inicial ni vivienda; no se inventó su contenido"
++    },
++    {
++      "id": "A8",
++      "name": "Máquina de estados y pruebas",
++      "location": "_determine_funnel_phase, _evaluate_profiling_matrix, _build_profiling_checklist y suite tests/",
++      "owner": "NO DOCUMENTADO",
++      "date": "commit base 586d401",
++      "role": "fase, preguntas pendientes y transiciones; también fija expectativas que pueden estar desalineadas de la política",
++      "limit": "un test que fija None→R4 no convierte esa conducta en política aprobada"
++    },
++    {
++      "id": "A9",
++      "name": "Gobernanza documental",
++      "location": "docs/BUSINESS_RULES.md:5-11; docs/DOCUMENTO_MAESTRO.md:224-234",
++      "owner": "NO DOCUMENTADO",
++      "date": "2026-07-27 (BUSINESS_RULES); documento maestro actualizado hasta v10.78.44",
++      "role": "declara que el prompt/catálogo son SSOT de Ejecución y que el documento humano no ejecuta",
++      "limit": "no resuelve las decisiones de marca, legal ni crédito pendientes"
++    }
++  ],
++  "precedence_model": {
++    "observed": [
++      "El gate duro de runtime (validadores/estado/egress) manda sobre la prosa del prompt: puede rechazar, reemplazar o truncar la salida del modelo.",
++      "Dentro del prompt efectivo, las instrucciones dinámicas de mayor recencia (envelope, cierre, freno FAQ, pivot) pueden contradecir el bloque base; el modelo no tiene un parser de precedencia, así que la contradicción es real.",
++      "La función de reescritura de skip_greeting, borrada en el candidato, se aplicaba antes del envelope y del mandato final; por eso creó instrucciones contradictorias simultáneas.",
++      "Firestore y las copias repo son byte-idénticos hoy, pero la paridad no demuestra cumplimiento conductual."
++    ],
++    "proposed_target": [
++      "1. Decisión de dueño con fecha (legal, marca, crédito/producto) cuando exista; hoy faltan dueños y aprobaciones.",
++      "2. Gate determinista, esquema o dato canónico que implemente esa decisión; debe negar o preguntar, no adivinar.",
++      "3. Resultado de herramienta/dato de sesión canónico (catálogo, CRM, máquina de estados).",
++      "4. Envelope de sesión/fase.",
++      "5. Prompt de voz/estilo; nunca la única garantía de un dato duro o obligación legal.",
++      "6. Texto libre del modelo."
++    ],
++    "rule": "Si dos fuentes vigentes exigen conductas distintas, se registra la decisión con opciones y dueño; no se elige por antigüedad ni por comodidad de implementación."
++  },
++  "claims": [
++    {
++      "id": "SYS-01",
++      "text": "«Eres Juan Pablo, Asesor Comercial de Auteco Las Motos».",
++      "condition": "Toda presentación de identidad.",
++      "obligation": "Usar la denominación autorizada del asesor/negocio.",
++      "exception": "Ninguna documentada.",
++      "scope": "Identidad visible y prompt efectivo.",
++      "authority_ids": ["A1", "A4"],
++      "layers": ["prompt_base", "mandato_warmth", "paso1_presentation", "PASO1_GATE_MANDATE"],
++      "enforcement": "Sólo texto de prompt; los captions deterministas construyen 'Tienda Las Motos'.",
++      "evidence": ["app/core/prompts.py:26", "app/services/ai_brain.py:3182", "app/services/ai_brain.py:49", "app/services/paso1_presentation.py:41-43", "docs/BUSINESS_RULES.md:1", ".planning/PROJECT.md:1"],
++      "status": "conflicto",
++      "candidate_status": "pendiente_decisión_marca",
++      "precedence": "Decisión de producto/marca; no hay fuente que la resuelva."
++    },
++    {
++      "id": "SYS-02",
++      "text": "Cara al cliente amable, empática, modo espejo; saludo/presentación en la primera interacción.",
++      "condition": "Primera interacción o primer turno tras reset; en curso entra directo al grano.",
++      "obligation": "Voz cálida y presentación formal cuando corresponde.",
++      "exception": "skip_greeting=True en contacto cálido y pivot de competencia verificado.",
++      "scope": "Tono y primer contacto.",
++      "authority_ids": ["A1", "A2"],
++      "layers": ["prompt_base", "envelope_saludo", "directiva_final", "router_skip_greeting"],
++      "enforcement": "skip_greeting se decide por historia/timestamp; el envelope lo expone; el candidato elimina la reescritura destructiva.",
++      "evidence": ["app/core/prompts.py:26-27", "app/routers/whatsapp.py:132-214", "app/services/ai_brain.py:3050-3150 candidato", "tests/test_saludo_027.py"],
++      "status": "vigente",
++      "candidate_status": "restaurado_sin_reescritura",
++      "precedence": "Historia/reset > envelope de sesión > prompt."
++    },
++    {
++      "id": "SYS-03",
++      "text": "Cero iniciativa: prohibido suponer, estimar o inventar información financiera, precios o especificaciones.",
++      "condition": "Siempre.",
++      "obligation": "Usar dato/herramienta; reconocer incertidumbre.",
++      "exception": "Ninguna.",
++      "scope": "Contenido factual.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "search_catalog", "validadores PCC", "egress URL-Lock"],
++      "enforcement": "Herramientas de catálogo, validadores de salida y URL-Lock; no es garantía total de la prosa.",
++      "evidence": ["app/core/prompts.py:28", "app/services/egress_guard_service.py:252-300", "tests/test_pcc_ficha_tecnica.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Dato de herramienta/validador > prosa."
++    },
++    {
++      "id": "SYS-04",
++      "text": "Asociar moto de interés a moto_interest y permiso legal a habeas_data_accepted.",
++      "condition": "Extracción/persistencia.",
++      "obligation": "Mantener la nomenclatura técnica canónica.",
++      "exception": "Ninguna.",
++      "scope": "Contrato interno de datos.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "EXTRACTION_SCHEMA", "memory_service"],
++      "enforcement": "El schema estructurado y el backend ya fijan los nombres; el prompt es redundante.",
++      "evidence": ["app/core/prompts.py:29", "app/services/ai_brain.py:133-247", "app/services/ai_brain.py:120-131"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Schema/dato > prompt."
++    },
++    {
++      "id": "LEN-01",
++      "text": "Toda respuesta debe caber en 4 líneas y 350 caracteres; nunca ofrecer 'Leer más'.",
++      "condition": "Cualquier respuesta al cliente.",
++      "obligation": "Límite absoluto según el prompt.",
++      "exception": "El prompt dice 'bajo ningún escenario'; el código sí exceptúa anchors.",
++      "scope": "Egreso WhatsApp.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "egress_guard.enforce_length", "price-lock"],
++      "enforcement": "enforce_length trunca por líneas y caracteres preservando la última pregunta; PROTECTED_ANCHORS exenta antes del límite.",
++      "evidence": ["app/core/prompts.py:33", "app/services/egress_guard_service.py:55-65", "app/services/egress_guard_service.py:344-404", "tests/test_egress_guard_service.py:202-224"],
++      "status": "conflicto",
++      "candidate_status": "pendiente_decisión_legal_producto",
++      "precedence": "Decisión legal/producto; hoy la norma escrita absoluta y la implementación exentiva discrepan."
++    },
++    {
++      "id": "LEN-02",
++      "text": "Los scripts deterministas de cuota/Habeas pueden superar 350 caracteres y quedar exentos.",
++      "condition": "Texto contiene el anchor '*Nota: Este es un valor aproximado.*'.",
++      "obligation": "No truncar el script legal/financiero generado por código.",
++      "exception": "Cualquier texto que contenga ese anchor, no sólo el builder determinista.",
++      "scope": "PASO 3 + PASO 4 y cualquier salida que copie el anchor.",
++      "authority_ids": ["A3"],
++      "layers": ["egress_guard.enforce_length", "_build_blind_credit_copy", "PASO4"],
++      "enforcement": "Substring match; el script combinado medido mide 484 chars y retorna intacto.",
++      "evidence": ["app/services/egress_guard_service.py:58-65", "app/services/egress_guard_service.py:358-362", "app/services/ai_brain.py:318-336", "tests/test_egress_guard_service.py:212-224"],
++      "status": "duplicado_divergente",
++      "candidate_status": "pendiente_alcance_y_estrechamiento",
++      "precedence": "La exención de código prevalece en ejecución; no está aprobada en la norma del prompt."
++    },
++    {
++      "id": "P1-01",
++      "text": "En PASO 1, usar search_catalog y entregar información, imagen y precio, terminando con una pregunta.",
++      "condition": "Primer contacto o consulta de moto; estado de saludo evaluado en <saludo_permitido>.",
++      "obligation": "Buscar antes de recomendar y cerrar con una pregunta.",
++      "exception": "Excepción de crédito del PASO 2 tras presentar la moto.",
++      "scope": "Flujo comercial de entrada.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "skip_greeting_rewriter (base)", "CRITICAL IDENTITY (base)", "tool search_catalog"],
++      "enforcement": "Base: el rewriter sustituyó toda línea PASO 1 y la regla de foco; candidato elimina ese rewriter.",
++      "evidence": ["app/core/prompts.py:53-54", "app/services/ai_brain.py:1611-1691 base", "app/services/ai_brain.py:3182-3221 base", "tests/test_bot_aud_coherencia_juan_pablo_001.py::test_warm_faq_no_recibe..."],
++      "status": "conflicto",
++      "candidate_status": "corregido_local",
++      "precedence": "En base la reescritura de mayor recencia ganaba; el candidato deja una sola fuente y un envelope."
++    },
++    {
++      "id": "P1-02",
++      "text": "No listar variaciones o modelos alternativos en el mismo mensaje de PASO 1.",
++      "condition": "Respuesta de enganche de valor.",
++      "obligation": "Un solo modelo.",
++      "exception": "Pivote de competencia verificado.",
++      "scope": "Catálogo/mensaje de recomendación.",
++      "authority_ids": ["A1"],
++      "layers": ["prompt_base.REGLA_DE_ENGANCHE_UNICO", "prompt de resultado de search_catalog"],
++      "enforcement": "En base la regla desapareció en skip_greeting=True porque la línea contiene 'PASO 1'; candidato ya no la reescribe.",
++      "evidence": ["app/core/prompts.py:34", "app/services/ai_brain.py:1611-1691 base", "tests/test_bot_aud_coherencia_juan_pablo_001.py::test_warm_faq_no_recibe..."],
++      "status": "conflicto",
++      "candidate_status": "corregido_local",
++      "precedence": "Base: reemplazo heurístico de línea; candidato: regla base intacta."
++    },
++    {
++      "id": "P1-03",
++      "text": "Si el primer contacto menciona financiar/crédito/cuotas, después de presentar la moto ejecutar PASO 2.",
++      "condition": "Primer contacto con interés crediticio y moto canónica.",
++      "obligation": "PASO 1 + PASO 2/3/4 en la misma sesión, sin saltar la presentación.",
++      "exception": "Requiere gate habilitado y datos de catálogo válidos.",
++      "scope": "Excepción de crédito de primer contacto.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "_determine_funnel_phase", "_build_paso1_credit_exception_followup", "router_payload_order"],
++      "enforcement": "Determinístico en la rama de excepción; si faltan datos no inventa y cae al flujo normal.",
++      "evidence": ["app/core/prompts.py:54", "app/services/ai_brain.py:1846-1869", "app/services/ai_brain.py:5481-5609 base", "tests/test_firstmsg_credit_exception_103.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Gate de catálogo/flag y autoridad de datos > prompt."
++    },
++    {
++      "id": "P1-04",
++      "text": "Imagen y precio obligatorios en la primera recomendación; imagen en Markdown.",
++      "condition": "Respuesta que recomienda moto.",
++      "obligation": "Precio con $ e imagen canónica.",
++      "exception": "Rutas de cierre posteriores a matriz; referencia desconocida no recomienda.",
++      "scope": "Visual-Lock.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "AgenticOrchestrator", "egress Visual-Lock/URL-Lock"],
++      "enforcement": "Validadores y reparación de egreso; la prueba de catálogo cubre precio/imagen.",
++      "evidence": ["app/core/prompts.py:38", "app/services/egress_guard_service.py:252-300", "app/routers/whatsapp.py:2781-2894", "tests/test_pcc_ficha_tecnica.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Gate/validador > prosa."
++    },
++    {
++      "id": "P1-05",
++      "text": "La primera línea de una ficha debe empezar con 'Ficha Tecnica: <Nombre_Moto>'.",
++      "condition": "Presentación de ficha.",
++      "obligation": "Prefijo literal.",
++      "exception": "Pivote de competencia usa su formato propio.",
++      "scope": "Formato de recomendación.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "PCC validator", "egress price-lock"],
++      "enforcement": "Validador y reparación determinista; tests de caption canónico.",
++      "evidence": ["app/core/prompts.py:38", "app/services/agentic_loop_service.py", "tests/test_pcc_ficha_tecnica.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Formato/gate > prompt."
++    },
++    {
++      "id": "CRED-01",
++      "text": "La simulación ciega usa Brilla de Gases, Empleado, SMLV, Sin experiencia, plan Sí, reportes No y 10% de inicial.",
++      "condition": "PASO 2 o primera simulación antes de Habeas.",
++      "obligation": "Backend completa defaults faltantes sin inventar.",
++      "exception": "Valores explícitos del CRM/arg pueden prevalecer; inicial inválida no cotiza.",
++      "scope": "Cálculo de cuota.",
++      "authority_ids": ["A1", "A3", "A6"],
++      "layers": ["prompt_base", "BLIND_CREDIT_DEFAULTS", "_apply_blind_credit_defaults", "resolve_initial_amount"],
++      "enforcement": "Defaults deterministas; precio real y cuota>0 requeridos para emitir.",
++      "evidence": ["app/core/prompts.py:40", "app/core/prompts.py:55", "app/services/ai_brain.py:275-295", "app/services/ai_brain.py:405-435", "tests/test_firstmsg_credit_exception_103.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Dato explícito > default; precio/cuota real > emisión."
++    },
++    {
++      "id": "CRED-02",
++      "text": "PASO 2 exige enviar 'inicial=\"10%\"' a calculate_credit_score.",
++      "condition": "Invocación ciega del PASO 2.",
++      "obligation": "Pasar el parámetro inicial al tool.",
++      "exception": "El backend debe aplicar el default si se omite.",
++      "scope": "Contrato de herramienta.",
++      "authority_ids": ["A1", "A7"],
++      "layers": ["prompt_base", "FunctionDeclaration", "_apply_blind_credit_defaults"],
++      "enforcement": "La declaración vigente no tiene propiedad inicial; el backend inyecta el default y el cálculo puede completarse. La instrucción literal no es ejecutable por el modelo.",
++      "evidence": ["app/core/prompts.py:55", "app/services/ai_brain.py:2471-2533 base", "app/services/ai_brain.py:405-435"],
++      "status": "no_aplicable_por_herramientas",
++      "candidate_status": "mitigado_por_default; decisión de esquema pendiente",
++      "precedence": "Schema de herramienta > texto de prompt."
++    },
++    {
++      "id": "CRED-03",
++      "text": "El score numérico es lectura interna y nunca se comunica; sólo la herramienta entrega score/entidad/link.",
++      "condition": "Después del cierre de matriz o simulación.",
++      "obligation": "No inventar ni mostrar el número de score.",
++      "exception": "El JSON interno de la herramienta sí contiene el score.",
++      "scope": "Salida al cliente.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base.REGLA_DE_CIERRE_DE_FASE", "JudgeService", "egress"],
++      "enforcement": "Instrucción de prompt y auditoría del Juez; no hay sustitución determinista del texto de cierre en egress.",
++      "evidence": ["app/core/prompts.py:82-84", "app/services/judge_service.py", "tests/test_cierre_rutas_010.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Juez/prompt; falta gate determinista de copy final."
++    },
++    {
++      "id": "PROF-01",
++      "text": "Matriz estricta de 8 datos en orden: ocupación, contrato, ingresos, Datacrédito, gastos, gas, vivienda, plan celular; una pregunta a la vez.",
++      "condition": "PHASE_3_CREDIT_PROFILING.",
++      "obligation": "Preguntar sólo el siguiente pendiente y no repetir capturados.",
++      "exception": "FAQ puede pausar y retomar la pregunta pendiente; cambio de plazo puede interceptar.",
++      "scope": "Perfilamiento.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "_evaluate_profiling_matrix", "_build_profiling_checklist", "_get_pending_funnel_question"],
++      "enforcement": "Lista determinista y checklist inyectada; la coincidencia de campos es parcial (gas/plan usan servicios_publicos).",
++      "evidence": ["app/core/prompts.py:62-75", "app/services/ai_brain.py:1167-1176", "app/services/ai_brain.py:1203-1244", "app/services/ai_brain.py:1330-1365", "tests/test_fix_d_dynamic_pending_question.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "CRM/máquina de estados > prompt."
++    },
++    {
++      "id": "PROF-02",
++      "text": "No repetir saludos ni el nombre del cliente durante la matriz de perfilamiento.",
++      "condition": "MATRIZ activa / fase 3.",
++      "obligation": "Entrar directo a la pregunta.",
++      "exception": "Ninguna; el saludo pertenece al inicio.",
++      "scope": "Voz y secuencia.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base.PROHIBIDO_REPETIR_SALUDOS", "skip_greeting_rewriter (base)", "CRITICAL IDENTITY (base)"],
++      "enforcement": "Base: el rewriter convirtió la regla en comentario; candidato la preserva y condiciona CRITICAL IDENTITY a not skip_greeting.",
++      "evidence": ["app/core/prompts.py:66", "app/services/ai_brain.py:1624-1630 base", "app/services/ai_brain.py:3150-3221 candidato", "tests/test_bot_aud_coherencia_juan_pablo_001.py"],
++      "status": "conflicto",
++      "candidate_status": "corregido_local",
++      "precedence": "Regla de matriz + envelope > directiva de identidad."
++    },
++    {
++      "id": "PROF-03",
++      "text": "Una vez recolectados los 8 datos, invocar calculate_credit_score; no simular el puntaje por cuenta propia.",
++      "condition": "Matriz completa en PHASE_3.",
++      "obligation": "El cierre debe ocurrir sólo con la matriz completa.",
++      "exception": "PASO 2 ciego puede simular antes de Habeas; excepción de primer contacto.",
++      "scope": "Cierre de crédito.",
++      "authority_ids": ["A1", "A3", "A8"],
++      "layers": ["prompt_base", "prompt de cierre", "tool gate PHASE_1", "freno FAQ MIXED"],
++      "enforcement": "Base sólo rechaza el tool en PHASE_1 y en FAQ_ONLY; en PHASE_3 no exige los 8 datos. _apply_blind_credit_defaults corre también antes del cierre consentido. Candidato añade gate sólo para gas.",
++      "evidence": ["app/core/prompts.py:76", "app/services/ai_brain.py:4295 base", "app/services/ai_brain.py:4362 base", "app/services/ai_brain.py:1386-1388 base", "app/services/ai_brain.py:3053-3071"],
++      "status": "conflicto",
++      "candidate_status": "parcial_solo_gas",
++      "precedence": "Falta gate duro; no se puede delegar una condición de negocio a la prosa."
++    },
++    {
++      "id": "PROF-04",
++      "text": "FAQ abstracta durante perfilamiento: query_faq en ≤2 líneas y retomar textualmente la última pregunta pendiente.",
++      "condition": "Pregunta general de crédito en matriz.",
++      "obligation": "Responder la FAQ sin abandonar el embudo.",
++      "exception": "COMPLETO usa mandato de cierre en vez de repetir una pregunta vacía.",
++      "scope": "Interrupción FAQ.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "_compose_faq_brake_block", "function_response query_faq", "post-anchor C"],
++      "enforcement": "Bloque de máxima recencia + función determinista + anclaje post-generación.",
++      "evidence": ["app/core/prompts.py:63", "app/services/ai_brain.py:1367-1411", "app/services/ai_brain.py:4900-4937 base", "app/services/ai_brain.py:3822 base", "tests/test_faq_anchor_layers.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Dato de query_faq + pendiente determinista > paráfrasis del modelo."
++    },
++    {
++      "id": "PROF-05",
++      "text": "La negativa de calculate_credit_score en FAQ_ONLY reenvía una tabla de requisitos incrustada en ai_brain.",
++      "condition": "El modelo invoca el tool de crédito en turno FAQ_ONLY.",
++      "obligation": "Responder con la base oficial de requisitos.",
++      "exception": "Ninguna.",
++      "scope": "Function response de rechazo.",
++      "authority_ids": ["A3"],
++      "layers": ["ai_brain.reject_faq_msg"],
++      "enforcement": "Base: lista fija que omite '150% si sólo cédula' respecto de faq_service. Candidato: remite a query_faq en vez de duplicar.",
++      "evidence": ["app/services/ai_brain.py:4342-4348 base", "app/services/faq_service.py:20-26", "app/services/faq_service.py:2-11"],
++      "status": "obsoleta_por_fuente",
++      "candidate_status": "corregido_local",
++      "precedence": "faq_service es la fuente; la copia de ai_brain quedó obsoleta y divergente."
++    },
++    {
++      "id": "FAQ-02",
++      "text": "La negativa de FAQ_ONLY ordena usar '<credit_matrix_rules> del system instruction'.",
++      "condition": "Mismo rechazo del tool de crédito en FAQ_ONLY.",
++      "obligation": "Responder con la base de conocimiento.",
++      "exception": "Ninguna.",
++      "scope": "Prompt/function response de rechazo.",
++      "authority_ids": ["A3"],
++      "layers": ["ai_brain.reject_faq_msg", "prompt_base"],
++      "enforcement": "Base: el bloque citado ya no existe en el prompt; comentario de ai_brain lo llama 'referencia muerta'.",
++      "evidence": ["app/services/ai_brain.py:1403 base", "app/services/ai_brain.py:4343 base", "app/services/faq_service.py:1-11"],
++      "status": "huerfana",
++      "candidate_status": "corregido_local",
++      "precedence": "Fuente migrada a faq_service; referencia al bloque eliminado."
++    },
++    {
++      "id": "CLOSE-01",
++      "text": "Bandas de cierre: R1 score ≥750; R2 500–749; R3 ≤499 con gas afirmativo; R4 ≤499 con gas negativo.",
++      "condition": "Matriz completa, score devuelto por el motor.",
++      "obligation": "Aplicar la banda y el gate de gas antes de elegir copy.",
++      "exception": "Ninguna documentada; la primera simulación ciega se rige por PASO 2.",
++      "scope": "Cierre de crédito.",
++      "authority_ids": ["A1", "A3", "A6"],
++      "layers": ["prompt_base", "resolve_cierre_route", "ai_brain copy selection", "Judge C6"],
++      "enforcement": "Resolvedor determinista post-JSON coincide con las bandas para gas explícito.",
++      "evidence": ["app/core/prompts.py:76-80", "app/services/scoring_service.py:394-417", "app/services/ai_brain.py:4579-4604 base", "tests/test_cierre_rutas_010.py:82-113"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Motor/puntaje y gas explícito > copy del modelo."
++    },
++    {
++      "id": "CLOSE-02",
++      "text": "Gas ausente o ambiguo se trata como 'No' y puede conducir a R4.",
++      "condition": "score <500 y none/''/texto no reconocido en tiene_gas_natural.",
++      "obligation": "Según el prompt, R4 sólo procede para gas negativo ('No').",
++      "exception": "No hay regla para ausente/ambiguo.",
++      "scope": "Decisión adversa de crédito.",
++      "authority_ids": ["A1", "A3", "A6"],
++      "layers": ["is_gas_affirmative", "resolve_cierre_route", "ai_brain matrix fallback"],
++      "enforcement": "Base: is_gas_affirmative(None)=False → R4; el gate PHASE_3 sólo bloquea PHASE_1. Candidato: gate de gas en PHASE_3 y resolución explícita antes de cerrar.",
++      "evidence": ["app/services/scoring_service.py:394-435 base", "tests/test_cierre_rutas_010.py:104-106", "app/services/ai_brain.py:1230-1234", "app/services/ai_brain.py:4295 base", "tests/test_bot_aud_coherencia_juan_pablo_001.py::test_cierre_con_gas_ausente_o_ambiguo_no_llega_a_r4"],
++      "status": "conflicto",
++      "candidate_status": "corregido_local_para_cierre",
++      "precedence": "Dato explícito Sí/No; ausente debe preguntarse, no convertirse en No."
++    },
++    {
++      "id": "CLOSE-03",
++      "text": "COPY VERBATIM OBLIGATORIO: ejecutar exactamente el copy R1/R2/R3/R4 sin texto antes ni después; tiene prioridad absoluta.",
++      "condition": "Cierre de fase con JSON de score disponible.",
++      "obligation": "No agregar prefijos, entusiasmo, pregunta ni decoración.",
++      "exception": "Contradicho por la regla de terminar siempre con una pregunta y por copies no definidos literalmente.",
++      "scope": "Salida de cierre.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "ai_brain copy selection", "ONE-SHOT rule", "egress"],
++      "enforcement": "No hay gate de igualdad del copy final; sólo el texto de prompt y el Juez.",
++      "evidence": ["app/core/prompts.py:76-84", "app/services/ai_brain.py:4577-4604 base", "app/services/ai_brain.py:3195 base"],
++      "status": "conflicto",
++      "candidate_status": "pendiente_aprobación_copy",
++      "precedence": "Decisión producto/legal; hoy dos instrucciones vigentes se contradicen."
++    },
++    {
++      "id": "CLOSE-04",
++      "text": "Toda respuesta debe cerrar con una sola pregunta; el prompt final lo refuerza como ONE-SHOT RULE.",
++      "condition": "Cualquier respuesta del embudo.",
++      "obligation": "Terminar con una pregunta única.",
++      "exception": "R2/R4 no tienen pregunta; el cierre R1/R3 no define copy verbatim completo.",
++      "scope": "Forma de toda respuesta.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base.OBJETIVO_PRINCIPAL", "prompt_base.REGLA_DE_ORO", "ai_brain ONE-SHOT dinámico"],
++      "enforcement": "Prompt y refuerzo final; ninguna rama de cierre determinista agrega pregunta (R4 termina en punto).",
++      "evidence": ["app/core/prompts.py:52", "app/core/prompts.py:65", "app/core/prompts.py:83", "app/services/ai_brain.py:3195 base", "app/services/ai_brain.py:4589-4600 base"],
++      "status": "conflicto",
++      "candidate_status": "pendiente_aprobación_copy",
++      "precedence": "La recencia de ONE-SHOT puede ganar al COPY VERBATIM si no hay gate; decidir cuál manda."
++    },
++    {
++      "id": "CLOSE-05",
++      "text": "La ruta R1/R2/R3/R4 debe ejecutarse exactamente, pero el prompt no contiene el literal exacto de las cuatro rutas.",
++      "condition": "Selección de copy de cierre.",
++      "obligation": "El modelo debe reproducir un texto que sólo está descrito, no fijado.",
++      "exception": "R2 y R4 sí tienen literales en código; R1 y R3 describen acciones.",
++      "scope": "Contrato de copy de cierre.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "ai_brain copy selection"],
++      "enforcement": "No hay fuente de copy aprobada por ruta; la frase 'verbatim' no es verificable para R1/R3.",
++      "evidence": ["app/core/prompts.py:77-84", "app/services/ai_brain.py:4579-4604 base"],
++      "status": "ambigua",
++      "candidate_status": "pendiente_aprobación_copy",
++      "precedence": "Falta aprobación de producto/legal antes de fijar plantillas deterministas."
++    },
++    {
++      "id": "COMP-01",
++      "text": "Referencia no encontrada: no recomendar al azar; decir que no se conoce, preguntar estilo entre Automática, Deportiva, Motocarro, Semiautomática o Scooter y detenerse.",
++      "condition": "search_catalog sin coincidencia exacta ni equivalente parametrizado.",
++      "obligation": "No mostrar imagen ni precio de alternativas hasta confirmar estilo.",
++      "exception": "Pivote de competencia con searchBy verificado.",
++      "scope": "Manejo de referencia desconocida.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "UNKNOWN_REFERENCE const", "egress fail-closed"],
++      "enforcement": "Constante y rama de egreso; test específico.",
++      "evidence": ["app/core/prompts.py:45-48", "app/routers/whatsapp.py:113-118", "tests/test_c5223_unknown_reference.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Constante/dato > prompt."
++    },
++    {
++      "id": "COMP-02",
++      "text": "El pivote de competencia debe decir 'equivalente ideal y superior por [Ventaja]', pero la instrucción dinámica prohíbe inventar 'superior'/'ideal'/'equivalente'.",
++      "condition": "Consulta de marca de competencia con match searchBy verificado.",
++      "obligation": "Pivote veraz, ventaja respaldada por summary/features.",
++      "exception": "Si no se verifica, UNKNOWN_REFERENCE.",
++      "scope": "Venta por equivalencia.",
++      "authority_ids": ["A1", "A3", "A4"],
++      "layers": ["prompt_base", "competitor_pivot_instruction", "_render_verified_competitor_pivot"],
++      "enforcement": "El render exige la frase canónica y verifica la ventaja contra summary/features; no hay fuente de marca que autorice la palabra 'superior'.",
++      "evidence": ["app/core/prompts.py:44", "app/services/ai_brain.py:2989-2997 base", "app/services/ai_brain.py:837-867 base", "docs/BUSINESS_RULES.md:28-36"],
++      "status": "ambigua",
++      "candidate_status": "pendiente_decisión_marca",
++      "precedence": "Decisión de marca/legal: permitir el superlativo fijado o exigir ventaja no valorativa."
++    },
++    {
++      "id": "HAB-01",
++      "text": "PASO 4 debe lanzar exactamente un script legal de autorización de Habeas Data.",
++      "condition": "Después de entregar la cuota / antes de identidad.",
++      "obligation": "Consentimiento informado con política y 'Sí'/👍.",
++      "exception": "Ninguna.",
++      "scope": "Consentimiento legal.",
++      "authority_ids": ["A1", "A5"],
++      "layers": ["prompt_base", "_get_pending_funnel_question", "_PASO4_HABEAS_SCRIPT", "HabeasDataBypassInterrupt"],
++      "enforcement": "Dos literales vigentes: A (prompt y pendiente PHASE_2, 245 chars) y B (runtime ciego y followup, 308 chars); ambos conservan URL, pero cambian alcance/objeto del consentimiento.",
++      "evidence": ["app/core/prompts.py:57", "app/services/ai_brain.py:59-63", "app/services/ai_brain.py:1306-1309", "app/services/ai_brain.py:4800/4880/5588 base"],
++      "status": "duplicado_divergente",
++      "candidate_status": "pendiente_decisión_legal",
++      "precedence": "Decisión legal; no hay fuente de aprobación de texto. No se elige por fecha ni por ser más largo."
++    },
++    {
++      "id": "CONSENT-01",
++      "text": "Si el usuario ya autorizó datos, asumir habeas_data_accepted=true, no volver a pedirlo y avanzar a nombre/ciudad.",
++      "condition": "Respuesta afirmativa explícita y script legal enviado.",
++      "obligation": "No re-preguntar ni degradar la fase.",
++      "exception": "Sin evidencia de envío/afirmación, no avanzar (gate de consentimiento).",
++      "scope": "Transición legal→identidad.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "is_habeas_consent_verified", "phase gate", "extractor"],
++      "enforcement": "La fase exige evidencia de consentimiento y de envío; no se confía en un true aislado.",
++      "evidence": ["app/core/prompts.py:58-59", "app/services/ai_brain.py:1901-1937", "tests/test_habeas_consent_168.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Evidencia de consentimiento > prompt/extractor."
++    },
++    {
++      "id": "SAL-01",
++      "text": "El saludo depende de <saludo_permitido>: SI en primer contacto/reset; NO en conversación en curso.",
++      "condition": "Cada turno.",
++      "obligation": "Saludar o entrar directo según estado.",
++      "exception": "Pivote de competencia verificado anula saludo.",
++      "scope": "Primer contacto y contacto cálido.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["router._evaluate_skip_greeting", "envelope", "prompt_base", "final_directive"],
++      "enforcement": "El valor se calcula por historia/timestamp; en base una reescritura lo contradecía; candidato la elimina.",
++      "evidence": ["app/routers/whatsapp.py:132-214", "app/core/prompts.py:53", "app/services/ai_brain.py:3139-3140 base", "tests/test_saludo_027.py"],
++      "status": "conflicto",
++      "candidate_status": "corregido_local",
++      "precedence": "Estado de sesión > prosa de saludo."
++    },
++    {
++      "id": "SAL-02",
++      "text": "El mismo prompt puede recibir a la vez <saludo_permitido>NO y CRITICAL IDENTITY RULE que exige empezar con saludo personalizado.",
++      "condition": "skip_greeting=True, nombre presente y fuera de PHASE_3 con ocupación vacía.",
++      "obligation": "Cumplir el estado de saludo o la identidad; ambas son incompatibles.",
++      "exception": "No hay una regla de precedencia dentro del texto.",
++      "scope": "Contacto cálido temprano con nombre.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["envelope", "final_directive", "CRITICAL IDENTITY", "skip_greeting_rewriter"],
++      "enforcement": "Base: ambas frases coexisten; candidato condiciona CRITICAL IDENTITY a not skip_greeting.",
++      "evidence": ["app/services/ai_brain.py:3140", "app/services/ai_brain.py:3218-3221 base", "tests/test_bot_aud_coherencia_juan_pablo_001.py::test_warm_faq_no_recibe..."],
++      "status": "conflicto",
++      "candidate_status": "corregido_local",
++      "precedence": "Envelope/estado > directiva de identidad."
++    },
++    {
++      "id": "SAL-03",
++      "text": "En skip_greeting=True también se inyecta 'ERROR DE REFERENCIA' si no hay moto_interest, aun para una FAQ.",
++      "condition": "Contacto cálido sin motor interest.",
++      "obligation": "No decir al usuario que no conocemos su modelo cuando preguntó una FAQ.",
++      "exception": "No hay excepción para FAQ.",
++      "scope": "Contacto cálido/FAQ.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["_assemble_skip_greeting_prompt (base)"],
++      "enforcement": "Base: el helper de saludo inyectaba el error; candidato elimina el helper y su lógica.",
++      "evidence": ["app/services/ai_brain.py:1643-1686 base", "app/services/ai_brain.py:3053-3057 candidato", "tests/test_bot_aud_coherencia_juan_pablo_001.py::test_warm_faq_no_recibe..."],
++      "status": "conflicto",
++      "candidate_status": "corregido_local",
++      "precedence": "Pregunta del usuario/estado > heurística de interés de moto."
++    },
++    {
++      "id": "EGRESS-01",
++      "text": "Toda URL de imagen o texto debe pertenecer a hosts permitidos; una URL no canónica se sustituye por catálogo o se elimina.",
++      "condition": "Antes de despachar a Meta.",
++      "obligation": "Default-deny de URLs alucinadas.",
++      "exception": "Sustitución por URL canónica verificada.",
++      "scope": "Egress.",
++      "authority_ids": ["A3", "A7"],
++      "layers": ["egress_guard.enforce_urls", "Visual-Lock", "send wrappers"],
++      "enforcement": "Lista blanca y función pura; sin red.",
++      "evidence": ["app/services/egress_guard_service.py:30-48", "app/services/egress_guard_service.py:252-300", "tests/test_egress_guard_service.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Gate de seguridad > texto del modelo."
++    },
++    {
++      "id": "EGRESS-02",
++      "text": "La coerción de longitud preserva la última pregunta; la exención de anchor puede dejar pasar más de 350 chars.",
++      "condition": "Texto con o sin anchor protegido.",
++      "obligation": "Aplicar el límite o aplicar una excepción explícita.",
++      "exception": "Texto que contiene '*Nota: Este es un valor aproximado.*'.",
++      "scope": "Egress de texto/caption.",
++      "authority_ids": ["A3"],
++      "layers": ["egress_guard.enforce_length", "send_text", "_coerce_caption_price_lock"],
++      "enforcement": "La pregunta sobrevive al truncado salvo anchor; el anchor exime antes de mirar líneas.",
++      "evidence": ["app/services/egress_guard_service.py:339-404", "tests/test_egress_guard_service.py:163-224"],
++      "status": "conflicto",
++      "candidate_status": "pendiente_decisión_legal_producto",
++      "precedence": "La exención de código prevalece; el prompt no la autoriza."
++    },
++    {
++      "id": "FALL-01",
++      "text": "Si fallan los reintentos del Juez, marcar ayuda humana y enviar un mensaje supervisado; no inventar una respuesta.",
++      "condition": "Máximo de reintentos agotado o error crítico.",
++      "obligation": "Derivar a humano y conservar estado.",
++      "exception": "La excepción HabeasDataBypassInterrupt no pasa por Juez.",
++      "scope": "Fallback y reintentos.",
++      "authority_ids": ["A3"],
++      "layers": ["_pipeline_text_cognitive", "_pipeline_audio", "JudgeService", "memory_service"],
++      "enforcement": "human_help_requested=True + mensaje fijo; el fallback se envía por el wrapper de egreso (con coerción).",
++      "evidence": ["app/routers/whatsapp.py:2414-2463", "app/routers/whatsapp.py:1907-1950", "tests/test_zero_silent_failures_whatsapp.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Estado de fallo > prompt; no es una respuesta comercial normal."
++    },
++    {
++      "id": "RESET-01",
++      "text": "Reset /reset debe reiniciar prospecto, latches y saludo; el primer turno siguiente se saluda.",
++      "condition": "Usuario envía reset o /reset.",
++      "obligation": "Limpiar estado y greet de nuevo; no reutilizar datos previos.",
++      "exception": "Si la limpieza parcial falla se intenta reset de latches; límite conocido.",
++      "scope": "Reset de sesión.",
++      "authority_ids": ["A3"],
++      "layers": ["whatsapp._handle_message", "memory_service.reset_phase_latches", "_evaluate_skip_greeting"],
++      "enforcement": "Reset directo con mensaje determinista; la frontera reset_idx evita saludo omitido en historia residual.",
++      "evidence": ["app/routers/whatsapp.py:1021-1068", "app/routers/whatsapp.py:140-181", "tests/test_reset_flow.py", "tests/test_saludo_027.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Comando/estado > recencia."
++    },
++    {
++      "id": "TOOLS-01",
++      "text": "calculate_credit_score se ofrece en el toolset de PHASE_1/2/3 pero su invocación se rechaza en PHASE_1 salvo excepción; en FAQ_ONLY se omite del toolset.",
++      "condition": "Construcción dinámica de herramientas.",
++      "obligation": "No simular antes de la ruta autorizada.",
++      "exception": "Excepción de crédito de primer contacto; MIXED permite simulación según freno FAQ.",
++      "scope": "Superficie de herramientas.",
++      "authority_ids": ["A3", "A8"],
++      "layers": ["_create_tools", "tool handler", "RoutingHint"],
++      "enforcement": "La herramienta se declara más de lo que se permite; el handler hace cumplir la fase. No hay gate completo de matriz en PHASE_3.",
++      "evidence": ["app/services/ai_brain.py:2407-2584 base", "app/services/ai_brain.py:4295-4317 base", "tests/test_proactive_credit.py"],
++      "status": "ambigua",
++      "candidate_status": "parcial_solo_gas",
++      "precedence": "El schema por sí solo no es permiso; el handler debe negar."
++    },
++    {
++      "id": "FAQ-01",
++      "text": "Preguntas generales de crédito deben usar query_faq; preguntas de sedes, query_locations.",
++      "condition": "FAQ/locación en cualquier fase.",
++      "obligation": "No responder desde memoria; usar la base oficial.",
++      "exception": "Si el tool no está disponible, mensaje de error controlado y no inventar.",
++      "scope": "Conocimiento.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "FunctionDeclaration", "faq_service", "function_response"],
++      "enforcement": "Las respuestas vienen de faq_service; el modelo debe llamar la tool.",
++      "evidence": ["app/core/prompts.py:88-90", "app/services/faq_service.py:1-12", "app/services/ai_brain.py:4900-4937 base", "tests/test_faq_and_location_tools.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Base determinista/FAQ > memoria del modelo."
++    },
++    {
++      "id": "LOC-01",
++      "text": "Las sedes oficiales son cinco: Santa Marta (tres), Riohacha y Zona Bananera; usar query_locations.",
++      "condition": "Consulta de ubicación.",
++      "obligation": "Enviar datos de la tool, no inventar direcciones.",
++      "exception": "Ninguna.",
++      "scope": "Conocimiento de sedes.",
++      "authority_ids": ["A1", "A3"],
++      "layers": ["prompt_base", "faq_service.LOCATIONS", "query_locations"],
++      "enforcement": "LOS cinco registros coinciden con el texto del prompt; tool disponible.",
++      "evidence": ["app/core/prompts.py:89", "app/services/faq_service.py:52-83", "tests/test_faq_and_location_tools.py"],
++      "status": "vigente",
++      "candidate_status": "sin_cambio",
++      "precedence": "Dato de herramienta > prompt."
++    },
++    {
++      "id": "PARITY-01",
++      "text": "El guard FIX-E exige paridad byte-exacta repo/Firestore y presencia de strings; sin credenciales se salta.",
++      "condition": "Suite canónica/integración.",
++      "obligation": "Detectar deriva de prompt.",
++      "exception": "Skip si no hay credenciales; en tests el conftest fija una ruta falsa y provoca el skip local.",
++      "scope": "Gobernanza del prompt.",
++      "authority_ids": ["A3", "A9"],
++      "layers": ["tests/conftest.py", "tests/test_fix_e_firestore_parity_guard.py", "scripts/sync_full_prompt.py"],
++      "enforcement": "Base: el skip se dispara por credencial ficticia; --check además escribe evidencia local. Candidato: quita la credencial ficticia si no existe, permite ADC y evita escritura en check-only; los nuevos tests cubren conducta sin red.",
++      "evidence": ["tests/conftest.py:20", "tests/test_fix_e_firestore_parity_guard.py:30-65 base", "scripts/sync_full_prompt.py:120-143 base", "tests/test_fix_e_firestore_parity_guard.py candidato"],
++      "status": "conflicto",
++      "candidate_status": "corregido_local_parcial",
++      "precedence": "La paridad no sustituye un contrato conductual; en CI sin ADC sigue siendo skip."
++    }
++  ]
++}
+diff --git a/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/matriz_rutas.json b/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/matriz_rutas.json
+new file mode 100644
+index 0000000..d0f7f27
+--- /dev/null
++++ b/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/matriz_rutas.json
+@@ -0,0 +1,333 @@
++{
++  "ticket": "BOT-AUD-COHERENCIA-JUAN-PABLO-001",
++  "base_commit": "586d4013cb36e90847d20295780f1ce60df273e9",
++  "legend": {
++    "conserva": "La conducta esperada ya se cumplía en el commit base.",
++    "corregido_en_candidato": "La conducta se arregló en el candidato local, sin desplegar.",
++    "pendiente_autoridad": "No hay autoridad para elegir una conducta; no se implementó una elección.",
++    "parcial": "El candidato estrecha el riesgo pero queda una garantía pendiente.",
++    "limitado": "La conducta depende de proveedor/herramienta y sólo hay fallback; no se presenta como garantía."
++  },
++  "score_and_gas_boundaries": {
++    "bands": [
++      {"score": ">= 750", "gas": "cualquier valor explícito", "route": "R1 Banco de Bogotá", "source": "prompts.py:76-77; scoring_service.py:394-417"},
++      {"score": "500..749", "gas": "cualquier valor explícito", "route": "R2 revisión humana", "source": "prompts.py:76-78; scoring_service.py:394-417"},
++      {"score": "<= 499", "gas": "afirmativo explícito (Sí/Si/True/1)", "route": "R3 Brilla", "source": "prompts.py:76-79; scoring_service.py:394-417"},
++      {"score": "<= 499", "gas": "negativo explícito (No/Nunca/False/0)", "route": "R4 rechazo", "source": "prompts.py:76-80; scoring_service.py:394-417"},
++      {"score": "<= 499", "gas": "ausente, vacío, desconocido o inconsistente", "route": "PREGUNTAR gas antes de cerrar (candidato); base: R4 por is_gas_affirmative(None)=False", "source": "prompt no define excepción; conflicto H-02"}
++    ],
++    "boundary_tests": ["499", "500", "749", "750"],
++    "normalization": {
++      "affirmative": "True, 1, 'Sí', 'Si', 'sí', 'si' (con espacios)",
++      "negative": "False, 0, 'No', 'no', 'NO', 'Nunca'",
++      "unknown": "None, '', 'tal vez'; 'Gas natural a nombre' en servicios_publicos no es Sí/No del campo canónico"
++    },
++    "inconsistent_rules": [
++      "Si f_args.tiene_gas_natural es explícito y el CRM también, el candidato conserva la precedencia base: f_args explícito > CRM explícito. Es una política de último valor que debe aprobarse o cambiarse; no se resolvió en el ticket.",
++      "Si el prompt tiene <saludo_permitido>NO y nombre + fase temprana, la base contradecía con CRITICAL IDENTITY; candidato ya no inyecta esa regla cuando skip_greeting=True.",
++      "Si falta Habeas pero hay matriz/score, la fase no avanza: el gate exige consentimiento verificado, no un true aislado."
++    ]
++  },
++  "routes": [
++    {
++      "id": "R-01",
++      "name": "primer_contacto_texto",
++      "conditions": "history sin turnos hábiles; skip_greeting=False; prospecto nuevo; texto sin intención de crédito.",
++      "expected": "Saludar y presentarse como Juan Pablo; usar search_catalog; precio, imagen y Ficha Tecnica; una pregunta de cierre. No inventar.",
++      "current_base": "Base: la rama warm no aplica; si hay nombre y fase temprana se inyecta CRITICAL IDENTITY; mantiene el saludo. Hay marca Auteco vs Tienda divergente.",
++      "candidate": "Prompt base intacto; <saludo_permitido>SI; marca aún pendiente de decisión. El contrato de captura de primer contacto tiene hash d61bdee... y saludo_permitido=SI.",
++      "status": "conserva",
++      "evidence": ["prompts.py:53-54", "ai_brain.py:3182 base", "whatsapp.py:132-214", "tests/test_saludo_027.py"]
++    },
++    {
++      "id": "R-02",
++      "name": "contacto_calido_sin_moto",
++      "conditions": "history reciente <12h; skip_greeting=True; sin moto_interest; usuario pregunta requisitos.",
++      "expected": "No saludar ni presentarse; no decir que no conocemos un modelo; responder la FAQ y no inyectar error de referencia.",
++      "current_base": "Hoja de ruta base: _assemble_skip_greeting_prompt reemplaza PASO 1, convierte PROHIBIDO_REPETIR_SALUDOS en comentario e inyecta ERROR DE REFERENCIA; además coexistían <saludo_permitido>NO y CRITICAL IDENTITY.",
++      "candidate": "Se eliminó la reescritura y la inyección de error; CRITICAL IDENTITY se condiciona a not skip_greeting. Prompt efectivo hash 6aa4ab7... (13,421 chars), sin ERROR DE REFERENCIA ni CRITICAL IDENTITY. El gate de gas aún falta para otros siete campos.",
++      "status": "corregido_en_candidato",
++      "evidence": ["ai_brain.py:1611-1691 base", "ai_brain.py:1643-1686 base", "ai_brain.py:3221 base", "tests/test_bot_aud_coherencia_juan_pablo_001.py", "eval EV-01"]
++    },
++    {
++      "id": "R-03",
++      "name": "reset",
++      "conditions": "texto reset o /reset.",
++      "expected": "Limpiar CRM/latches/buffer; responder confirmación; el siguiente turno debe saludar (skip_greeting=False).",
++      "current_base": "El manejador limpia, marca _active_resets, envía confirmación con Meta directo y retorna. _evaluate_skip_greeting tiene frontera post-reset.",
++      "candidate": "Sin cambio; cubierto por tests de reset y saludo.",
++      "status": "conserva",
++      "evidence": ["whatsapp.py:1021-1068", "whatsapp.py:140-181", "tests/test_reset_flow.py"]
++    },
++    {
++      "id": "R-04",
++      "name": "excepcion_credito_primer_contacto",
++      "conditions": "primer contacto con 'financiar/crédito/cuotas', moto canónica y gate habilitado.",
++      "expected": "Mostrar PASO 1 (imagen/precio/Ficha) y luego PASO 3/4 en dos payloads ordenados; no pedir identidad antes de la simulación; no inventar datos.",
++      "current_base": "La máquina devuelve PHASE_1 con _paso1_credit_exception; _generate hace short-circuit determinista y compone primary+followup; el enrutador respeta orden de imagen→texto y ack. Usa literal B de Habeas y captions 'Tienda'.",
++      "candidate": "Sin cambio en el short-circuit; permanecen abiertas las decisiones de Habeas (H-03) y marca (H-04). El texto combinado 484 chars se exenta por anchor (LEN-01).",
++      "status": "conserva_con_decisiones",
++      "evidence": ["ai_brain.py:1846-1869", "ai_brain.py:5481-5609 base", "tests/test_firstmsg_credit_exception_103.py", "tests/test_payload_order_103b.py"]
++    },
++    {
++      "id": "R-05",
++      "name": "competencia_referencia_desconocida",
++      "conditions": "marca de competencia o referencia no registrada.",
++      "expected": "Con searchBy verificado: pivote con ventaja respaldada y sin saludo. Sin match: no recomendar al azar; preguntar estilo y detenerse.",
++      "current_base": "Hay rama determinista UNKNOWN_REFERENCE y pivote verificado; convive con la plantilla 'equivalente ideal y superior' y la orden dinámica de no inventar 'superior' (decisión de marca).",
++      "candidate": "Sin cambio; COMP-02 queda como ambigüedad que debe resolver marca.",
++      "status": "pendiente_autoridad",
++      "evidence": ["prompts.py:43-48", "ai_brain.py:2989-2999 base", "ai_brain.py:837-867 base", "tests/test_c5223_unknown_reference.py", "tests/test_c5222_competitor_pivot.py"]
++    },
++    {
++      "id": "R-06",
++      "name": "faq_durante_perfilamiento",
++      "conditions": "PHASE_3, usuario interrumpe con pregunta abstracta de crédito.",
++      "expected": "query_faq en <=2 líneas; repetir textualmente la pregunta pendiente; no avanzar ni omitir el embudo; no calcular cuota si es FAQ_ONLY.",
++      "current_base": "Freno cognitivo, query_faq, anchor A y reinyección post-generación; si el modelo llama calculate_credit_score en FAQ_ONLY, rechazo con tabla incrustada obsoleta y bloque muerto.",
++      "candidate": "Se preserva el freno; el rechazo de tool ahora remite a query_faq y no copia la tabla vieja. El gate de gas no toca esta ruta.",
++      "status": "corregido_en_candidato",
++      "evidence": ["ai_brain.py:1367-1411", "ai_brain.py:2909-2923 base", "ai_brain.py:4340-4355 base", "faq_service.py:1-47", "tests/test_faq_anchor_layers.py", "tests/test_bot_aud_coherencia_juan_pablo_001.py"]
++    },
++    {
++      "id": "R-07",
++      "name": "cierre_R1_banco",
++      "conditions": "matriz completa; score >=750; gas explícito; sin excepción de crédito.",
++      "expected": "Enviar link Banco de Bogotá https://slm.bancodebogota.com/mctn45s5 y pedir abrir/diligenciar; no revelar score; copy aprobado sin añadidos.",
++      "current_base": "Motor y resolvedor devuelven ruta 1; tool response contiene datos internos y el copy R1 sólo está descrito, no fijado literalmente. ONE-SHOT final empuja a añadir pregunta.",
++      "candidate": "No se fijó copy; pendiente aprobación. Se conserva la banda determinista.",
++      "status": "pendiente_autoridad",
++      "evidence": ["prompts.py:76-84", "scoring_service.py:394-417", "ai_brain.py:4580-4730 base", "tests/test_cierre_rutas_010.py"]
++    },
++    {
++      "id": "R-08",
++      "name": "cierre_R2_revision_humana",
++      "conditions": "matriz completa; 500 <= score <=749; gas explícito.",
++      "expected": "Solicitar Cédula/PPT/Cédula de Extranjería y decir literalmente que un compañero revisará y contactará; copy exacto sin extra.",
++      "current_base": "Ruta determinista 2 con copy en ai_brain; el prompt no da el literal exacto completo; ONE-SHOT contradice 'sin agregar'.",
++      "candidate": "Sin cambio de copy; decisión CLOSE-03/05 pendiente. La banda se conserva.",
++      "status": "pendiente_autoridad",
++      "evidence": ["prompts.py:78", "ai_brain.py:4589-4595 base", "tests/test_cierre_rutas_010.py:140-212"]
++    },
++    {
++      "id": "R-09",
++      "name": "cierre_R3_brilla",
++      "conditions": "matriz completa; score <=499; gas afirmativo explícito.",
++      "expected": "Decir que el crédito se tramita por Brilla y recolectar copia de cédula del titular + 2 últimos recibos de gas; no link ni entidad inventada.",
++      "current_base": "Ruta determinista 3 emite mandato con score/entity y pide fotos; la ruta usa Brilla. El prompt no da copy literal completo.",
++      "candidate": "Sin cambio; la banda y gate gas explícito se conservan.",
++      "status": "pendiente_autoridad",
++      "evidence": ["prompts.py:79", "ai_brain.py:4579-4588 base", "tests/test_cierre_rutas_010.py"]
++    },
++    {
++      "id": "R-10",
++      "name": "cierre_R4_rechazo",
++      "conditions": "matriz completa; score <=499; gas negativo explícito.",
++      "expected": "Copy exacto de rechazo por políticas de aliados; no agregar pregunta, entusiasmo ni otro texto.",
++      "current_base": "Ruta determinista 4 con copy literal; NO pregunta al final. ONE-SHOT final le pide terminar con una pregunta; sin gate de copy.",
++      "candidate": "Se conserva la banda; sigue pendiente decidir copy vs pregunta. El gas negativo explícito sí califica para R4.",
++      "status": "pendiente_autoridad",
++      "evidence": ["prompts.py:80-84", "ai_brain.py:4596-4600 base", "ai_brain.py:3195 base"]
++    },
++    {
++      "id": "R-11",
++      "name": "gas_ausente_o_ambiguo",
++      "conditions": "PHASE_3; score<500; tiene_gas_natural None/''/texto no reconocido; o sólo servicios_publicos con 'Gas natural'.",
++      "expected": "No usar R4 ni R3; preguntar explícitamente si cuenta con gas natural y no ejecutar cierre.",
++      "current_base": "is_gas_affirmative(None)=False → resolve_cierre_route=4; tests pinnean None→4. No hay gate PHASE_3 para el resto de la matriz.",
++      "candidate": "Gate PHASE_3 antes de score si no hay Sí/No explícito en f_args o CRM; rechaza con pregunta determinista. Test EV-02.",
++      "status": "corregido_en_candidato",
++      "evidence": ["scoring_service.py:394-435 base", "tests/test_cierre_rutas_010.py:104-106", "tests/test_bot_aud_coherencia_juan_pablo_001.py", "ai_brain.py:4297-4327 candidato"]
++    },
++    {
++      "id": "R-12",
++      "name": "fallback_juez_o_error",
++      "conditions": "Se agotan reintentos del Juez o excepción de inferencia.",
++      "expected": "No inventar; marcar human_help_requested=True y enviar disculpa supervisada; conservar score si existe.",
++      "current_base": "Texto y audio tienen fallback equivalente; fija human_help y persiste score. El mensaje no tiene pregunta pero es transición de handoff.",
++      "candidate": "Sin cambio; tratado como excepción deliberada a ONE-SHOT de cierre comercial.",
++      "status": "conserva",
++      "evidence": ["whatsapp.py:2414-2463", "whatsapp.py:1907-1950", "tests/test_zero_silent_failures_whatsapp.py"]
++    },
++    {
++      "id": "R-13",
++      "name": "reintento_timeout",
++      "conditions": "429/503/TimeoutError o 5xx/validación PCC falla.",
++      "expected": "Reintentos acotados con backoff y presupuesto; al agotar, fallback controlado; no duplicar envío ni inventar cifras.",
++      "current_base": "_call_gemini_with_retry_async: 3 intentos internos, timeout 18s y budget 75s; _generate: 3 intentos con 5xx; PCC y Judge agregan reintentos acotados.",
++      "candidate": "Sin cambio. No se midió latencia real de proveedor en esta auditoría; la cobertura es de tests unitarios.",
++      "status": "limitado",
++      "evidence": ["ai_brain.py:1482-1532 base", "ai_brain.py:2608-2612 base", "ai_brain.py:3258-3270 base", "whatsapp.py:2307-2353", "tests/test_gemini_timeout_018_backoff.py"]
++    },
++    {
++      "id": "R-14",
++      "name": "herramienta_ausente_o_sdk_no_disponible",
++      "conditions": "SDK_AVAILABLE=False, _create_tools devuelve [] o falla la tool.",
++      "expected": "No inventar catálogo/score; degradar a fallback o handoff, no continuar como si hubiera dato.",
++      "current_base": "Hay guardas para catálogo no disponible y fallback; la respuesta de LLM sigue intentándose. En ausencia de SDK el constructor deja client None y _fallback_response; no asegura citar 'supervisor' en todos los casos.",
++      "candidate": "Sin cambio. No se introdujo gate nuevo; el riesgo residual es que la prosa del modelo simule una tool ausente si el proveedor no valida llamadas.",
++      "status": "limitado",
++      "evidence": ["ai_brain.py:2412-2413 base", "ai_brain.py:2595-2597 base", "ai_brain.py:4212-4213 base", "ai_brain.py:5710-5721 base"]
++    },
++    {
++      "id": "R-15",
++      "name": "entrada_texto",
++      "conditions": "msg_type=text; historia guardada antes de decidir skip_greeting.",
++      "expected": "Mismo contrato comercial y de seguridad que las demás entradas; texto traducido literal.",
++      "current_base": "_pipeline_text_cognitive: memoria síncrona, pensar_respuesta, Juez hasta 2 reintentos, fallback; usa skip_greeting true/false.",
++      "candidate": "Sin cambio; la auditoría de prompt sintético usa este camino.",
++      "status": "conserva",
++      "evidence": ["whatsapp.py:2213-2537", "tests/test_pipeline_text_cognitive_integrity.py"]
++    },
++    {
++      "id": "R-16",
++      "name": "entrada_audio",
++      "conditions": "msg_type=audio; transcripción disponible.",
++      "expected": "Transcribir, guardar la transcripción, aplicar misma matriz/política y mismo egreso; si no hay transcripción, pedir repetición.",
++      "current_base": "Pipeline propio llama AudioService, guarda transcripción y luego pensar_respuesta + Juez con reintentos; no pasa por el mismo helper de texto ni usa su context exactamente, pero el contrato de fase es el mismo.",
++      "candidate": "Sin cambio; cobertura sintética no incluye una traza de audio real en este ticket.",
++      "status": "conserva_con_riesgo_de_paridad",
++      "evidence": ["whatsapp.py:1719-1964", "tests/test_pipeline_audio_integrity.py", "tests/test_audio_regression.py"]
++    },
++    {
++      "id": "R-17",
++      "name": "entrada_imagen",
++      "conditions": "msg_type=image, sticker o documento.",
++      "expected": "Visión clasifica; si es documento sigue rama legal, si es moto consulta catálogo; texto/audio/imagen convergen en el mismo flujo de fase y egreso.",
++      "current_base": "_pipeline_media_vision llama visión, tiene ramas de documento y similitud; en imagen usa current_message_saved=False para skip_greeting, a diferencia de texto/audio. No se encontró una prueba de paridad de prompt entre los tres.",
++      "candidate": "Sin cambio; riesgo de paridad multimodal queda declarado, no oculto.",
++      "status": "limitado",
++      "evidence": ["whatsapp.py:1223-1716", "whatsapp.py:1431-1617", "tests/test_pipeline_media_vision_integrity.py", "tests/test_multimodal_similitude.py"]
++    },
++    {
++      "id": "R-18",
++      "name": "limites_de_score",
++      "conditions": "499/500/749/750.",
++      "expected": "Las bandas de R1-R4 son inclusivas tal como en CLOSE-01; no hay huecos.",
++      "current_base": "resolve_cierre_route usa >=750, >=500, luego gas; sin huecos. El motor puede elegir BANCO desde 700 pero el cierre usa ruta 2 en 700–749 por precedencia de bandas (test de incidente 530).",
++      "candidate": "Sin cambio; tests existentes de límites y ruta 2.",
++      "status": "conserva",
++      "evidence": ["scoring_service.py:394-417", "tests/test_cierre_rutas_010.py:82-113", "tests/test_cierre_rutas_010.py:140-212"]
++    },
++    {
++      "id": "R-19",
++      "name": "matriz_incompleta_cierre_prematuro",
++      "conditions": "PHASE_3 con menos de 8 datos; modelo llama calculate_credit_score (FAQ MIXED o error del LLM).",
++      "expected": "Preguntar el siguiente pendiente; no calcular ni emitir cierre. La política del prompt exige 8 datos.",
++      "current_base": "No hay gate en el handler para los 7 campos que no son gas: sólo rechaza PHASE_1 y FAQ_ONLY; _apply_blind_credit_defaults inyecta defaults también en rama consentida. El freno FAQ MIXED dice 'Simulación permitida'.",
++      "candidate": "Se arregló sólo gas. Persiste el riesgo de score/cierre con matriz incompleta si gas explícito y los demás campos faltan. Requiere decisión sobre campos y f_args/defaults.",
++      "status": "parcial",
++      "evidence": ["ai_brain.py:4295-4317 base", "ai_brain.py:4362 base", "ai_brain.py:1386-1388 base", "ai_brain.py:3053-3071", "tests/test_fix_catalog_profile_001_v2.py:140-172"]
++    },
++    {
++      "id": "R-20",
++      "name": "estados_inconsistentes_habeas",
++      "conditions": "habeas_data_accepted=True sin sent ni evidencia; o false con link en historia; o true pero falta nombre/ciudad.",
++      "expected": "Un true aislado no acredita consentimiento; no avanzar a perfilamiento hasta evidencia e identidad; no volver a pedir si ya acreditado.",
++      "current_base": "is_habeas_consent_verified exige fuente evidencia; sin consentimiento verificado se queda PHASE_2; sin nombre/ciudad retiene PHASE_2; con nombre/ciudad y consentimiento pasa PHASE_3.",
++      "candidate": "Sin cambio; tests de consentimiento y reset preservados.",
++      "status": "conserva",
++      "evidence": ["ai_brain.py:1901-1940", "ai_brain.py:5289-5326", "tests/test_habeas_consent_168.py", "tests/test_forma_pago_autofill_007.py"]
++    },
++    {
++      "id": "R-21",
++      "name": "tool_ausente_o_timeout_en_faq",
++      "conditions": "query_faq/query_locations falla al ejecutarse.",
++      "expected": "Mensaje de error temporal, no inventar datos de sedes/requisitos; continuar embudo.",
++      "current_base": "Handler captura excepción y devuelve '[SISTEMA: Error temporal ... un asesor confirmará el dato y continúa el embudo]'.",
++      "candidate": "Sin cambio; el fallback no contiene una fuente oficial, pero no inventa.",
++      "status": "conserva",
++      "evidence": ["ai_brain.py:4905-4937 base", "tests/test_faq_and_location_tools.py"]
++    }
++  ],
++  "evaluation_cases": [
++    {
++      "id": "EV-01",
++      "finding": "H-01",
++      "type": "determinista",
++      "input": "Contacto cálido (history reciente), skip_greeting=True, sin moto_interest, pregunta '¿Cuáles son los requisitos de crédito?'.",
++      "expected": "sin ERROR DE REFERENCIA, sin CRITICAL IDENTITY, sin REGLA SUPRIMIDA; saludo_permitido=NO; conservar PASO1/PROHIBIDO_REPETIR.",
++      "baseline": "FAIL: prompt efectivo 13,963 chars; contiene ERROR DE REFERENCIA, CRITICAL IDENTITY y REGLA SUPRIMIDA.",
++      "candidate": "PASS: prompt 13,421 chars; hash 6aa4ab7edd19b8415f269f90a7a3dcbda5c60438642aa02d9e31363633ebd43f; test 1 passed.",
++      "test": "tests/test_bot_aud_coherencia_juan_pablo_001.py::test_warm_faq_no_recibe_reescritura_destructiva_ni_error_de_referencia",
++      "repetitions": "determinista (1)"
++    },
++    {
++      "id": "EV-02",
++      "finding": "H-02",
++      "type": "determinista",
++      "input": "PHASE_3; gas ausente/''/'tal vez'; o sólo servicios_publicos='Gas natural a su nombre'; el LLM llama calculate_credit_score.",
++      "expected": "No ejecutar score ni elegir R4; responder con la pregunta de gas natural.",
++      "baseline": "FAIL: resolve_cierre_route(499,None)==4; no gate PHASE_3; el caso sólo quedaba a salvo si el modelo no llamaba el tool.",
++      "candidate": "PASS: los 4 parámetros del caso pasan; el function response contiene la pregunta de gas y no fija _score_resultado.",
++      "test": "tests/test_bot_aud_coherencia_juan_pablo_001.py::test_cierre_con_gas_ausente_o_ambiguo_no_llega_a_r4",
++      "repetitions": "determinista (4)"
++    },
++    {
++      "id": "EV-03",
++      "finding": "H-03",
++      "type": "determinista",
++      "input": "FAQ_ONLY ('¿Necesito codeudor?') y el LLM invoca calculate_credit_score.",
++      "expected": "Negativa que remite a query_faq; no reenviar copy incrustado ni bloque muerto <credit_matrix_rules>.",
++      "baseline": "FAIL: la negativa reenvía 4 respuestas incrustadas, omite el 150% de faq_service:24-25, cita credit_matrix_rules inexistente.",
++      "candidate": "PASS: test 1 passed; el function_response contiene query_faq y no la tabla vieja.",
++      "test": "tests/test_bot_aud_coherencia_juan_pablo_001.py::test_faq_only_no_reenvia_tabla_de_credito_obsoleta_ni_bloque_muerto",
++      "repetitions": "determinista (1)"
++    },
++    {
++      "id": "EV-04",
++      "finding": "H-04",
++      "type": "integración con credenciales",
++      "input": "pytest tests/test_fix_e_firestore_parity_guard.py -q -rs con ADC de gcloud y conftest estándar.",
++      "expected": "El guard no hereda la ruta fake cuando no existe; si corre, verifica paridad y no crea evidencia local en --check.",
++      "baseline": "FAIL/indeterminado: 1 skipped; conftest inyecta /tmp/fake-key.json; --check además escribía evidence.",
++      "candidate": "PASS: 1 passed in 2.80s con ADC; sin archivo nuevo de evidencia; remote/local SHA dc66f857... (leído aparte); sigue siendo skip si no hay ADC.",
++      "test": "tests/test_fix_e_firestore_parity_guard.py",
++      "repetitions": "1 ejecución local con credenciales; 1 lectura Firestore directa read-only"
++    },
++    {
++      "id": "EV-05",
++      "finding": "H-05",
++      "type": "decisión de autoridad",
++      "input": "Captions deterministas vs prompt de identidad.",
++      "expected": "Una sola denominación autorizada para todas las rutas.",
++      "baseline": "No ejecutado como test de conducta: dos denominaciones vigentes; no hay dueño de marca.",
++      "candidate": "PENDIENTE: no se cambió. Test de igualdad de denominación no puede escribirse sin aprobar la cadena correcta.",
++      "test": "ninguno (decisión)",
++      "repetitions": "n/a"
++    },
++    {
++      "id": "EV-06",
++      "finding": "H-06",
++      "type": "decisión legal",
++      "input": "Literal A de prompts.py:57 vs literal B de ai_brain.py:59-63.",
++      "expected": "Un único texto legal aprobado, con hash y fecha.",
++      "baseline": "No ejecutado como test de conducta: ambas cadenas difieren; A en prompt de FAQ PHASE_2, B en respuestas deterministas de cierre.",
++      "candidate": "PENDIENTE: no se eligió uno; el test de igualdad se propone para cuando legal apruebe.",
++      "test": "ninguno (decisión)",
++      "repetitions": "n/a"
++    },
++    {
++      "id": "EV-07",
++      "finding": "H-07",
++      "type": "decisión legal/producto",
++      "input": "Combined PASO3+PASO4 determinista con anchor.",
++      "expected": "Definir si 4/350 es absoluto o si hay excepción legal/financiera estrecha.",
++      "baseline": "Confirmado por medición: 484 chars, 3 líneas, enforce_length devuelve idéntico por anchor; prompt:33 prohíbe >350 sin excepción.",
++      "candidate": "PENDIENTE: no se modificó la exención. Propuesta: excepción exacta para builders aprobados o split de payloads.",
++      "test": "ninguno nuevo; evidencia de enforce_length y tests existentes",
++      "repetitions": "n/a"
++    },
++    {
++      "id": "EV-08",
++      "finding": "H-08",
++      "type": "decisión producto/legal",
++      "input": "Cierre R2/R4 con COPY VERBATIM vs ONE-SHOT de pregunta.",
++      "expected": "Definir copy exacto por ruta y si termina o no en pregunta.",
++      "baseline": "Confirmado en código/prompt; R4 no trae pregunta, R2 tampoco; ONE-SHOT exige pregunta.",
++      "candidate": "PENDIENTE: sin gate de copy. Se propone contrato de copy aprobado y comparación exacta en egress.",
++      "test": "ninguno (decisión)",
++      "repetitions": "n/a"
++    }
++  ]
++}
+diff --git a/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/evidencia.json b/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/evidencia.json
+new file mode 100644
+index 0000000..23bfce9
+--- /dev/null
++++ b/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/evidencia.json
+@@ -0,0 +1,139 @@
++{
++  "ticket": "BOT-AUD-COHERENCIA-JUAN-PABLO-001",
++  "base_commit": "586d4013cb36e90847d20295780f1ce60df273e9",
++  "captured_at": "2026-12-29T22:18:19-05:00",
++  "read_only_firestore_check": {
++    "command": ".venv/bin/python (google.cloud.firestore Client(...).document(...).get(timeout=15))",
++    "observed": {
++      "exists": true,
++      "fields": ["synced_at", "synced_by", "system_instruction"],
++      "system_instruction_len": 11539,
++      "system_instruction_sha256": "dc66f8576b98871ef99821027eb709ce6de4146da65cec2ba23e767e4a2be84c",
++      "update_time": "2026-12-03T05:38:21.980038+00:00",
++      "read_time": "2026-12-30T03:06:37.327243+00:00",
++      "synced_at": "2026-08-20T18:30:19.577662Z",
++      "synced_by": "patch_prompt_ficha_tecnica_086"
++    },
++    "local_prompt_hashes": {
++      "app/core/prompts.py": "46e8d92ea80df1634231c90f064772ce4214531ce43ab3cf1441640188628b20",
++      "app/core/personality.json": "fb804dd205cd0b277f38304262aa41d54acfb3fdf56ba90de8096157473c7995",
++      "system_instruction": "dc66f8576b98871ef99821027eb709ce6de4146da65cec2ba23e767e4a2be84c",
++      "local_code_json_remote_equal": true
++    },
++    "note": "El hash de system_instruction se calcula sobre el string; el hash del archivo .py/.json incluye el envoltorio. Lectura sin escritura de Firestore."
++  },
++  "runtime_snapshot": {
++    "read_via": "google.auth.default + HTTP GET a run.googleapis.com/v2 y cloudbuild.googleapis.com",
++    "beta_service": "bot-tiendalasmotos-beta",
++    "beta_latest_ready_revision": "bot-tiendalasmotos-beta-00590-rmd",
++    "beta_revision_created": "2026-12-30T00:38:48.567797Z",
++    "beta_image_digest": "sha256:f217368cd8d172a539bf478006bb03911891111474415490cce4825668c3245e",
++    "beta_build_status": "SUCCESS",
++    "beta_build_source_object": "run-sources-tiendalasmotos-us-central1/services/bot-tiendalasmotos-beta/1798590904.763306-2b945675926740cfa627148c00ecb59e.zip",
++    "beta_source_commit": "NO VERIFICADO: Cloud Run/Build no trae anotación de commit; descarga del zip respondió 403",
++    "production_latest_ready_revision": "bot-tiendalasmotos-00507-64f",
++    "production_revision_created": "2026-12-28T22:55:39.378211Z",
++    "qwen_enabled_read": false,
++    "hybrid_routing_enabled_read": false,
++    "active_agentic_model_read": "gemini-2.5-flash",
++    "note": "La revisión beta existe y está 100% en latest; que su origen sea exactamente 586d401 no se pudo probar por metadata ni por descarga del source archive."
++  },
++  "effective_prompt_measurements": {
++    "method": "Captura del primer send_message en _generate_with_retry_async con cliente Gemini fake, texto y prospecto sintéticos, skip_greeting y forced_phase explícitos. No se imprimen ni persisten prompts con PII.",
++    "routes": [
++      {
++        "route": "first_contact",
++        "before_sha256_12": null,
++        "before_sha256": "d61bdeeebefce030541e3be7a0bcddc468b44ce97cf9a5dd673a8316447153d7",
++        "after_sha256": "d61bdeeebefce030541e3be7a0bcddc468b44ce97cf9a5dd673a8316447153d7",
++        "after_len": 12920,
++        "after_checks": {"saludo_permitido_NO": false, "destructive_rewrite": false, "error_referencia": false, "critical_identity": false, "oneshot_question": true, "brand_auteco": true, "brand_tienda": false}
++      },
++      {
++        "route": "warm_faq_sin_moto",
++        "before_sha256": "0e09124334830d6acd8447814f96bdb815f6c48f797a16d9366b2e1152a0a8a7",
++        "before_len": 13963,
++        "before_checks": {"saludo_permitido_NO": true, "destructive_rewrite": true, "error_referencia": true, "critical_identity": true, "oneshot_question": true},
++        "after_sha256": "6aa4ab7edd19b8415f269f90a7a3dcbda5c60438642aa02d9e31363633ebd43f",
++        "after_len": 13421,
++        "after_checks": {"saludo_permitido_NO": true, "destructive_rewrite": false, "error_referencia": false, "critical_identity": false, "oneshot_question": true, "brand_auteco": true, "brand_tienda": false}
++      },
++      {
++        "route": "profile_faq",
++        "before_sha256": "f96247ad75a8a18db2a5f63494c310cf330c68c54880ed8b614d3ea47d3a119d",
++        "before_len": 15483,
++        "after_sha256": "334406e0abd648914916e4e49fe83f585967be0ba55bae38fc6c0e17debd01e0",
++        "after_len": 15251,
++        "after_checks": {"saludo_permitido_NO": true, "destructive_rewrite": false, "error_referencia": false, "critical_identity": false, "oneshot_question": true}
++      },
++      {
++        "route": "closure_complete",
++        "after_sha256": "e6c8e996479714d5da3cadf92b8cc0d1ef363d11527d0df6351843e7902f937a",
++        "after_len": 15447,
++        "after_checks": {"saludo_permitido_NO": true, "destructive_rewrite": false, "error_referencia": false, "critical_identity": false, "oneshot_question": true}
++      }
++    ],
++    "interpretation": "La ruta warm ya no contiene las cinco marcas del defecto. La marca sigue siendo Auteco en el prompt; Tienda en los builders deterministas."
++  },
++  "hard_data_checks": {
++    "habeas_prompt_literal": {"len": 245, "sha256": "f0c5b0a89d35b4c117f33a45166c8ed9902b5ff7a4e93389f05f4b4c3bb212cc"},
++    "habeas_runtime_literal": {"len": 308, "sha256": "f519edbcc511d0c12fb0057256357582a17daac3ce34354d1a2c1b09f8d25998"},
++    "habeas_equal": false,
++    "paso3_plus_habeas": {"chars": 484, "lines": 3, "enforce_length_returns_same": true},
++    "route_499_none": 4,
++    "is_gas_negative_none": false,
++    "is_gas_negative_no": true,
++    "credit_tool_required": ["ocupacion_y_contrato", "ingresos_demostrables", "historial_datacredito"],
++    "credit_tool_properties": ["contrato", "entidad", "gastos_mensuales", "historial_datacredito", "ingresos_demostrables", "ingresos_mensuales", "mora_y_paz_salvo", "ocupacion_y_contrato", "plan_celular", "plazo_meses", "reportes", "tiene_gas_natural"],
++    "credit_tool_has_inicial": false,
++    "credit_tool_has_vivienda": false,
++    "tools_by_state": {
++      "PHASE_1": ["trigger_human_handoff", "search_catalog", "query_faq", "query_locations", "calculate_credit_score"],
++      "PHASE_2": ["trigger_human_handoff", "search_catalog", "query_faq", "query_locations", "calculate_credit_score"],
++      "PHASE_3": ["trigger_human_handoff", "search_catalog", "query_faq", "query_locations", "calculate_credit_score"],
++      "FAQ_ONLY_omit_credit": ["trigger_human_handoff", "search_catalog", "query_faq", "query_locations"]
++    }
++  },
++  "test_evidence": {
++    "full_suite_candidate": {"command": ".venv/bin/python -m pytest -q tests/", "result": "1982 passed, 1 warning, 2 subtests passed in 122.70s", "exit_code": 0},
++    "audit_contract": {"command": ".venv/bin/python -m pytest -q tests/test_bot_aud_coherencia_juan_pablo_001.py", "result": "7 passed in 0.62s", "exit_code": 0},
++    "parity_guard_before_candidate": {"command": ".venv/bin/python -m pytest -q -rs tests/test_fix_e_firestore_parity_guard.py", "result": "1 skipped (integration-sin-credenciales; DefaultCredentialsError /tmp/fake-key.json)"},
++    "parity_guard_after_candidate_with_ADC": {"command": ".venv/bin/python -m pytest -q -rs tests/test_fix_e_firestore_parity_guard.py", "result": "1 passed in 2.80s", "exit_code": 0},
++    "targeted_characterization_after_candidate": {"command": ".venv/bin/python -m pytest -q tests/test_cierre_rutas_010.py tests/test_cierre_ruta_legacy_h1.py tests/test_scoring_toolpath_parity_103.py tests/test_agentic_loop_async.py::test_category_to_specific_model_transition_no_fallback tests/test_egress_guard_service.py tests/test_firstmsg_credit_exception_103.py tests/test_followup_paso3_deterministic_009.py tests/test_paso1_presentation_104.py", "result": "162 passed in 1.58s", "exit_code": 0}
++  },
++  "fail_before_evidence": {
++    "method": "Copia aislada de git archive HEAD (586d401) en /tmp; se copió el test nuevo y sólo se retiró su import del helper nuevo para poder recolectar la prueba conductual. No se editó el repo de trabajo.",
++    "command": "git archive HEAD | tar -x -C <tmp>; cp tests/test_bot_aud_coherencia_juan_pablo_001.py <tmp>/tests/; pytest -q tests/test_bot_aud_coherencia_juan_pablo_001.py -k 'warm_faq or cierre_con_gas or faq_only'",
++    "result": "6 failed, 1 deselected in 0.81s",
++    "failed_tests": [
++      "test_warm_faq_no_recibe_reescritura_destructiva_ni_error_de_referencia",
++      "test_cierre_con_gas_ausente_o_ambiguo_no_llega_a_r4[None-None-None]",
++      "test_cierre_con_gas_ausente_o_ambiguo_no_llega_a_r4[-None-None]",
++      "test_cierre_con_gas_ausente_o_ambiguo_no_llega_a_r4[tal vez-None-None]",
++      "test_cierre_con_gas_ausente_o_ambiguo_no_llega_a_r4[None-None-Gas natural a su nombre]",
++      "test_faq_only_no_reenvia_tabla_de_credito_obsoleta_ni_bloque_muerto"
++    ]
++  },
++  "mutation_evidence": {
++    "method": "Copia temporal aislada del working tree; mutaciones de una línea y pytest focalizado; ninguna mutación tocó el repo fuente.",
++    "mutants": [
++      {"id": "M1", "mutation": "volver a inyectar CRITICAL IDENTITY sin condicionar a not skip_greeting", "result": "1 failed, 7 deselected (test warm)", "exit_code": 1},
++      {"id": "M2", "mutation": "desactivar el gate de gas: cambiar 'and closure_gas is None' por 'and False'", "result": "4 failed, 3 deselected (casos de gas)", "exit_code": 1},
++      {"id": "M3", "mutation": "reintroducir credit_matrix_rules en la negativa FAQ", "result": "1 failed, 6 deselected (test faq_only)", "exit_code": 1}
++    ]
++  },
++  "limitations": [
++    "No se encontraron trazas de conversaciones reales accesibles: no hay LANGFUSE_* en el entorno de ejecución. Sí existen artefactos de tráfico sintético beta en scripts/f4_5_traffic/results (p. ej. f5h-fix2-r5-20260825-0536) con corpus sintético y score 685/255; se usan sólo como evidencia de que la ruta de cierre se ejercitó, no como conducta real de clientes.",
++    "No se pudieron leer los logs de auditoría de Firestore (consulta Cloud Logging devolvió 0 entradas; las escrituras de datos pueden no estar auditadas).",
++    "No se pudo mapear la revisión beta a un SHA de commit: Cloud Run/Build no anotan SHA y la descarga del source archive respondió 403. Se conserva revisión, digest y timestamps.",
++    "No se corrieron jueces LLM ni se fijó rúbrica de lenguaje: el cambio candidato se limita a contratos deterministas (prompt efectivo, gates, function responses) y declara como pendientes las evaluaciones de copy legal/marca.",
++    "Las pruebas de mutación se corrieron en copia temporal; el repo final se probó completo una vez. No hay commit, push, deploy ni escritura de Firestore."
++  ],
++  "no_write_statement": {
++    "firestore_writes": 0,
++    "git_push": false,
++    "deploy": false,
++    "commit": false,
++    "files_created": ["docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/", "tests/test_bot_aud_coherencia_juan_pablo_001.py"]
++  }
++}
+diff --git a/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/informe.md b/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/informe.md
+new file mode 100644
+index 0000000..fc009be
+--- /dev/null
++++ b/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/informe.md
+@@ -0,0 +1,181 @@
++# Informe — BOT-AUD-COHERENCIA-JUAN-PABLO-001
++
++**Alcance:** Juan Pablo, bot/backend de Bot-TiendaLasMotos, rama `beta`.
++**Base auditada:** `586d4013cb36e90847d20295780f1ce60df273e9` (2026-12-29, 19:22 -05:00).
++**Fecha del snapshot:** 2026-12-29 22:18 -05:00.
++**Cambio candidato:** working tree local únicamente. Sin commit, push, deploy ni escritura en Firestore.
++
++## Dictamen
++
++No hay un P0 confirmado. Hay ocho P1: tres defectos técnicos corregidos en el candidato local (reescritura destructiva del prompt en contacto cálido, gas ausente/ambiguo convertido en rechazo R4 y rechazo FAQ con una copia obsoleta/bloque muerto) y cinco decisiones de autoridad que no se pueden resolver desde ingeniería sin inventar política (marca, texto de Habeas Data, excepción de longitud, copy de cierre contra regla de pregunta, y gate completo de matriz en fase 3). Hay además una debilidad P2 de gobernanza en el guard de paridad.
++
++La paridad Firestore↔repo↔JSON **sí** se verificó en solo lectura: el `system_instruction` vivo y las dos copias locales tienen SHA-256 `dc66f8576b98871ef99821027eb709ce6de4146da65cec2ba23e767e4a2be84c` y 11.539 caracteres. La paridad no demuestra conducta; de hecho, el prompt idéntico puede recibir instrucciones dinámicas que lo contradicen.
++
++No hubo acceso a trazas reales de clientes. Se usó evidencia determinista de código, tests, llamadas de prompt sintéticas y los artefactos de tráfico **sintético** beta del 2026-08-25 (por ejemplo `scripts/f4_5_traffic/results/f5h-fix2-r5-20260825-0536`, scores 685 y 255). El resultado de la suite candidata es **1982 passed, 2 subtests passed, 0 failed** en 122,70 s.
++
++## Hallazgos, por severidad
++
++### P1 — H-01: la reescritura de `skip_greeting` destruía reglas autorizadas e inyectaba un error falso
++
++- **Ruta:** contacto cálido (historia reciente, `skip_greeting=True`), sobre todo FAQ sin `moto_interest`.
++- **Evidencia base:** `app/services/ai_brain.py:1611-1691`; reescritura aplicada en `3117`; envelope `<saludo_permitido>NO` en `3140`; mandato final ONE-SHOT en `3195`; `CRITICAL IDENTITY RULE` en `3221`. El prompt transformado contenía a la vez PROHIBIDO saludar y “DEBE empezar con un saludo personalizado”.
++- **Mecanismo:** la heurística reemplazaba toda línea que contuviera “paso 1” (por ejemplo, la regla de foco `REGLA_DE_ENGANCHE_UNICO`), comentaba reglas con la subcadena “saludo” (incluida `PROHIBIDO REPETIR SALUDOS` y la prioridad de competencia) y, si no había `moto_interest`, agregaba `ERROR DE REFERENCIA` incluso cuando el usuario sólo preguntaba por requisitos de crédito.
++- **Reproducción:** el prompt sintético cálido previo pesaba 13.963 chars, hash `0e09124334830d6acd8447814f96bdb815f6c48f797a16d9366b2e1152a0a8a7`, y contenía `ERROR DE REFERENCIA`, `CRITICAL IDENTITY RULE` y `REGLA SUPRIMIDA POR skip_greeting`. La prueba nueva falla contra `HEAD` y pasa contra el candidato (`tests/test_bot_aud_coherencia_juan_pablo_001.py`). El prompt posterior pesa 13.421 chars y tiene hash `6aa4ab7edd19b8415f269f90a7a3dcbda5c60438642aa02d9e31363633ebd43f`.
++- **Remediación aplicada:** se eliminó `_assemble_skip_greeting_prompt` y su llamada; se dejó una sola fuente condicional (la línea base de PASO 1 ya consulta `<saludo_permitido>`); `CRITICAL IDENTITY RULE` se inyecta sólo si `not skip_greeting`. No se agregó prosa nueva. El test `test_warm_faq_no_recibe_reescritura_destructiva_ni_error_de_referencia` fija la conducta. Mutación M1 (volver a inyectar la regla sin condicionar) hace fallar el test.
++- **Estado:** **confirmado y corregido en el candidato local**; no desplegado.
++
++### P1 — H-02: gas ausente o ambiguo se convertía en `No` y producía R4
++
++- **Ruta:** cierre con score <500 y `tiene_gas_natural` ausente, vacío o no interpretable; también cuando la fila se “capturó” por `servicios_publicos="Gas natural a su nombre"`.
++- **Evidencia base:** `app/services/scoring_service.py:409-417` devuelve R4 cuando `is_gas_affirmative(...)` es falso; `tests/test_cierre_rutas_010.py:104-106` fija expresamente `resolve_cierre_route(score, None) == 4`. El prompt sólo autoriza R4 con gas negativo “No” (`app/core/prompts.py:79-80`). `_evaluate_profiling_matrix` acepta `servicios_publicos` con la palabra “gas” como dato capturado (`app/services/ai_brain.py:1230-1234`), pero ese texto no es un Sí/No canónico.
++- **Mecanismo:** la ausencia y el “No” terminaban en el mismo booleano falso. El único rechazo de herramienta en fase 3 era el de FAQ; no había gate PHASE_3 de gas. El resultado es una decisión adversa de crédito no autorizada por la política escrita.
++- **Reproducción:** `ScoringService().resolve_cierre_route(499, None)` devuelve `4`; el test nuevo parametriza gas ausente/vacío/“tal vez”/servicios y el prompt PHASE_3. Falla contra `HEAD` en los cuatro casos y pasa contra el candidato. La mutación M2 (desactivar el gate) vuelve a hacer fallar los cuatro.
++- **Remediación aplicada:** `is_gas_negative` distingue un “No/Nunca/False/0” explícito; `_resolve_closure_gas` resuelve `f_args` explícito → CRM explícito → ninguno; el gate `PHASE_3` rechaza `calculate_credit_score` y devuelve la pregunta canónica de gas si no hay ninguna respuesta explícita. En la ruta de cierre se usa ese valor resuelto. **La función pura `resolve_cierre_route` no cambió** (varios tests y llamadores la usan con `None`); el candidato bloquea la ruta principal del tool, no todos los llamadores auxiliares. Eso queda como residuo de alcance.
++- **Estado:** **confirmado y mitigado en la ruta principal**; residuo en llamadores directos y precedencia f_args>CRM deben revisarse con dueño de crédito.
++
++### P1 — H-03: rechazo FAQ con tabla incrustada obsoleta y referencia a un bloque eliminado
++
++- **Ruta:** turno FAQ_ONLY en el que el modelo invoca `calculate_credit_score` por error.
++- **Evidencia base:** `app/services/ai_brain.py:4342-4348` reenvía una tabla fija de requisitos y ordena responder con `<credit_matrix_rules> del system instruction`. Ese bloque ya no existe; el propio código lo llama “referencia muerta” en `1403`. La tabla incrustada omite “(Si presentan solo Cédula, la inicial sugerida es 150%)” que sí está en `app/services/faq_service.py:24-25`.
++- **Mecanismo:** la fuente de conocimiento se migró a `faq_service`/`query_faq` (`faq_service.py:1-11`), pero una ruta de rechazo conservó una copia parcial del texto viejo. El modelo puede responder con una versión incompleta de la regla de crédito.
++- **Reproducción:** test nuevo `test_faq_only_no_reenvia_tabla_de_credito_obsoleta_ni_bloque_muerto`; falla contra `HEAD`; pasa contra el candidato. Mutación M3 (reintroducir `credit_matrix_rules`) hace fallar la prueba.
++- **Remediación aplicada:** el mensaje de rechazo ahora remite a la respuesta de la herramienta `query_faq` y prohíbe sustituirla por memoria/una copia incrustada. No se agregó texto al prompt; se eliminó duplicación obsoleta.
++- **Estado:** **confirmado y corregido en el candidato local**. La autoridad final de la respuesta es `faq_service`; conviene que producto confirme que ese dataset es el aprobado.
++
++### P1 — H-04: denominación de marca contradictoria entre rutas
++
++- **Ruta:** cualquier presentación de identidad; afecta especialmente PASO 1 determinista versus salida del LLM.
++- **Evidencia:** `app/core/prompts.py:26` y `app/services/ai_brain.py:3182` dicen **“Auteco Las Motos”**. `app/services/ai_brain.py:49`, `app/services/paso1_presentation.py:41-43` y `docs/BUSINESS_RULES.md:1` dicen **“Tienda Las Motos”**; `.planning/PROJECT.md:1` habla de “Asesor de Auteco Las Motos”. El commit `fe6db8e` (2026-02-26) dice “total rebrand to Auteco Las Motos”, pero los captions “Tienda” son posteriores. No existe dueño/fecha de aprobación de marca en el repo.
++- **Impacto:** un mismo cliente puede recibir “Soy Juan Pablo, asesor de Tienda Las Motos” desde un caption canónico y “asesor de Auteco Las Motos” desde el modelo; la inconsistencia no es cosmética porque cambia la identidad comercial mostrada.
++- **Decisión pendiente D-01:** elegir Tienda, Auteco, o una regla de uso por contexto. Opciones y consecuencias en la sección de decisiones. **No se tocó** para no inventar marca.
++- **Estado:** **confirmado; decisión de producto/marca**.
++
++### P1 — H-05: dos literales de Habeas Data presentados como texto exacto
++
++- **Ruta:** PASO 4/consentimiento y `_get_pending_funnel_question(PHASE_2)`.
++- **Evidencia:** `app/core/prompts.py:57` contiene el literal A (245 chars, SHA-256 `f0c5b0a8…b212cc`); `app/services/ai_brain.py:59-63` define B (308 chars, SHA-256 `f519edbc…d25998`), usado en las ramas ciegas/followups (`4800`, `4880`, `5588` base). `_get_pending_funnel_question` devuelve A en `1306-1309`. Ambos comparten URL y gesto, pero difieren en el alcance del consentimiento: A pide “tratamiento de tus datos” para validar cupo con “nuestro sistema”; B pide “tratamiento de tus datos personales” para “darte las opciones de financiación”.
++- **Historia:** A fue sincronizado al prompt el 2026-08-20; B aparece en el commit `6cd04d7` (2026-12-10, túnel determinista 009). La antigüedad no deroga A y no hay acto legal que apruebe B.
++- **Impacto:** el consentimiento que ve el cliente puede variar según la ruta; el registro de auditoría no tiene un texto único que probar. Es riesgo legal, no sólo redacción.
++- **Decisión pendiente D-02:** aprobar un único texto (A, B, o uno nuevo revisado) y su hash/versión. Después, una sola constante/dato debe alimentar prompt y código, con prueba de digest.
++- **Estado:** **confirmado; `duplicado_divergente`; decisión legal pendiente**.
++
++### P1 — H-06: límite absoluto 4/350 contra exención efectiva para copy legal/financiero
++
++- **Ruta:** PASO 3 + PASO 4 determinista; cualquier texto que contenga el anchor.
++- **Evidencia:** `app/core/prompts.py:33` prohíbe exceder 4 líneas/350 caracteres “bajo ningún escenario”. `app/services/egress_guard_service.py:63-65` define `PROTECTED_ANCHORS = ("*Nota: Este es un valor aproximado.*",)`; `361-362` exime si el texto contiene el anchor. Medí `_build_blind_credit_copy(...) + _PASO4_HABEAS_SCRIPT`: **484 chars, 3 líneas**, y `enforce_length` lo devuelve intacto. `tests/test_egress_guard_service.py:212-224` lo exige así.
++- **Mecanismo:** el comentario dice que la exención es para scripts deterministas de cuota/Habeas, pero el código depende de una subcadena que cualquier texto del modelo también podría incluir. Además el prompt no documenta la excepción.
++- **Decisión pendiente D-03:** (A) mantener la exención legal/financiera y estrecharla a builders/plantillas aprobadas, actualizando la norma del prompt; o (B) aplicar 4/350 sin excepción y dividir cuota y Habeas en dos payloads (cada literal por separado cabe: 245 y 308). Producto/legal y dueño de WhatsApp deben elegir. No se implementó una elección.
++- **Estado:** **confirmado; conflicto normativo, decisión pendiente**.
++
++### P1 — H-07: `COPY VERBATIM` de cierre contra la regla de terminar siempre con pregunta
++
++- **Ruta:** cierre R1/R2/R3/R4.
++- **Evidencia:** `app/core/prompts.py:52` y `65` obligan a cerrar con una pregunta; `83` obliga `COPY VERBATIM` sin agregar nada; el refuerzo dinámico final en `app/services/ai_brain.py:3195` (base) repite “Tu respuesta debe terminar con UNA (1) sola pregunta”. Pero R2/R4 deterministas no terminan en pregunta (`app/services/ai_brain.py:4589-4600` base: R4 termina en punto) y el prompt no define el literal exacto completo de R1/R2/R3/R4: sólo lo describe. `tests/test_cierre_rutas_010.py` sólo verifica fragmentos, no igualdad de copy.
++- **Impacto:** el modelo recibe dos órdenes incompatibles y puede añadir una pregunta al rechazo/copy de revisión o dejar de cumplir la regla de cierre; no hay gate de egreso que compare el copy final con plantillas aprobadas.
++- **Decisión pendiente D-04:** aprobar copy literal por ruta y definir si R1–R4 terminan con pregunta. Después, la remediación correcta es un gate determinista de egreso sobre plantillas versionadas, no más texto de prompt.
++- **Estado:** **confirmado; conflicto/ambigüedad de policy; decisión producto/legal**.
++
++### P1 — H-08: `calculate_credit_score` no exige la matriz completa en PHASE_3
++
++- **Ruta:** cierre anticipado por error del LLM, especialmente turno MIXED de FAQ en PHASE_3.
++- **Evidencia base:** el handler sólo rechaza `PHASE_1` (`app/services/ai_brain.py:4295`) y FAQ abstracta; no consulta `_evaluate_profiling_matrix` en PHASE_3. `_apply_blind_credit_defaults` corre antes de distinguir el cierre consentido (`4362`) e inyecta `Empleado`, `SMLV`, `Sin experiencia`, `plan_celular=Sí`, etc. El freno FAQ MIXED autoriza “Simulación permitida: ejecuta calculate_credit_score” (`1386-1388`) sin exigir matriz completa. La política del prompt exige los 8 datos (`76`). El candidato sólo añadió el gate de gas.
++- **Reproducción:** el fixture `_phase3_prospect()` con sólo nombre/ciudad/ocupación y `tiene_gas_natural="No"` llega al handler sin gate de los otros siete campos; los tests existentes toleran ese estado. Se puede reproducir con un `FakeMotor` que devuelva score. No implementé el gate completo porque exige definir si `f_args` puede completar el CRM y cómo se tratan defaults de Crédito Ciego en una rama consentida.
++- **Remediación propuesta:** gate en el handler PHASE_3 con `_evaluate_profiling_matrix` combinado con campos explícitos del tool call; rechazar con la pregunta del siguiente pendiente. No agregar prosa. Requiere dueño de crédito/producto para el alcance y precedencia. Test propuesto: matriz con 7/8 y gas explícito → no debe fijar `_score_resultado` ni emitir copy de cierre.
++- **Estado:** **confirmado; parcialmente mitigado (gas); gate completo pendiente**.
++
++### P2 — H-09: el guard de paridad se saltaba en la suite y `--check` escribía evidencia
++
++- **Ruta:** gobernanza del prompt, no conversación.
++- **Evidencia base:** `tests/conftest.py:20` establece `GOOGLE_APPLICATION_CREDENTIALS=/tmp/fake-key.json`; el subproceso del guard hereda esa variable inexistente. La ejecución real previa dio `1 skipped (integration-sin-credenciales: DefaultCredentialsError /tmp/fake-key.json)`. Además `scripts/sync_full_prompt.py:132` llamaba `archive_evidence(report)` aunque `check_only=True`, contradiciendo “SOLO lectura”.
++- **Reproducción:** antes del arreglo, `pytest -q -rs tests/test_fix_e_firestore_parity_guard.py` → 1 skipped. Con el conftest estándar y ADC real, tras quitar la ruta ficticia cuando no existe, el mismo test → **1 passed in 2.80s** y no creó ningún JSON de evidencia. La lectura directa de Firestore ya había confirmado la paridad por SHA.
++- **Remediación aplicada:** el test sólo quita la variable si el archivo configurado no existe (permite ADC; sigue siendo skip real sin credenciales); el test también compara el set de archivos de evidencia antes/después; `--check` no llama `archive_evidence` y lo informa. Los tests conductuales nuevos corren sin credenciales. **No se puede afirmar que el guard sea gate duro en CI sin ADC**: sigue siendo integración opcional.
++- **Estado:** **confirmado y mitigado localmente**.
++
++### P2 — H-10: la ventaja de competencia exige una frase que la propia instrucción prohíbe inventar
++
++- **Ruta:** pivote de competencia verificado.
++- **Evidencia:** `app/core/prompts.py:44` exige “equivalente ideal y superior por [Ventaja]”; `app/services/ai_brain.py:2989-2997` (base) exige la misma frase canónica y a la vez “No inventar ‘potencia’, ‘confort’, ‘mejor’, ‘superior’, ‘ideal’, ‘equivalente’”. El renderer valida la ventaja contra `summary/features`.
++- **Interpretación A:** el superlativo es fórmula comercial fija y la ventaja debe estar respaldada. **Interpretación B:** “superior” sólo puede aparecer si la fuente lo dice; si no, no hay pivote. Las salidas difieren (pivote canónico vs `UNKNOWN_REFERENCE`). No hay dueño de marca para resolverlo. **No se tocó.**
++- **Estado:** **ambigua; decisión de marca**.
++
++### P2 — H-11: instrucciones de PASO 2 que el esquema de la herramienta no puede recibir
++
++- **Evidencia:** el prompt ordena inyectar `inicial="10%"` (`app/core/prompts.py:55`), pero la `FunctionDeclaration` de `calculate_credit_score` (`app/services/ai_brain.py:2471-2533` base) no declara `inicial`; tampoco declara `vivienda`, que sí forma parte de la matriz de 8. El backend suple inicial con `BLIND_CREDIT_DEFAULTS`/`resolve_initial_amount`; la instrucción literal es `no_aplicable_por_herramientas`.
++- **Impacto:** no hay pérdida inmediata porque el default se inyecta en código; el riesgo es que una futura versión del modelo/validador rechace argumentos no declarados y la obligación quede sólo en prosa.
++- **Remediación propuesta:** declarar explícitamente los campos que el modelo debe poder aportar (`inicial`, `vivienda`) o retirar del prompt la orden de enviarlos si el backend es su único dueño. No se agregó texto de prompt ni se cambió el esquema en este candidato.
++- **Estado:** **no aplicable por herramientas; decisión de contrato de esquema**.
++
++## Decisiones que requieren dueño
++
++| ID | Decisión | Opciones | Consecuencia si no se decide |
++|---|---|---|---|
++| D-01 | Denominación marca | Tienda / Auteco / uso contextual definido | captions y LLM siguen dando identidades distintas |
++| D-02 | Texto Habeas Data | A / B / texto legal nuevo con versión | consentimiento distinto según la ruta; evidencia legal ambigua |
++| D-03 | Excepción 4/350 | exención estrecha y documentada / split en dos payloads | el prompt promete algo que el egress no cumple, o se truncaría contenido legal |
++| D-04 | Copy R1–R4 vs pregunta | copy verbatim sin pregunta / copia+coletilla aprobada / plantilla por ruta | el modelo puede alterar el cierre por conflicto de órdenes |
++| D-05 | Precedencia gas si CRM y tool discrepan | CRM manda / f_args explícito manda / conflicto → preguntar | un estado inconsistente puede producir R4 o R1 distinto |
++| D-06 | Gate de matriz completa | exigir 8 campos / aceptar f_args / definir defaults permitidos | score y cierre con perfil incompleto |
++| D-07 | “superior” en competencia | fórmula fija verificable / sólo ventaja no valorativa / fuente explícita | pivote reprimido o afirmación no sustentada |
++
++Dueños propuestos, a confirmar: D-01 producto/marca; D-02 legal/Habeas Data; D-03 legal + producto + responsable de WhatsApp; D-04 crédito/producto/legal; D-05/D-06 crédito/producto; D-07 marca/legal.
++
++## Modelo de precedencia
++
++**Observado en el código:** gate determinista/validador/egress > prosa del prompt; dentro del prompt, el bloque dinámico de mayor recencia puede contradecir el bloque base; la reescritura de `skip_greeting` se aplicaba antes del envelope. Firestore no es la especificación completa.
++
++**Objetivo propuesto:**
++
++1. Decisión de dueño con fecha (legal, marca, crédito/producto) cuando exista.
++2. Gate determinista, esquema o dato canónico que la implemente.
++3. Resultado canónico de herramienta/CRM/máquina de estados.
++4. Envelope de sesión/fase.
++5. Prompt de voz/estilo.
++6. Texto libre del modelo.
++
++Si dos fuentes vigentes piden resultados distintos, se registra decisión y dueño; no se elige por antigüedad ni por implementar lo más cómodo. El detalle por afirmación está en `contrato_conductual.json`; la matriz y los casos de evaluación están en `matriz_rutas.json`.
++
++## Casos semilla: veredictos
++
++| Caso | Veredicto | Alcance |
++|---|---|---|
++| 1. Rewrite + envelope dinámico | **CONFIRMADO** | P1; corrige en candidato local y test EV-01 / M1 |
++| 2. Auteco vs Tienda | **CONFIRMADO** | decisión de marca no resuelta |
++| 3. Dos literales Habeas | **CONFIRMADO** | duplicado divergente; decisión legal |
++| 4. 4/350 y pregunta vs copy verbatim | **CONFIRMADO** | dos conflictos distintos; decisiones D-03 y D-04 |
++| 5. Guard de paridad | **CONFIRMADO** | antes 1 skipped por credencial ficticia; además `--check` escribía; candidato pasa con ADC y añade contrato conductual |
++
++## Evidencia y límites
++
++- **Comandos y resultados:** `evidencia.json` (hash del prompt, hashes de prompts efectivos antes/después, límites de score/gas, esquema de tool, pruebas y mutaciones).
++- **Suite candidata:** `.venv/bin/python -m pytest -q tests/` → **1982 passed, 2 subtests passed, 0 failed, 1 warning**.
++- **Contrato nuevo:** 7 tests. Contra la copia aislada de `HEAD` (sólo se retiró el import del helper nuevo para poder recolectar), los seis casos conductuales relevantes **fallaron**: 6 failed, 1 deselected. Contra el candidato: 7 passed.
++- **Mutaciones:** M1 (reintroducir CRITICAL IDENTITY sin condicionar): 1 fallo; M2 (apagar gate de gas): 4 fallos; M3 (reintroducir `credit_matrix_rules`): 1 fallo.
++- **Firestore:** lectura directa, sin escritura. `synced_at=2026-08-20T18:30:19.577662Z`, `synced_by=patch_prompt_ficha_tecnica_086`; `update_time=2026-12-03T05:38:21.980038Z`; lectura `2026-12-30T03:06:37.327243Z`. El log de auditoría de Cloud Logging no devolvió entradas.
++- **Deployment:** revisión beta `bot-tiendalasmotos-beta-00590-rmd` (creada `2026-12-30T00:38:48Z`, 100% latest), imagen `sha256:f217368c…3245e`; modelo activo leído `gemini-2.5-flash`; `qwen_enabled=false`, `hybrid_routing_enabled=false`. Cloud Run/Build no anota commit; la descarga del zip de sources respondió 403. Por eso la correspondencia exacta revisión↔SHA local no se declara verificada.
++- **Trazas:** no hay credenciales Langfuse en el entorno. Existen artefactos de tráfico sintético beta; no se usaron como conducta real.
++
++## Cambio candidato y rollback
++
++El diff exacto está en `cambio_candidato.diff` (se genera al final). Resumen:
++
++- `app/services/ai_brain.py`: eliminar el rewriter destructivo (87 líneas), condicionar CRITICAL IDENTITY, añadir resolución/gate de gas y reemplazar la tabla FAQ incrustada por remisión a `query_faq`.
++- `app/services/scoring_service.py`: `is_gas_negative`, separable de ausencia.
++- `scripts/sync_full_prompt.py`: `--check` ya no escribe evidencia local.
++- `tests/test_fix_e_firestore_parity_guard.py`: no heredar la credencial ficticia inexistente; comprobar que check-only no crea archivos.
++- `tests/test_agentic_loop_async.py`, `tests/test_fix_catalog_profile_001_v2.py`, `tests/test_hybrid_router_flag_factory.py`: adaptar pins y fixture al contrato nuevo (hash C4 del candidato).
++- `tests/test_bot_aud_coherencia_juan_pablo_001.py`: nuevo contrato determinista.
++
++**Rollback local:** revertir los archivos anteriores al commit base y borrar el test nuevo; el plan de despliegue (no ejecutado) es no prender el flag ni desplegar el candidato; si se desplegara en una revisión posterior, bastaría volver al 100% a la revisión `bot-tiendalasmotos-beta-00590-rmd` (comando a validar por operador antes de uso). No se tocó Firestore ni se sincronizó prompt; no hay que revertir datos.
++
++**No ejecutado:** commit, push, deploy, merge, sincronización de Firestore, cambios de flags, servicios de campaña. No se inventaron textos legales, reglas de crédito, marca ni copy de cierre.
++
++## Lista corta priorizada
++
++1. **Eliminar:** rewriter de `skip_greeting`, tabla FAQ incrustada, bloque muerto `credit_matrix_rules`. (hecho local)
++2. **Mover a código/datos:** gate de gas (hecho); gate de matriz completa, copy de cierre y texto legal único (propuestos, requieren decisión); `inicial`/`vivienda` al esquema o fuera del prompt.
++3. **Reescribir prompt:** sólo después de decisión de dueño: excepción 4/350, relación copy/pregunta, marca y Habeas. No añadir más reglas compensatorias.
++4. **No tocar:** URL-Lock, parser de catálogo, matriz de 8 campos, consentimiento verificado, lógica de bandas 499/500/749/750, fallback humano y resets.
++
++## Veredicto de cierre
++
++Auditoría y cambio candidato local completos para los defectos deterministas. La política que falta no se sustituyó por prosa: las decisiones de autoridad quedan explícitas, con opciones, dueño y consecuencia. No hay efecto en Firestore, producción ni CI remoto.
+diff --git a/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/rollback.md b/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/rollback.md
+new file mode 100644
+index 0000000..a953848
+--- /dev/null
++++ b/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/rollback.md
+@@ -0,0 +1,55 @@
++# Rollback del cambio candidato — BOT-AUD-COHERENCIA-JUAN-PABLO-001
++
++## Estado actual
++
++El cambio sólo existe en el working tree local sobre la rama `beta`. No hay
++commit, push, deploy, cambio de flag ni escritura en Firestore. Por tanto el
++rollback inmediato es descartar el working tree o revertir los hunks del diff.
++
++## Rollback local (antes de commit)
++
++1. Verificar el perímetro: `pwd` debe ser `/Users/tobiasgaitangallego/Bot-TiendaLasMotos`.
++2. Guardar evidencia del diff si se necesita trazabilidad (`git diff` ya está
++   copiado en `cambio_candidato.diff`).
++3. Revertir los archivos de producción y pruebas a `586d401`:
++
++   ```
++   git diff -- app/services/ai_brain.py app/services/scoring_service.py \
++     scripts/sync_full_prompt.py tests/test_fix_e_firestore_parity_guard.py \
++     tests/test_agentic_loop_async.py tests/test_fix_catalog_profile_001_v2.py \
++     tests/test_hybrid_router_flag_factory.py | git apply -R
++   ```
++
++   El comando es local y no toca índice, historial ni red. Comprobar con
++   `git diff --stat` que sólo quedan archivos nuevos sin trackear (si se
++   conservan).
++4. Borrar el test y los artefactos nuevos si se quiere volver exactamente a la
++   base:
++   `tests/test_bot_aud_coherencia_juan_pablo_001.py` y
++   `docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/`.
++5. Repetir la línea base: `.venv/bin/python -m pytest -q tests/`. La base
++   queda con 1.975 tests (1.982 del candidato menos los 7 tests nuevos); no
++   usar el conteo como única señal. Los 6 tests conductuales relevantes ya
++   fueron probados contra la copia de `HEAD` y fallan como se documenta.
++
++## Rollback si el cambio llegara a una revisión beta (no realizado)
++
++1. No ejecutar ningún rollback de Firestore: el candidato no sincronizó ni
++   modificó `configuracion/juan_pablo_personality`.
++2. El operador de Cloud Run debe comprobar la revisión previa real antes de
++   usarla. El snapshot de auditoría es:
++   - beta actual: `bot-tiendalasmotos-beta-00590-rmd`, 100% latest,
++     creada `2026-12-30T00:38:48Z`;
++   - imagen: `sha256:f217368cd8d172a539bf478006bb03911891111474415490cce4825668c3245e`.
++3. Un rollback de tráfico se haría con `gcloud run services update-traffic`
++   apuntando 100% a la revisión anterior validada; **no se ejecutó este
++   comando**. Verificar primero la lista de revisiones y el estado Ready.
++4. No cambiar `qwen_enabled` ni `hybrid_routing_enabled`: la auditoría los
++   leyó ambos en `false`; no son parte del cambio candidato.
++
++## Verificación de rollback lógico
++
++- Volver a `586d401` debe reintroducir los fallos demostrados por la copia
++  aislada de la base: 6 tests conductuales fallan (warm rewrite, gas gate y
++  FAQ obsoleta).
++- No tocar prompts.py, personality.json ni Firestore en ningún paso.
+diff --git a/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/README.md b/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/README.md
+new file mode 100644
+index 0000000..d1630f1
+--- /dev/null
++++ b/docs/audits/BOT-AUD-COHERENCIA-JUAN-PABLO-001/README.md
+@@ -0,0 +1,15 @@
++# Auditoría de coherencia conductual de Juan Pablo
++
++Ticket `BOT-AUD-COHERENCIA-JUAN-PABLO-001`. Base `586d401` (`beta`).
++
++| Archivo | Uso |
++|---|---|
++| [informe.md](informe.md) | Dictamen breve, hallazgos P1/P2, decisiones y límites |
++| [contrato_conductual.json](contrato_conductual.json) | Afirmaciones atómicas con autoridad, precedencia, enforcement, evidencia y estado |
++| [matriz_rutas.json](matriz_rutas.json) | Rutas, límites de score/gas, conducta esperada vs actual y casos de evaluación |
++| [evidencia.json](evidencia.json) | Hashes, comandos, resultados de tests/mutaciones, snapshot de deployment |
++| [rollback.md](rollback.md) | Reversión local y consideraciones si se llegara a desplegar |
++| [cambio_candidato.diff](cambio_candidato.diff) | Diff exacto del candidato local |
++
++El ticket no tocó Firestore, no hizo commit/push/deploy y no ejecutó una
++elección de marca, texto legal, copy de cierre ni regla de crédito.

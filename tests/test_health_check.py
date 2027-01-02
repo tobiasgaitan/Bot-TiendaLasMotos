@@ -35,7 +35,7 @@ def test_health_check_with_uninitialized_state(real_lifespan_client):
         # WHY "starting": catalog_ready is not set, so the endpoint reports degraded state
         assert json_data["status"] == "starting"
         assert json_data["catalog_ready"] is False
-        assert json_data["service"] == "Auteco Las Motos Backend"
+        assert json_data["service"] == "AUTECO Las Motos Backend"
         assert json_data["v6_config"] is None
 
     finally:

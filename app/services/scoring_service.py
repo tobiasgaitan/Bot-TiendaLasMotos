@@ -391,30 +391,37 @@ class ScoringService:
                 "is_fallback": True
             }
 
-    def resolve_cierre_route(self, score: int, tiene_gas_natural: Any = False) -> int:
+    def resolve_cierre_route(self, score: int, tiene_gas_natural: Any = False) -> Optional[int]:
         """
         [AUD-CIERRE-RUTAS-010] Resolvedor determinista de ruta de cierre de fase.
         Prioridad absoluta de bandas de score sobre strategy del motor (R-A).
         Gate de coherencia gas/Brilla (R-B) con normalización estricta (R-C).
+
+        [BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-05] Un gas ausente, ambiguo o
+        sin confirmar NO es un "No": no produce R4 silencioso. En ese caso el
+        resolvedor retorna ``None`` (cierre no determinable → el llamador debe
+        pedir confirmación del gas antes de cerrar).
 
         Banda canónica (aprobada v1.0):
           - R1 score >= 750     -> Banco
           - R2 500 <= score <= 749 -> Revisión humana
           - R3 score <= 499 + gas afirmativo -> Brilla
           - R4 score <= 499 + gas negativo   -> Rechazo
+          - None score <= 499 + gas ausente/ambiguo -> sin ruta de cierre
 
         Returns:
-            int: 1 (Banco), 2 (Revisión humana), 3 (Brilla), 4 (Rechazo)
+            Optional[int]: 1 (Banco), 2 (Revisión humana), 3 (Brilla),
+            4 (Rechazo) o None si el gas no está confirmado explícitamente.
         """
-        gas_ok = is_gas_affirmative(tiene_gas_natural)
-
         if score >= 750:
             return 1
         if score >= 500:
             return 2
-        if gas_ok:
+        if is_gas_affirmative(tiene_gas_natural):
             return 3
-        return 4
+        if is_gas_negative(tiene_gas_natural):
+            return 4
+        return None
 
 
 def is_gas_affirmative(value: Any) -> bool:
@@ -432,6 +439,25 @@ def is_gas_affirmative(value: Any) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"sí", "si"}
     return False
+
+
+def is_gas_negative(value: Any) -> bool:
+    """True only for an explicit negative gas answer (never for missing data).
+
+    [BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-05] El gas persistido en el CRM
+    manda y un ausente/ambiguo no se interpreta como negativo. Solo un "No"
+    explícito (False/0/"No"/"Nunca") autoriza la ruta adversa R4.
+    """
+    if value is False or value == 0:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in {"no", "nunca"}
+    return False
+
+
+def is_gas_explicit(value: Any) -> bool:
+    """True si el valor es una respuesta explícita Sí/No de gas natural."""
+    return is_gas_affirmative(value) or is_gas_negative(value)
 
 
 # Global instance

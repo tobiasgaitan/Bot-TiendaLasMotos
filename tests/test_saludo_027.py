@@ -87,7 +87,7 @@ async def test_saludo_027_p3_e2e_primer_contacto(monkeypatch):
     cerebro._catalog_service = mock_catalog
 
     COMPLIANT = (
-        "¡Hola Mario! Soy Juan Pablo, asesor de Tienda Las Motos. "
+        "¡Hola Mario! Soy Juan Pablo, asesor de AUTECO Las Motos. "
         "Ficha Tecnica: Victory MRX 125. 💰 Precio: $5.000.000. "
         "![Victory MRX 125](https://img.url/mrx125.png). "
         "¿Con quién tengo el gusto?"

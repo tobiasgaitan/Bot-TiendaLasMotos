@@ -79,7 +79,16 @@ def _phase3_prospect() -> dict:
         "habeas_data_accepted": True,
         "habeas_data_accepted_source": "explicit_user_affirmative",
         "habeas_data_accepted_sent": True,
+        # [D-06] Perfil 8/8: el gate de cierre PHASE_3 exige la matriz completa
+        # (CRM + argumentos explícitos) antes de ejecutar calculate_credit_score.
         "ocupacion": "Empleado",
+        "contrato": "Indefinido",
+        "ingresos_mensuales": "1705905",
+        "datacredito": "Al día",
+        "gastos_mensuales": "800000",
+        "tiene_gas_natural": "No",
+        "vivienda": "Propia",
+        "plan_celular": "Sí",
     }
 
 

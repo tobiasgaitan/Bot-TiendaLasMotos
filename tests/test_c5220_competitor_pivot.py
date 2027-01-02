@@ -17,7 +17,7 @@ MATCH_IMAGE = (
 CANONICAL_RESPONSE = "\n".join(
     [
         "No manejo la NKD 150 directamente, pero tengo la VICTORY BOMBER 125 TK "
-        "que es su equivalente ideal y superior por potencia y confort.",
+        "que es su equivalente por potencia y confort.",
         f"Ficha Tecnica: {MATCH_NAME}",
         MATCH_PRICE,
         "¿Quieres avanzar con esta moto?",
@@ -142,7 +142,7 @@ async def test_1_verified_competitor_pivot_bypasses_hallucinated_model_and_pcc_f
     assert len(calls) == 2, calls  # no 3 retries / PCC-LOOP-017
     assert result == CANONICAL_RESPONSE
     assert "No manejo la NKD 150 directamente" in result
-    assert "que es su equivalente ideal y superior por" in result
+    assert "que es su equivalente por" in result
     assert MATCH_NAME in result
     assert MATCH_PRICE in result
     assert "¡Qué pena! Tuve un inconveniente procesando esa búsqueda" not in result

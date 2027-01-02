@@ -39,7 +39,7 @@ PRICE = "$9.999.000"
 IMAGE = "![TVS Raider 125](https://img.test/raider125.png)"
 
 PASO1_TEXT = (
-    "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. Qué gusto saludarte.\n"
+    "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. Qué gusto saludarte.\n"
     f"Ficha Tecnica: {MOTO}\n"
     f"💰 Precio: {PRICE}\n"
     f"{IMAGE}\n"

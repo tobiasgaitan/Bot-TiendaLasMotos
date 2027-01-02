@@ -201,7 +201,7 @@ class TestIdentityLegalGate(unittest.TestCase):
             args, kwargs = mock_cerebro.pensar_respuesta.call_args
             self.assertEqual(args[0], "Sí")
             
-            mock_send_wa.assert_called_with("+573192564288", "Bypass Approved", phone_number_id="1021779847693778")
+            mock_send_wa.assert_called_with("+573192564288", "Bypass Approved", phone_number_id="1021779847693778", deterministic_legal=True)
             mock_ms.save_message.assert_any_call("+573192564288", "user", "Sí")
 
     @patch("app.routers.whatsapp.db")
@@ -608,7 +608,7 @@ class TestIdentityLegalGate(unittest.TestCase):
         mock_mem_module.memory_service = mock_ms
 
         mock_cerebro = AsyncMock()
-        mock_cerebro.pensar_respuesta = AsyncMock(return_value="Hola, soy Juan Pablo, asesor de Auteco Las Motos. ¿En qué moto estás interesado?")
+        mock_cerebro.pensar_respuesta = AsyncMock(return_value="Hola, soy Juan Pablo, asesor de AUTECO Las Motos. ¿En qué moto estás interesado?")
         mock_cerebro_class.return_value = mock_cerebro
 
         mock_message_buffer.add_message = AsyncMock(return_value=True)
@@ -692,7 +692,7 @@ class TestIdentityLegalGate(unittest.TestCase):
         mock_mem_module.memory_service = mock_ms
 
         mock_cerebro = AsyncMock()
-        mock_cerebro.pensar_respuesta = AsyncMock(return_value="Hola, soy Juan Pablo, asesor de Auteco Las Motos. ¡Claro que manejamos la Ninja 500! ¿Te gustaría financiarla?")
+        mock_cerebro.pensar_respuesta = AsyncMock(return_value="Hola, soy Juan Pablo, asesor de AUTECO Las Motos. ¡Claro que manejamos la Ninja 500! ¿Te gustaría financiarla?")
         mock_cerebro_class.return_value = mock_cerebro
 
         mock_message_buffer.add_message = AsyncMock(return_value=True)
@@ -747,7 +747,7 @@ class TestIdentityLegalGate(unittest.TestCase):
         mock_chat = AsyncMock()
         mock_response = MagicMock()
         mock_part = MagicMock()
-        mock_part.text = "Hola, soy Juan Pablo, asesor de Auteco Las Motos. ¡Claro que manejamos la Ninja 500!"
+        mock_part.text = "Hola, soy Juan Pablo, asesor de AUTECO Las Motos. ¡Claro que manejamos la Ninja 500!"
         mock_part.function_call = None
         mock_response.candidates = [MagicMock(content=MagicMock(parts=[mock_part]))]
         mock_chat.send_message = AsyncMock(return_value=mock_response)
@@ -760,7 +760,7 @@ class TestIdentityLegalGate(unittest.TestCase):
         
         # Aserciones rígidas de contenido e identidad
         self.assertIn("Juan Pablo", res, "La respuesta debe incluir el nombre del asesor.")
-        self.assertIn("Auteco Las Motos", res, "La respuesta debe incluir la presentación de la tienda.")
+        self.assertIn("AUTECO Las Motos", res, "La respuesta debe incluir la presentación de la tienda.")
         
         # Verificar que send_message haya sido llamado con el prompt con MANDATORY WARMTH
         mock_chat.send_message.assert_called_once()
@@ -794,7 +794,7 @@ class TestIdentityLegalGate(unittest.TestCase):
         mock_chat = AsyncMock()
         mock_response = MagicMock()
         mock_part = MagicMock()
-        mock_part.text = "Hola, soy Juan Pablo, asesor de Auteco Las Motos. ¡Claro que manejamos la Ninja 500!"
+        mock_part.text = "Hola, soy Juan Pablo, asesor de AUTECO Las Motos. ¡Claro que manejamos la Ninja 500!"
         mock_part.function_call = None
         mock_response.candidates = [MagicMock(content=MagicMock(parts=[mock_part]))]
         mock_chat.send_message = AsyncMock(return_value=mock_response)
@@ -868,7 +868,7 @@ class TestIdentityLegalGate(unittest.TestCase):
         # Historial de sesión existente (sesión ya iniciada)
         history = [
             {"role": "user", "content": "Hola, tienen la TVS Apache 160?"},
-            {"role": "model", "content": "Hola, soy Juan Pablo, asesor de Auteco Las Motos. ¡Claro que sí!"}
+            {"role": "model", "content": "Hola, soy Juan Pablo, asesor de AUTECO Las Motos. ¡Claro que sí!"}
         ]
         
         # Mensaje continuo sobre moto inexistente

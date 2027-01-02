@@ -64,7 +64,7 @@ def test_p_028_p1_caption_4l_primer_contacto():
 
     assert len(out.splitlines()) <= 4, f"Caption excede 4 líneas: {out!r}"
     assert len(out) <= 350, f"Caption excede 350 chars: {len(out)}"
-    assert "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos." in out
+    assert "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos." in out
     assert "Ficha Tecnica: Victory MRX 125" in out
     assert "💰 Precio: $5.000.000" in out
     assert "¿Te interesa esta moto?" in out
@@ -89,7 +89,7 @@ def test_p_028_p2_caption_4l_nombre_presente():
 
     assert len(out.splitlines()) <= 4, f"Caption excede 4 líneas: {out!r}"
     assert len(out) <= 350, f"Caption excede 350 chars: {len(out)}"
-    assert "¡Hola Mario! Soy Juan Pablo, asesor de Tienda Las Motos." in out
+    assert "¡Hola Mario! Soy Juan Pablo, asesor de AUTECO Las Motos." in out
     assert "Ficha Tecnica: Victory MRX 125" in out
     assert "💰 Precio: $5.000.000" in out
     assert "¿Te interesa esta moto?" in out
@@ -110,7 +110,7 @@ def test_p_028_p3_saludo_generico_primer_contacto():
             top_image=FAKE_IMG,
             user_name=user_name,
         )
-        assert "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos." in caption
+        assert "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos." in caption
         assert "¡Hola Mario!" not in caption
 
 

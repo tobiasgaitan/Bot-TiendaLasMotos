@@ -1450,6 +1450,7 @@ async def _pipeline_media_vision(
                             if prospect_data: prospect_data["phone"] = user_phone
 
                             followup = ""
+                            deterministic_legal_final = False
                             try:
                                 skip_greeting = _evaluate_skip_greeting(current_history, prospect_data, current_message_saved=False)
                                 final_response = await cerebro_ia.pensar_respuesta(
@@ -1462,16 +1463,25 @@ async def _pipeline_media_vision(
                             except HabeasDataBypassInterrupt as hdbi:
                                 logger.info("🛡️ [HABEAS-BYPASS-STICKER] Cortocircuito limpio capturado en el router de WhatsApp (Sticker). Aprobación inmediata.")
                                 final_response, followup = await _split_habeas_bypass(hdbi)
+                                deterministic_legal_final = not followup
 
                             if not final_response:
                                 final_response = "¡Estuvo bueno! 😅 Pero cuéntame, ¿en qué moto estabas pensando?"
+                                deterministic_legal_final = False
 
                             # [AUD-SCORE-PERSIST-001] Consume score marker once per turn.
                             score_marker = None
                             if prospect_data and isinstance(prospect_data, dict):
                                 score_marker = prospect_data.pop("_score_resultado", None)
 
-                            await _send_whatsapp_message(user_phone, final_response, phone_number_id=phone_number_id)
+                            _sticker_legal_kwargs = (
+                                {"deterministic_legal": True}
+                                if deterministic_legal_final else {}
+                            )
+                            await _send_whatsapp_message(
+                                user_phone, final_response, phone_number_id=phone_number_id,
+                                **_sticker_legal_kwargs,
+                            )
                             await ms.save_message(user_phone, "user", input_text)
                             if score_marker is not None:
                                 await ms.persist_credit_score_result(user_phone, score_marker, final_response)
@@ -1883,8 +1893,11 @@ async def _pipeline_audio(
                 except HabeasDataBypassInterrupt as hdbi:
                     logger.info("🛡️ [HABEAS-BYPASS-AUDIO] Cortocircuito limpio capturado en el router de WhatsApp (Audio). Aprobación inmediata.")
                     response_text, followup = await _split_habeas_bypass(hdbi)
-                    if prospect_data is not None and followup:
-                        prospect_data["_habeas_followup"] = followup
+                    if prospect_data is not None:
+                        if followup:
+                            prospect_data["_habeas_followup"] = followup
+                        # D-03: el payload único del bypass es plantilla determinista.
+                        prospect_data["_deterministic_legal_egress"] = not followup
                     is_approved = True
                     break
 
@@ -2195,7 +2208,8 @@ async def _send_habeas_followup(
         await _apply_payload_order_delay()
 
     dispatched = await _send_whatsapp_message(
-        user_phone, followup, phone_number_id=phone_number_id
+        user_phone, followup, phone_number_id=phone_number_id,
+        deterministic_legal=True,
     )
     if dispatched:
         logger.info(f"[PAYLOAD-ORDER] followup_dispatched wamid={wamid or 'none'}")
@@ -2372,8 +2386,11 @@ async def _pipeline_text_cognitive(
             except HabeasDataBypassInterrupt as hdbi:
                 logger.info("🛡️ [HABEAS-BYPASS] Cortocircuito limpio capturado en el router de WhatsApp. Aprobación inmediata.")
                 response_text, followup = await _split_habeas_bypass(hdbi)
-                if prospect_data is not None and followup:
-                    prospect_data["_habeas_followup"] = followup
+                if prospect_data is not None:
+                    if followup:
+                        prospect_data["_habeas_followup"] = followup
+                    # D-03: el payload único del bypass es plantilla determinista.
+                    prospect_data["_deterministic_legal_egress"] = not followup
                 is_approved = True
                 break
 
@@ -2642,6 +2659,13 @@ async def _pipeline_egress(
         catalog_top_name = prospect_data.pop("_catalog_top_name", None)
         catalog_top_image = prospect_data.pop("_catalog_top_image", None)
 
+    # [BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-03] Procedencia determinista:
+    # solo un cortocircuito backend (p. ej. HabeasDataBypassInterrupt con la
+    # plantilla cuota + Habeas) marca este flag. Un texto del LLM nunca lo trae.
+    deterministic_legal = False
+    if prospect_data and isinstance(prospect_data, dict):
+        deterministic_legal = bool(prospect_data.pop("_deterministic_legal_egress", False))
+
     # [BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001] Consume el estado efímero del
     # pivote verificado. Se poppea SIEMPRE para no contaminar el CRM ni el
     # siguiente turno. Sin contexto válido, se desactiva (fail-safe).
@@ -2887,6 +2911,8 @@ async def _pipeline_egress(
         if preserve_competitor_pivot:
             extra["preserve_competitor_pivot"] = True
             extra["competitor_pivot_context"] = competitor_pivot_context
+        if deterministic_legal:
+            extra["deterministic_legal"] = True
 
         # [BOT-BUILD-PASO1-PRESENTATION-104] Recibo del PASO 1 en el egreso
         # unificado: se sella DESPUÉS del envío exitoso (imagen Markdown + precio
@@ -2916,6 +2942,7 @@ async def _process_and_send_egress_message(
     recommended_model: Optional[str] = None,
     preserve_competitor_pivot: bool = False,
     competitor_pivot_context: Optional[Dict[str, Any]] = None,
+    deterministic_legal: bool = False,
 ):
     """
     [BOT-BUGFIX-UNIFIED-EGRESS-PIPELINE-125] Pipeline unificado de egreso de mensajes.
@@ -2978,25 +3005,36 @@ async def _process_and_send_egress_message(
                 caption = caption[:split_idx].strip()
             
             logger.info(f"📸 Strategy A (Caption): url={image_url}")
+            _legal_kwargs = (
+                {"deterministic_legal": True} if deterministic_legal else {}
+            )
             image_wamid = await _send_whatsapp_image(
                 user_phone,
                 image_url,
                 caption=caption,
                 phone_number_id=phone_number_id,
+                **_legal_kwargs,
                 **_pivot_kwargs,
             )
             
             if overflow_text:
                 logger.info(f"📤 Sending overflow text ({len(overflow_text)} chars)")
-                await _send_whatsapp_message(user_phone, overflow_text, phone_number_id=phone_number_id)
+                await _send_whatsapp_message(
+                    user_phone, overflow_text, phone_number_id=phone_number_id,
+                    **_legal_kwargs,
+                )
             
             # Store the cleaned text for history to avoid raw markdown clutter
             response_text = cleaned_response_text 
         else:
+            _legal_kwargs = (
+                {"deterministic_legal": True} if deterministic_legal else {}
+            )
             await _send_whatsapp_message(
                 user_phone,
                 response_text,
                 phone_number_id=phone_number_id,
+                **_legal_kwargs,
                 **_pivot_kwargs,
             )
         
@@ -3456,6 +3494,7 @@ def _coerce_caption_price_lock(
     *,
     preserve_competitor_pivot: bool = False,
     competitor_pivot_context: Optional[Dict[str, Any]] = None,
+    deterministic_legal: bool = False,
 ) -> str:
     r"""
     [BOT-BUILD-PRICE-LOCK-037 + T3-074] Wrapper price-aware de enforce_length.
@@ -3469,6 +3508,10 @@ def _coerce_caption_price_lock(
       T3: rescue top-4 con línea compacta canónica; si no es posible, log forense.
     """
     try:
+        # [BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-03] Plantilla determinista
+        # exenta por procedencia: no se aplica coerción de longitud.
+        if deterministic_legal:
+            return caption
         if not _caption_has_price(caption):
             return egress_guard.enforce_length(caption)
 
@@ -3716,6 +3759,7 @@ async def _send_whatsapp_message(
     meta_sender=None,
     preserve_competitor_pivot: bool = False,
     competitor_pivot_context: Optional[Dict[str, Any]] = None,
+    deterministic_legal: bool = False,
 ) -> bool:
     """
     Send WhatsApp message via WhatsAppService.
@@ -3740,7 +3784,9 @@ async def _send_whatsapp_message(
         )
         if _pivot_rescue is not None:
             message_text = _pivot_rescue
-    message_text = egress_guard.enforce_length(message_text)
+    message_text = egress_guard.enforce_length(
+        message_text, deterministic_legal=deterministic_legal
+    )
     try:
         await meta_sender.send_text_message(to_phone, message_text, phone_number_id=phone_number_id)
         return True
@@ -3876,6 +3922,7 @@ async def _send_whatsapp_image(
     turn_id: Optional[str] = None,
     preserve_competitor_pivot: bool = False,
     competitor_pivot_context: Optional[Dict[str, Any]] = None,
+    deterministic_legal: bool = False,
 ) -> bool:
     """Send Image via WhatsAppService.
 
@@ -3898,17 +3945,25 @@ async def _send_whatsapp_image(
         )
         if caption:
             caption = _restore_paso1_closing_question(caption)
+            _legal_kwargs = (
+                {"deterministic_legal": True} if deterministic_legal else {}
+            )
             return await _send_whatsapp_message(
-                to_phone, caption, phone_number_id=phone_number_id, meta_sender=meta_sender
+                to_phone, caption, phone_number_id=phone_number_id, meta_sender=meta_sender,
+                **_legal_kwargs,
             )
         return False
     image_url = safe_image_url
     if caption:
+        _legal_kwargs = (
+            {"deterministic_legal": True} if deterministic_legal else {}
+        )
         caption = _coerce_caption_price_lock(
             caption,
             turn_id=turn_id,
             preserve_competitor_pivot=preserve_competitor_pivot,
             competitor_pivot_context=competitor_pivot_context,
+            **_legal_kwargs,
         )
         # [BOT-BUILD-F5-PROBE-DEBUG-006] Post-coerción: el cierre canónico se
         # verifica sobre el caption efectivo, sin alterar el resultado de

@@ -63,7 +63,7 @@ def _canonical(
     return "\n".join(
         [
             f"No manejo la {competitor} directamente, pero tengo la "
-            f"{name} que es su equivalente ideal y superior por {advantage}.",
+            f"{name} que es su equivalente por {advantage}.",
             f"Ficha Tecnica: {name}",
             price,
             "¿Quieres avanzar con esta moto?",

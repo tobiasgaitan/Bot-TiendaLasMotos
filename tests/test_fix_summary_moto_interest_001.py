@@ -89,7 +89,7 @@ async def test_fix_summary1_prompt_carries_pivot_rule_and_not_obsolete_wipe():
     assert "déjalo vacío o no la extraigas" not in prompt
     assert "PROHIBIDO guardar marcas de la competencia" not in prompt
 
-    # La guarda anti-competencia se conserva: solo modelos de Tienda Las Motos
+    # La guarda anti-competencia se conserva: solo modelos de AUTECO Las Motos
     assert "INMUTABLE contra la competencia" in prompt
 
     # Mecanismo complementario intacto (NO tocado por el fix)

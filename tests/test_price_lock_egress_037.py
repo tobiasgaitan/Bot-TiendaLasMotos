@@ -52,7 +52,7 @@ def test_p1_m1_lineas_happy_path_credito():
     imagen extraída, todo dentro del contrato 4L/350c.
     """
     text = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "¡Claro que tenemos crédito! Te presento la ⭐ TOP RESULT:\n"
         "Ficha Tecnica: TVS RAIDER 125\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
@@ -88,7 +88,7 @@ def test_p2_m2_chars_ficha_larga():
         "garantia extendida de fabrica."
     )
     text = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         f"{ficha_larga}\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
         f"![TVS RAIDER 125]({IMG_URL})\n"
@@ -113,7 +113,7 @@ def test_p3_t0_byte_identico_salvage_028():
     debe colapsar a T0 y ser byte-idéntico a enforce_length directo.
     """
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos.\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos.\n"
         "Ficha Tecnica: Victory MRX 125\n"
         "💰 Precio: $5.000.000\n"
         f"![Victory MRX 125]({IMG_URL})\n"
@@ -146,7 +146,7 @@ def test_p4_t0_byte_identico_fallback_021():
 def test_p5_t0_sin_precio_byte_identico():
     """Sin $ en el caption el wrapper no debe alterar nada."""
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "¿Te interesa esta moto?"
     )
     out = _coerce_caption_price_lock(caption, turn_id="P5")
@@ -162,7 +162,7 @@ async def test_p6_integration_send_image_z3():
     caption M1 debe llegar a Meta con el precio preservado tras la coerción.
     """
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "¡Claro que tenemos crédito! Te presento la ⭐ TOP RESULT:\n"
         "Ficha Tecnica: TVS RAIDER 125\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
@@ -211,7 +211,7 @@ async def test_p7_needs_inject_z2_double_coercion(monkeypatch):
     )
 
     response_text = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "¡Claro que tenemos crédito! Te presento la ⭐ TOP RESULT:\n"
         "Ficha Tecnica: TVS RAIDER 125\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
@@ -248,7 +248,7 @@ def test_p8_t3_residual_logs_forensic(caplog):
     conserva el comportamiento actual y deja log forense 🚨 [PRICE-LOCK].
     """
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "Línea de contexto adicional número dos\n"
         "Línea de contexto adicional número tres\n"
         "$6.790.000 es el precio de la moto\n"
@@ -271,7 +271,7 @@ async def test_p9_turn_id_propagation_to_price_lock_log(caplog):
     cuando dispara T1/T2/T3.
     """
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "¡Claro que tenemos crédito! Te presento la ⭐ TOP RESULT:\n"
         "Ficha Tecnica: TVS RAIDER 125\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
@@ -301,7 +301,7 @@ def test_p10_merge_anchor_ignores_bare_dollar_decoy():
     Un decoy tipo 'Cuotas desde $200.000' no debe pegarse a la Ficha Tecnica.
     """
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "Te doy toda la info de la Raider 125\n"
         "Ficha Tecnica: TVS RAIDER 125\n"
         "Cuotas desde $200.000 con crédito directo\n"
@@ -326,7 +326,7 @@ def test_p11_h3_prosa_unica_linea_dollar():
     Mordida: eliminar la rama R1.4 (unicidad) → P11 FAIL.
     """
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "¡Claro que tenemos crédito directo! 🏍️\n"
         "Ficha Tecnica: VICTORY NEW LIFE 125\n"
         "La NEW LIFE 125 es perfecta para la ciudad y arranca en $7.690.000 lista para financiar.\n"
@@ -357,7 +357,7 @@ def test_p12_h2_ficha_parrafo_con_precio_embebido():
         "Precio: $7.690.000 (incluye SOAT, Matrícula, y tramites)"
     )
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "¡Claro que tenemos crédito directo, estrenarla es muy fácil! 🏍️\n"
         f"{ficha_larga}\n"
         "¿Te interesa esta moto?"
@@ -377,7 +377,7 @@ def test_p12b_h2_ficha_degenerate_model_cond2():
     del split NUNCA emite 'Ficha Tecnica:  ·' y SIEMPRE conserva 💰 Precio.
     """
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "Ficha Tecnica: — disponible por $7.690.000 (incluye SOAT, Matrícula, y tramites)\n"
         "¿Te interesa esta moto?"
     )
@@ -398,7 +398,7 @@ def test_p13_multi_dollar_ambiguous_stays_t3(caplog):
     Mordida: anclar siempre la primera $ → P13 FAIL.
     """
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "Ficha Tecnica: TVS RAIDER 125\n"
         "Te doy toda la info de financiación\n"
         "Cuotas desde $200.000 con crédito directo\n"
@@ -423,7 +423,7 @@ def test_p15_precios_plural_keyword_multi_dollar():
     Mordida: revertir a \bprecio\b (sin plural) → P15 FAIL (T3 ambiguo).
     """
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "Ficha Tecnica: VICTORY NEW LIFE 125\n"
         "Te doy toda la info de financiación\n"
         "Cuotas desde $200.000 con crédito directo\n"
@@ -457,7 +457,7 @@ def test_p16_ficha_text_first_cond2_plus_nits():
         "Precio: $7.690.000 (Incluye SOAT y Matrícula)"
     )
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "¡Claro que tenemos crédito directo, estrenarla es muy fácil! 🏍️\n"
         f"{ficha_text_first}\n"
         "¿Te interesa esta moto?"
@@ -526,7 +526,7 @@ def test_p17_live_repro_383_254_rescue_preserves_price(caplog):
         "garantía extendida de fábrica, colores disponibles."
     )
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "¡Claro que tenemos crédito directo, estrenarla es muy fácil! 🏍️\n"
         "Te doy toda la info de financiación para que armes el plan perfecto.\n"
         f"{ficha_larga}\n"
@@ -553,7 +553,7 @@ def test_p18_t3_ficha_off_window(caplog):
     inyecta junto al saludo y sobrevive.
     """
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "¡Claro que tenemos crédito directo! 🏍️\n"
         "Te doy toda la info de financiación para que armes el plan perfecto.\n"
         "Con este crédito las cuotas son muy cómodas y el proceso es 100% digital.\n"
@@ -586,7 +586,7 @@ def test_p19_t3_char_truncation_rescue_keeps_full_amount(caplog):
         "peso 127 kg garantía extendida colores negro y blanco."
     )
     caption = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "¡Claro que tenemos crédito directo, estrenarla es muy fácil! 🏍️\n"
         "Te doy toda la info de financiación para que armes el plan perfecto con cuotas cómodas y aprobación inmediata.\n"
         "Además, el crédito incluye seguro de deuda y opción de refinanciación sin comisiones ocultas.\n"
@@ -610,7 +610,7 @@ def test_p20_forensic_label_anchor_merged_but_truncated():
     y 'merge existió pero se perdió post-coerción'.
     """
     merge_exists_but_truncated = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "¡Claro que tenemos crédito directo! 🏍️\n"
         "Te doy toda la info de financiación para que armes el plan perfecto.\n"
         "Ficha Tecnica: TVS RAIDER 125\n"
@@ -618,7 +618,7 @@ def test_p20_forensic_label_anchor_merged_but_truncated():
         "¿Te interesa esta moto?"
     )
     no_merge_possible = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "Línea de contexto adicional\n"
         "Otra línea de contexto\n"
         "$6.790.000 es el precio de la moto\n"
@@ -636,7 +636,7 @@ def test_p21_no_regression_other_paths():
     """
     # T0 byte-idéntico
     t0 = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos.\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos.\n"
         "Ficha Tecnica: Victory MRX 125\n"
         "💰 Precio: $5.000.000\n"
         "¿Te interesa esta moto?"
@@ -649,7 +649,7 @@ def test_p21_no_regression_other_paths():
 
     # T1/T2 exitoso (P1/P2-like)
     t1 = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "¡Claro que tenemos crédito! Te presento la ⭐ TOP RESULT:\n"
         "Ficha Tecnica: TVS RAIDER 125\n"
         "💰 Precio: $6.790.000 (incluye SOAT, Matrícula, y tramites)\n"
@@ -664,7 +664,7 @@ def test_p21_no_regression_other_paths():
 
     # T3-rescue no se dispara cuando no hay Ficha (preserva P8)
     no_ficha = (
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. 😊\n"
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. 😊\n"
         "Línea de contexto adicional número dos\n"
         "Línea de contexto adicional número tres\n"
         "$6.790.000 es el precio de la moto\n"
@@ -706,7 +706,7 @@ def test_p22_greeting_with_literal_price_prefix_excluded(caplog):
 # ──────────────── P23/P24 COMPETITOR-PIVOT (BOT-BUILD-FAQ-BYPASS-COMPETENCIA-001) ────────────────
 _PIVOT_LINE = (
     "No manejo la Boxer directamente, pero tengo la TVS SPORT 100 ELS "
-    "que es su equivalente ideal y superior por su eficiencia y diseño."
+    "que es su equivalente por su eficiencia y diseño."
 )
 _PIVOT_CONTEXT = {
     "pivot_line": _PIVOT_LINE,

@@ -200,18 +200,19 @@ class TestLengthCoercion:
         assert "\n\n\n" not in out
 
     def test_paso4_legal_script_fits(self):
-        # El script legal del PASO 4 (prompt SSOT) debe pasar intacto.
+        # El literal único del PASO 4 (D-02) cabe en el límite 4/350.
         script = (
-            "Para hacer el estudio formal y validar tu cupo exacto con nuestro sistema, "
-            "¿me autorizas el tratamiento de tus datos? (Política: "
-            "https://tiendalasmotos.com/politica-de-privacidad). "
+            "Para hacer el estudio formal de tu crédito y darte las opciones de financiación, "
+            "¿me autorizas el tratamiento de tus datos personales de acuerdo con nuestra política de privacidad? "
+            "(Política: https://tiendalasmotos.com/politica-de-privacidad). "
             "Solo confírmame con un 'Sí' o con un emoji de pulgar arriba (👍)."
         )
         assert guard.enforce_length(script) == script
 
     def test_protected_cuota_script_exempt(self):
-        # Invariante 2: el script canónico cuota+Habeas (PASO 3/4, ai_brain)
-        # excede 350 chars pero es contenido legal obligatorio → EXENTO.
+        # [D-03] Invariante 2: el "mensaje legal/financiero determinista"
+        # (PASO 3/4, plantilla generada por código) excede 350 chars y queda
+        # exento SOLO cuando el call-site declara su procedencia determinista.
         script = (
             "Si te interesa a crédito con la inicial de $650,000, "
             "las cuotas a 24 meses serían aproximadamente de $356,934 "
@@ -221,7 +222,23 @@ class TestLengthCoercion:
             "(Política: https://tiendalasmotos.com/politica-de-privacidad). Solo confírmame con un 'Sí' o con un emoji de pulgar arriba (👍)."
         )
         assert len(script) > 350
-        assert guard.enforce_length(script) == script
+        assert guard.enforce_length(script, deterministic_legal=True) == script
+
+    def test_llm_imitating_legal_literal_is_not_exempt(self):
+        # [D-03] Negativo: un texto del LLM que copia el ancla y el literal
+        # legal NO obtiene la exención por contenido; queda sujeto a 4/350.
+        llm_text = (
+            "Si te interesa a crédito con la inicial de $650,000, "
+            "las cuotas a 24 meses serían aproximadamente de $356,934 "
+            "(incluye SOAT y Matrícula). *Nota: Este es un valor aproximado.*"
+            "\n\nPara hacer el estudio formal de tu crédito y darte las opciones de financiación, "
+            "¿me autorizas el tratamiento de tus datos personales de acuerdo con nuestra política de privacidad? "
+            "(Política: https://tiendalasmotos.com/politica-de-privacidad). Solo confírmame con un 'Sí' o con un emoji de pulgar arriba (👍)."
+        )
+        out = guard.enforce_length(llm_text)
+        assert len(out) <= 350
+        assert len(out.splitlines()) <= 4
+        assert out != llm_text
 
 
 # ---------------------------------------------------------------------------

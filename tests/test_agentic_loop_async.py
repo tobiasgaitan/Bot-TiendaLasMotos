@@ -2026,20 +2026,6 @@ async def test_consecutive_catalog_search_suppresses_greeting():
         assert "bienven" not in response2_lower
 
 
-def test_assemble_skip_greeting_prompt_rewrites_paso1():
-    cerebro = CerebroIA()
-    from app.core.prompts import JUAN_PABLO_SYSTEM_INSTRUCTION
-    
-    modified = cerebro._assemble_skip_greeting_prompt(JUAN_PABLO_SYSTEM_INSTRUCTION)
-    
-    # Assert PASO 1 got rewritten
-    assert "- PASO 1 (Enganche de Valor): Tienes PROHIBIDO saludar" in modified
-    # Assert it has the unbreakable rule at the end
-    assert "INSTRUCCIÓN INQUEBRANTABLE: skip_greeting es True" in modified
-    # Assert other greetings rules are suppressed/annotated
-    assert "REGLA SUPRIMIDA POR skip_greeting" in modified or "PROHIBIDO saludar" in modified
-
-
 @pytest.mark.asyncio
 async def test_category_to_specific_model_transition_no_fallback():
     """
@@ -2072,14 +2058,16 @@ async def test_category_to_specific_model_transition_no_fallback():
             "history": history.copy() if history else []
         })
         
-        # Para el test, vamos a simular el prompt assembly de forma interna para asertar que no
-        # contiene la instrucción de error de referencia:
+        # El prompt autorizado (sin reescritura destructiva) no inyecta el
+        # falso "ERROR DE REFERENCIA" durante una transición categoría→modelo.
         instruction = cerebro._get_current_instruction()
-        assembled = cerebro._assemble_skip_greeting_prompt(instruction, prospect_data, texto)
-        
-        # El prompt ensamblado NO debe contener la instrucción de error de referencia:
-        assert "ERROR DE REFERENCIA" not in assembled, "El prompt inyectó el error de referencia en la transición categoría -> modelo!"
-        assert "BÚSQUEDA PRIORITARIA" in assembled, "El prompt debió inyectar la instrucción de búsqueda prioritaria!"
+        assert "ERROR DE REFERENCIA" not in instruction
+        # [N-2] Aserción fuerte: el mandato concreto de búsqueda prioritaria
+        # del PASO 1 debe estar literalmente en la instrucción autorizada.
+        assert (
+            "PASO 1 (Enganche de Valor): Si el cliente pregunta por una moto, "
+            "usa search_catalog."
+        ) in instruction
         
         # Retornamos la respuesta simulada exitosa
         return "Aquí tienes la TVS Sport 100. Cuesta $6.200.000. ![TVS Sport](http://img) Ficha Tecnica: 100cc"
@@ -2238,7 +2226,7 @@ async def test_perimeter_short_tokens_and_greeting_bypass():
             
             history = [
                 {"role": "user", "content": "Hola"},
-                {"role": "model", "content": "Hola, soy Juan Pablo, asesor de Auteco Las Motos. ¿En qué moto estás interesado?"}
+                {"role": "model", "content": "Hola, soy Juan Pablo, asesor de AUTECO Las Motos. ¿En qué moto estás interesado?"}
             ]
             
             response = await cerebro.pensar_respuesta(
@@ -2251,7 +2239,8 @@ async def test_perimeter_short_tokens_and_greeting_bypass():
             
             # Check that the prompt contains skip_greeting instructions
             assert len(calls_made) == 1
-            assert "INSTRUCCIÓN INQUEBRANTABLE: skip_greeting es True" in calls_made[0]
+            assert "<saludo_permitido>NO</saludo_permitido>" in calls_made[0]
+            assert "DO NOT under any circumstance start your response" in calls_made[0]
             assert prospect_data["moto_interest"] == "Victory Venom 14"
             
             # 3. Test Greeting Suppression remains active in transition
@@ -2318,8 +2307,7 @@ async def test_perimeter_short_tokens_and_greeting_bypass():
             # grounding de catálogo). El propósito del pin (perímetro + greeting
             # bypass) se preserva íntegro en las aserciones siguientes.
             assert len(calls_made) == 2
-            assert "INSTRUCCIÓN INQUEBRANTABLE: skip_greeting es True" in calls_made[0]
+            assert "<saludo_permitido>NO</saludo_permitido>" in calls_made[0]
+            assert "DO NOT under any circumstance start your response" in calls_made[0]
             assert prospect_data_transition["moto_interest"] == "Kawasaki Ninja 500"
-
-
 

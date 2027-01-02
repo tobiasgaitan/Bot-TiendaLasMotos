@@ -29,7 +29,7 @@ MATCH: dict[str, Any] = {
 CANONICAL_RESPONSE = "\n".join(
     [
         "No manejo la NKD 150 directamente, pero tengo la VICTORY BOMBER 125 TK "
-        "que es su equivalente ideal y superior por estilo retro.",
+        "que es su equivalente por estilo retro.",
         f"Ficha Tecnica: {MATCH_NAME}",
         MATCH_PRICE,
         "¿Quieres avanzar con esta moto?",

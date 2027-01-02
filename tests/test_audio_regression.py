@@ -334,7 +334,7 @@ async def test_audio_post_reset_credit_intent_no_fallback():
     }
 
     credit_response = (
-        "¡Hola! Soy Juan Pablo de Tienda Las Motos. "
+        "¡Hola! Soy Juan Pablo de AUTECO Las Motos. "
         "Claro que sí, el crédito lo manejamos directamente y las cuotas dependen del plazo."
     )
 

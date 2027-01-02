@@ -494,13 +494,13 @@ def test_promptrestore003_fuentes_armonizadas_texto_definitivo():
         # Las 4 rutas del cierre de fase (redacción exacta del texto definitivo)
         assert "Si el JSON indica score igual o mayor a 750 puntos" in src, f"Ruta 1 (Banco >=750) ausente en {name}"
         assert "Si el JSON indica score entre 500 y 749 puntos" in src, f"Ruta 2 (Revisión Humana 500-749) ausente en {name}"
-        assert "Un compañero revisará estos datos y se contactará contigo" in src, f"Texto revisión humana ruta 2 ausente en {name}"
+        assert "¡Perfecto! Un compañero se contactará contigo para ayudarte con el siguiente paso del estudio de crédito." in src, f"Copy final R1-R3 ausente en {name}"
         assert "Si el JSON indica score igual o menor a 499 puntos Y el dato de Gas Natural de la matriz es afirmativo" in src, f"Ruta 3 (Brilla <=499 + gas) ausente en {name}"
         assert "Si el JSON indica score igual o menor a 499 puntos Y el dato de Gas Natural de la matriz es negativo" in src, f"Ruta 4 (Rechazo <=499 sin gas) ausente en {name}"
         assert "no es posible aprobar el crédito" in src, f"Texto de rechazo ruta 4 ausente en {name}"
-        # Invariante (b): PASO 4 neutral ('nuestro sistema')
-        assert "validar tu cupo exacto con nuestro sistema" in src, \
-            f"PASO 4 neutral ('nuestro sistema') ausente en {name}"
+        # Invariante (b): PASO 4 usa el literal único aprobado (D-02)
+        assert "Para hacer el estudio formal de tu crédito y darte las opciones de financiación, ¿me autorizas el tratamiento de tus datos personales de acuerdo con nuestra política de privacidad? (Política: https://tiendalasmotos.com/politica-de-privacidad). Solo confírmame con un 'Sí' o con un emoji de pulgar arriba (👍)." in src, \
+            f"Literal único de Habeas Data ausente en {name}"
         # Invariante (c): Visual-Lock Markdown explícito en sección de competencia
         assert "incluye OBLIGATORIAMENTE la imagen en formato Markdown `![Nombre_Moto](URL_devuelta_por_search_catalog)`" in src, \
             f"Visual-Lock Markdown explícito ausente en la sección de competencia de {name}"

@@ -2015,7 +2015,7 @@ async def test_pensar_respuesta_faq_only_brake_block_e2e():
         assert "<intercepcion_faq>faq_only</intercepcion_faq>" in prompt, "Falta tag intercepcion_faq=faq_only"
         # [BOT-PLAN-FIX-HARDCODE-ENTITY-LEAK-007] Pin actualizado al script neutral
         # verbatim del PASO 4 (la aserción anterior pineaba la fuga "sistema de Brilla").
-        assert "Para hacer el estudio formal y validar tu cupo exacto con nuestro sistema" in prompt, "Falta pregunta pendiente textual de Habeas Data"
+        assert "Para hacer el estudio formal de tu crédito y darte las opciones de financiación, ¿me autorizas el tratamiento de tus datos personales de acuerdo con nuestra política de privacidad? (Política: https://tiendalasmotos.com/politica-de-privacidad). Solo confírmame con un 'Sí' o con un emoji de pulgar arriba (👍)." in prompt, "Falta literal único de Habeas Data en el prompt"
         assert "PROHIBIDO:" in prompt, "Falta prohibición en FAQ brake block"
 
         # Verificar que calculate_credit_score no está en las tools

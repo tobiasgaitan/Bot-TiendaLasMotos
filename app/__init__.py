@@ -1,5 +1,5 @@
 """
-Tienda Las Motos - WhatsApp Bot Backend
+AUTECO Las Motos - WhatsApp Bot Backend
 FastAPI application for motorcycle sales automation
 """
 

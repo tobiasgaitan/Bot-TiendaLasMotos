@@ -38,9 +38,9 @@ def build_canonical_paso1_caption(
     """Build the canonical PASO 1 caption from canonical catalog values."""
     parts: List[str] = []
     if user_name and user_name != "desconocido":
-        parts.append(f"¡Hola {user_name}! Soy Juan Pablo, asesor de Tienda Las Motos.")
+        parts.append(f"¡Hola {user_name}! Soy Juan Pablo, asesor de AUTECO Las Motos.")
     else:
-        parts.append("¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos.")
+        parts.append("¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos.")
     if top_name:
         parts.append(f"Ficha Tecnica: {top_name}")
     if top_price:

@@ -104,9 +104,19 @@ _C4_PINNED_HASHES: dict[str, str] = {
     # `_paso1_credit_exception`, helper reutilizable de la rama ciega y capa
     # reforzante de prompt. Sin cambios en `prompts.py`, `personality.json`,
     # `_pipeline_egress` ni Firestore `configuracion/juan_pablo_personality`.
-    "app/services/ai_brain.py": "ca31dd9b50dd126bed2276b938e1dcd8cf519b23bf187598aadc627f6a2b703c",
-    "app/core/prompts.py": "46e8d92ea80df1634231c90f064772ce4214531ce43ab3cf1441640188628b20",
-    "app/core/personality.json": "fb804dd205cd0b277f38304262aa41d54acfb3fdf56ba90de8096157473c7995",
+    # [BOT-AUD-COHERENCIA-JUAN-PABLO-001] Re-pin local del cambio candidato:
+    # elimina la reescritura destructiva del prompt en warm, condiciona la
+    # regla CRITICAL IDENTITY a saludo permitido, bloquea el cierre con gas
+    # ausente/ambiguo y retira la tabla FAQ incrustada/bloque muerto de la
+    # negativa de tool. Sin tocar prompts.py, personality.json ni Firestore.
+    # [BOT-BUILD-COHERENCIA-JUAN-PABLO-001] Re-pin bajo decisiones aprobadas
+    # D-01..D-07: marca "AUTECO Las Motos", literal único de Habeas Data,
+    # excepción de longitud por procedencia determinista, copy R1-R4, precedencia
+    # de gas, gate de matriz completa en PHASE_3 y frase de competencia sin
+    # superlativo automático. Sin tocar Firestore.
+    "app/services/ai_brain.py": "de773e8d252f153750285cca6584f7de3b5363800622e04f56c4bdc58be35127",
+    "app/core/prompts.py": "0f7b0e40595b0c4f4f2c856f4bb77e34de2f4d4a0ecb2d82e797a2791de1dfe5",
+    "app/core/personality.json": "9b748a17bb2af218faa590e820661170e7e43aa0196612634bb52ae83c8f8dfe",
 }
 
 

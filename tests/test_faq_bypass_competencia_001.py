@@ -35,10 +35,10 @@ from app.services.ai_brain import (
     _validated_competitor_pivot_context,
 )
 
-# --- Evidencia cruda verbatim (512 chars) -----------------------------------
-RAW_BOXER_OUTPUT = """¡Hola! Soy Juan Pablo, tu asesor comercial de Auteco Las Motos.
+# --- Evidencia cruda verbatim (495 chars; frase canónica D-07) --------------
+RAW_BOXER_OUTPUT = """¡Hola! Soy Juan Pablo, tu asesor comercial de AUTECO Las Motos.
 
-No manejo la Boxer directamente, pero tengo la TVS SPORT 100 ELS que es su equivalente ideal y superior por su eficiencia y diseño.
+No manejo la Boxer directamente, pero tengo la TVS SPORT 100 ELS que es su equivalente por su eficiencia y diseño.
 Ficha Tecnica: TVS SPORT 100 ELS
 $6.649.999 (incluye SOAT, Matrícula y trámites)
 ![TVS SPORT 100 ELS](https://firebasestorage.googleapis.com/v0/b/tiendalasmotos.appspot.com/o/products%2F1772677731765_SPORT-ELS.png?alt=media&token=88e5e2a2-98ab-49f9-8591-0b1a05bf0d61)
@@ -85,8 +85,8 @@ def _real_context():
 
 
 # --- Reproducción real Boxer ------------------------------------------------
-def test_real_boxer_raw_output_is_verbatim_512():
-    assert len(RAW_BOXER_OUTPUT) == 512
+def test_real_boxer_raw_output_is_verbatim_495():
+    assert len(RAW_BOXER_OUTPUT) == 495
 
 
 def test_real_boxer_pivot_is_lost_by_current_coercion():
@@ -179,7 +179,7 @@ def test_render_preserves_pivot_and_never_invents_advantage():
     rendered = _render_competitor_pivot_caption(parts)
     assert rendered is not None
     assert parts["pivot_line"] in rendered
-    assert "superior por su eficiencia y diseño" in rendered
+    assert "equivalente por su eficiencia y diseño" in rendered
     assert len(rendered.splitlines()) <= 4
     assert len(rendered) <= 350
 
@@ -655,13 +655,13 @@ def test_f3_accepts_canonical_price_formats_without_touching_anchor():
 
 LONG_PIVOT = (
     "No manejo la Boxer directamente, pero tengo la TVS SPORT 100 ELS "
-    "que es su equivalente ideal y superior por su eficiencia, economía, "
+    "que es su equivalente por su eficiencia, economía, "
     "durabilidad, respaldo de marca, red de talleres y bajo costo de "
     "mantenimiento en cada uno de sus componentes y servicios."
 )
 COMPACT_PIVOT = (
     "No manejo la Boxer directamente, pero tengo la TVS SPORT 100 ELS "
-    "que es su equivalente ideal y superior por su eficiencia."
+    "que es su equivalente por su eficiencia."
 )
 
 

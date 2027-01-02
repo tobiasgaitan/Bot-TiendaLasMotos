@@ -17,9 +17,14 @@ from datetime import datetime
 
 from app.utils.json_processor import clean_json_voorhees
 from app.core.exceptions import HabeasDataBypassInterrupt
+from app.core.prompts import HABEAS_DATA_CONSENT_TEXT
 from app.services.credit_faq_taxonomy import is_abstract_credit_faq, classify_credit_turn, TurnIntent
 from app.services.faq_service import get_faq_answer, get_location_info
-from app.services.scoring_service import is_gas_affirmative, scoring_service
+from app.services.scoring_service import (
+    is_gas_affirmative,
+    is_gas_negative,
+    scoring_service,
+)
 from app.services.financial_service import SIMULATION_ENTITY
 from app.services import credit_term
 from app.services import paso1_gate
@@ -46,7 +51,7 @@ _PASO1_GATE_MANDATE = (
     "recibido el PASO 1 de presentación. Está PROHIBIDO calcular cuota, simular "
     "financiación o pedir Habeas Data en este turno. Tu única acción permitida es "
     "ejecutar el PASO 1 completo: 1) saludo cálido y presentación como Juan Pablo, "
-    "asesor de Tienda Las Motos; 2) recomienda la moto de interés con su imagen "
+    "asesor de AUTECO Las Motos; 2) recomienda la moto de interés con su imagen "
     "Markdown ![Modelo](URL), su precio exacto con '$' y la línea literal "
     "'Ficha Tecnica: <modelo>'; 3) cierra con una pregunta abierta de perfilamiento. "
     "El PASO 2 (cuota + Habeas Data) se ejecutará en el siguiente turno, cuando el "
@@ -54,12 +59,19 @@ _PASO1_GATE_MANDATE = (
 )
 
 # [BOT-BUILD-FOLLOWUP-PASO3-DETERMINISTIC-009] PASO 4 verbatim: script de
-# autorización Habeas Data. Única fuente del literal para el short-circuit y
-# para las ramas ciegas existentes; el texto no se parafrasea.
-_PASO4_HABEAS_SCRIPT = (
-    "Para hacer el estudio formal de tu crédito y darte las opciones de financiación, "
-    "¿me autorizas el tratamiento de tus datos personales de acuerdo con nuestra política de privacidad? "
-    "(Política: https://tiendalasmotos.com/politica-de-privacidad). Solo confírmame con un 'Sí' o con un emoji de pulgar arriba (👍)."
+# autorización Habeas Data. [BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-02]
+# Única fuente del literal (compartido con el prompt vía prompts.py).
+_PASO4_HABEAS_SCRIPT = HABEAS_DATA_CONSENT_TEXT
+
+# [BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-04] Copy final literal aprobado
+# para los cierres R1, R2 y R3, y literal final de R4.
+_CIERRE_COPY_R123 = (
+    "¡Perfecto! Un compañero se contactará contigo para ayudarte con el "
+    "siguiente paso del estudio de crédito."
+)
+_CIERRE_COPY_R4 = (
+    "Lastimosamente por esta ocasión no es posible aprobar el crédito por "
+    "las políticas de nuestros aliados financieros."
 )
 
 # [BOT-BUILD-FOLLOWUP-PASO3-DETERMINISTIC-009] Capa reforzante: mandato de
@@ -300,6 +312,55 @@ def _is_filled(value: Any) -> bool:
     return value is not None and str(value).strip() != ""
 
 
+def _explicit_gas_value(value: Any) -> Optional[Any]:
+    """Devuelve el valor crudo solo si es un Sí/No explícito de gas natural."""
+    if is_gas_affirmative(value) or is_gas_negative(value):
+        return value
+    return None
+
+
+def _closure_gas_conflict(
+    prospect_data: Optional[Dict[str, Any]],
+    f_args: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """True si CRM y argumento traen valores explícitos distintos de gas.
+
+    [BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-05] Un conflicto no se resuelve
+    eligiendo: el gas queda sin confirmar y debe volver a preguntarse.
+    """
+    crm_raw = _explicit_gas_value((prospect_data or {}).get("tiene_gas_natural"))
+    arg_raw = _explicit_gas_value((f_args or {}).get("tiene_gas_natural"))
+    if crm_raw is None or arg_raw is None:
+        return False
+    return is_gas_affirmative(crm_raw) != is_gas_affirmative(arg_raw)
+
+
+def _resolve_closure_gas(
+    prospect_data: Optional[Dict[str, Any]],
+    f_args: Optional[Dict[str, Any]] = None,
+):
+    """Resuelve gas explícito para cierre con el CRM como base (D-05).
+
+    - El dato persistido en el CRM es la base y prevalece.
+    - El argumento de la herramienta/modelo SOLO completa lo que falta en el
+      CRM; nunca contradice un dato persistido.
+    - Si ambos traen valores explícitos distintos → conflicto: ``None`` (gas
+      sin confirmar; el gate vuelve a preguntar).
+    - Ausencia o texto ambiguo → ``None`` (nunca se infiere "No").
+    """
+    crm_raw = _explicit_gas_value((prospect_data or {}).get("tiene_gas_natural"))
+    arg_raw = _explicit_gas_value((f_args or {}).get("tiene_gas_natural"))
+    if crm_raw is not None and arg_raw is not None:
+        if is_gas_affirmative(crm_raw) != is_gas_affirmative(arg_raw):
+            return None
+        return crm_raw
+    if crm_raw is not None:
+        return crm_raw
+    if arg_raw is not None:
+        return arg_raw
+    return None
+
+
 def _format_initial_phrase(inicial: float) -> str:
     """Copy canónico de la inicial: monto en pesos, o 'sin inicial' si es 0.
 
@@ -400,6 +461,23 @@ def resolve_initial_amount(raw_initial: Any, precio_comercial: Any) -> float:
     if value < 0:
         raise ValueError(f"inicial negativa inválida: {raw_initial!r}")
     return value
+
+
+def _apply_closure_simulation_defaults(f_args: Any) -> Dict[str, Any]:
+    """[BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-06] Defaults permitidos en el
+    CIERRE (PHASE_3): solo parámetros de simulación que NO son datos del
+    cliente (entidad e inicial). Los ocho datos de la matriz jamás se
+    completan con valores por defecto en el cierre.
+    """
+    try:
+        args = dict(f_args or {})
+        for key in ("entidad", "inicial"):
+            if not _is_filled(args.get(key)):
+                args[key] = BLIND_CREDIT_DEFAULTS[key]
+        return args
+    except Exception as e:
+        logger.exception(f"❌ [CLOSURE-DEFAULTS] Fallo aplicando defaults de simulación: {e}")
+        return f_args
 
 
 def _apply_blind_credit_defaults(f_args: Any, prospect_data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -585,7 +663,7 @@ def _competitor_pivot_advantage(ai_response: str) -> str:
     if not pivot:
         return ""
     canonical = re.search(
-        r"\bque es su equivalente ideal y superior por\s+(?P<advantage>.+)$",
+        r"\bque es su equivalente por\s+(?P<advantage>.+)$",
         pivot["pivot_line"],
         re.IGNORECASE,
     )
@@ -835,7 +913,7 @@ def _render_verified_competitor_pivot(
 
     pivot_line = pivot_context["pivot_line"]
     canonical = re.search(
-        r"\bque es su equivalente ideal y superior por\s+(?P<advantage>.+)$",
+        r"\bque es su equivalente por\s+(?P<advantage>.+)$",
         pivot_line,
         re.IGNORECASE,
     )
@@ -1243,6 +1321,109 @@ class CerebroIA:
         next_pending = next((label for label, value in rows if not value), None)
         return rows, next_pending
 
+    def _closure_profile_rows(
+        self,
+        prospect_data: Optional[Dict[str, Any]],
+        f_args: Optional[Dict[str, Any]],
+        closure_gas: Optional[Any],
+    ) -> Tuple[List[Tuple[str, Optional[Any]]], Optional[str]]:
+        """[BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-06] Estado de la matriz para
+        el gate de CIERRE (PHASE_3).
+
+        Diferencia con ``_evaluate_profiling_matrix`` (checklist del prompt):
+          - Usa datos canónicos del CRM completados por argumentos EXPLÍCITOS
+            del turno (f_args). No usa defaults ni heurísticas legacy
+            (``servicios_publicos``) para gas/plan.
+          - El gas solo cuenta si está confirmado explícitamente por
+            ``_resolve_closure_gas`` (CRM base; argumento solo si falta CRM;
+            conflicto → sin confirmar).
+        """
+        crm = prospect_data or {}
+        args = f_args or {}
+
+        def _arg(*keys):
+            for k in keys:
+                v = args.get(k)
+                if _is_filled(v):
+                    return v
+            return None
+
+        def _crm(key):
+            v = crm.get(key)
+            return v if _is_filled(v) else None
+
+        ocupacion = _arg("ocupacion", "ocupacion_y_contrato") or _crm("ocupacion")
+        contrato = self._contract_row_value({
+            "ocupacion": ocupacion,
+            "contrato": _arg("contrato") or _crm("contrato"),
+        })
+        ingresos = _arg(
+            "ingresos_mensuales", "ingresos_demostrables", "ingresos"
+        ) or _crm("ingresos_mensuales")
+        reportes = _arg("datacredito", "historial_datacredito") or _crm("datacredito")
+        gastos = _arg("gastos_mensuales", "gastos_vivienda") or _crm("gastos_mensuales")
+        vivienda = _arg("vivienda") or _crm("vivienda")
+        plan_celular = _arg("plan_celular") or _crm("plan_celular")
+
+        rows = [
+            ("Ocupación", ocupacion),
+            ("Contrato", contrato),
+            ("Ingresos", ingresos),
+            ("Reportes Datacrédito", reportes),
+            ("Gastos mensuales", gastos),
+            ("Gas natural (Brilla)", closure_gas),
+            ("Vivienda", vivienda),
+            ("Plan celular", plan_celular),
+        ]
+        next_pending = next((label for label, value in rows if not value), None)
+        return rows, next_pending
+
+    def _hydrate_closure_args_from_crm(
+        self,
+        f_args: Optional[Dict[str, Any]],
+        prospect_data: Optional[Dict[str, Any]],
+        closure_gas: Optional[Any],
+    ) -> Dict[str, Any]:
+        """Completa f_args con datos canónicos del CRM para que el scoring del
+        cierre use las respuestas persistidas (nunca defaults de simulación).
+        """
+        args = dict(f_args or {})
+        crm = prospect_data or {}
+
+        def _arg_filled(*keys) -> bool:
+            return any(_is_filled(args.get(k)) for k in keys)
+
+        def _crm_fill(target: str, keys: Tuple[str, ...], crm_keys: Tuple[str, ...]):
+            if _arg_filled(*keys):
+                return
+            for ck in crm_keys:
+                v = crm.get(ck)
+                if _is_filled(v):
+                    args[target] = v
+                    return
+
+        _crm_fill(
+            "ocupacion_y_contrato",
+            ("ocupacion_y_contrato", "ocupacion"),
+            ("ocupacion",),
+        )
+        _crm_fill("contrato", ("contrato",), ("contrato",))
+        _crm_fill(
+            "ingresos_demostrables",
+            ("ingresos_demostrables", "ingresos_mensuales"),
+            ("ingresos_mensuales",),
+        )
+        _crm_fill(
+            "historial_datacredito",
+            ("historial_datacredito", "datacredito"),
+            ("datacredito",),
+        )
+        _crm_fill("plan_celular", ("plan_celular",), ("plan_celular",))
+        _crm_fill("gastos_vivienda", ("gastos_mensuales",), ("gastos_mensuales",))
+        if closure_gas is not None:
+            args["tiene_gas_natural"] = closure_gas
+        return args
+
     def _build_routing_hint(
         self,
         phase: str,
@@ -1298,16 +1479,10 @@ class CerebroIA:
         if phase == "PHASE_2_HABEAS_DATA":
             is_accepted = data.get("habeas_data_accepted") is True
             if not is_accepted:
-                # [BOT-PLAN-FIX-HARDCODE-ENTITY-LEAK-007] Script verbatim del PASO 4
-                # del prompt (neutralidad de entidad: "nuestro sistema"). Erradica el
-                # residuo stale "mediante nuestro sistema de Brilla de Gases" que el
-                # prompt ya había saneado en PROMPT-RESTORE-EXACT-003. Conserva el link
-                # físico (disparador de habeas_data_accepted_sent y del guard FIX-004).
-                return (
-                    "Para hacer el estudio formal y validar tu cupo exacto con nuestro sistema, "
-                    "¿me autorizas el tratamiento de tus datos? (Política: https://tiendalasmotos.com/politica-de-privacidad). "
-                    "Solo confírmame con un 'Sí' o con un emoji de pulgar arriba (👍)."
-                )
+                # [BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-02] Literal único
+                # aprobado de autorización de Habeas Data (misma fuente que el
+                # PASO 4 del prompt y las ramas ciegas).
+                return HABEAS_DATA_CONSENT_TEXT
             if not p_name:
                 return "¿Podrías indicarme tu nombre completo?"
             if not p_ciudad:
@@ -1608,88 +1783,6 @@ La FAQ no avanza el embudo. {one_shot}
         logger.info("🧠 Loaded system instruction from code constant (Fallback)")
         return JUAN_PABLO_SYSTEM_INSTRUCTION
 
-    def _assemble_skip_greeting_prompt(self, instruction: str, prospect_data: Optional[Dict[str, Any]] = None, texto: str = "") -> str:
-        """
-        Runtime Prompt Assembly helper to suppress/rewrite greeting rules when skip_greeting is True.
-        """
-        try:
-            lines = instruction.splitlines()
-            new_lines = []
-            for line in lines:
-                line_lower = line.lower()
-                # If the line defines PASO 1 (Enganche) or similar, rewrite it to forbid greetings
-                if ("paso 1" in line_lower or "paso1" in line_lower or "enganche de valor" in line_lower):
-                    new_lines.append("- PASO 1 (Enganche de Valor): Tienes PROHIBIDO saludar, decir 'Hola', dar la bienvenida o presentarte como Juan Pablo. Inicia tu respuesta directamente presentando la motocicleta (información, Imagen y Precio).")
-                # If the line orders greetings, welcoming, or presenting yourself, suppress or modify it
-                elif "saludo" in line_lower or "saludar" in line_lower or "bienvenida" in line_lower or "presentarse" in line_lower or "preséntate" in line_lower:
-                    if "eres" in line_lower and "juan pablo" in line_lower:
-                        # Maintain identity but forbid greeting/presenting
-                        new_lines.append(line + " (NOTA: Tienes PROHIBIDO saludar o presentarte en este mensaje, inicia directamente con la motocicleta).")
-                    else:
-                        # Suppress conflictive greeting rule
-                        new_lines.append(f"# [REGLA SUPRIMIDA POR skip_greeting: {line}]")
-                else:
-                    new_lines.append(line)
-            
-            assembled = "\n".join(new_lines)
-            # Append absolute unbreakable instruction
-            assembled += (
-                "\n\n⚠️ INSTRUCCIÓN INQUEBRANTABLE: skip_greeting es True. "
-                "Tienes estrictamente PROHIBIDO saludar (ej. decir 'Hola', 'Buenos días', 'Buenas tardes'), "
-                "dar la bienvenida o hacer presentaciones personales (ej. decir 'Soy Juan Pablo'). "
-                "Inicia tu respuesta directamente con la presentación de la motocicleta."
-            )
-
-            # --- CORRECCIÓN COLISIÓN TRANSICIÓN CATEGORÍA A MODELO ---
-            # Evitamos inyectar la instrucción de error de referencia si el usuario menciona
-            # explícitamente una moto del catálogo en su mensaje, previniendo falsos negativos.
-            moto_interest = prospect_data.get("moto_interest") if prospect_data else None
-            if not moto_interest or not str(moto_interest).strip():
-                has_explicit_model = False
-                if self._catalog_service and texto:
-                    t_norm = texto.lower().strip()
-                    # Reutilizar el pool cached pre-hidratado llamando directamente a get_all_items()
-                    items = self._catalog_service.get_all_items()
-                    for item in items:
-                        ref_val = str(item.get("ref", "")).lower().strip()
-                        name_val = str(item.get("name", "")).lower().strip()
-                        if (ref_val and ref_val in t_norm) or (name_val and name_val in t_norm):
-                            has_explicit_model = True
-                            break
-                        
-                        # Check search_tags / searchBy
-                        search_tags = item.get("search_tags", []) or item.get("searchBy", [])
-                        if isinstance(search_tags, list):
-                            for tag in search_tags:
-                                tag_norm = str(tag).lower().strip()
-                                if tag_norm and tag_norm in t_norm:
-                                    if len(tag_norm) > 3: # Evitar falsos positivos con palabras de ruido ultra cortas
-                                        has_explicit_model = True
-                                        break
-                            if has_explicit_model:
-                                break
-                
-                if not has_explicit_model:
-                    # Inyectar instrucción de error de referencia
-                    assembled += (
-                        "\n\n[SISTEMA: ERROR DE REFERENCIA. El usuario no ha indicado un interés en una moto válida "
-                        "y no existe un 'moto_interest' registrado. Indica amablemente que no conocemos ese modelo o referencia.]"
-                    )
-                else:
-                    # Búsqueda prioritaria permitida sin inyectar error
-                    assembled += (
-                        "\n\n[SISTEMA: BÚSQUEDA PRIORITARIA. El usuario ha mencionado explícitamente el modelo en su mensaje. "
-                        "Tienes permitido usar 'search_catalog' para ese modelo de manera prioritaria. "
-                        "Presenta la motocicleta con Imagen y Precio. "
-                        "INCLUYE OBLIGATORIAMENTE la imagen en Markdown usando el formato exacto: "
-                        "`![Nombre de la moto](URL)` donde URL es el 'Image URL' que te devuelva search_catalog.]"
-                    )
-            
-            return assembled
-        except Exception as e:
-            logger.exception(f"❌ Error during _assemble_skip_greeting_prompt: {e}")
-            raise e
-    
     def _extract_visual_blocks(self, text: str) -> List[str]:
         """Extrae líneas con precios ($), cuotas o imágenes Markdown (v1.3.2)."""
         extracted = []
@@ -2474,7 +2567,7 @@ REGLAS ESTRICTAS DE USO:
                 # Descripción obsoleta erradicada: referenciaba un 'Paso 9' inexistente
                 # (el flujo vigente tiene PASOS 1-5 + MATRIZ + CIERRE) y su 'DETENTE
                 # AQUÍ / No generes respuesta' era co-causante del bucle sin texto final.
-                description="ÚNICA herramienta autorizada para calcular el perfil crediticio. Úsala SOLO en dos momentos: (1) cuando el cliente pida por primera vez el valor de cuotas o simulación de crédito (el backend completa datos faltantes con valores por defecto), y (2) en el CIERRE DE FASE, una vez completados los 8 datos de la matriz de perfilamiento. PROHIBIDO ejecutarla en cada turno de la matriz. Proporciona el score, la entidad asignada y el link de aplicación. Requisitos: ser mayor de edad y contar con ingresos demostrables.",
+                description="ÚNICA herramienta autorizada para calcular el perfil crediticio. Úsala SOLO en dos momentos: (1) cuando el cliente pida por primera vez el valor de cuotas o simulación de crédito (simulación aproximada; el backend puede completar datos faltantes con valores por defecto), y (2) en el CIERRE DE FASE, una vez completados los 8 datos de la matriz de perfilamiento (el cierre exige los 8 datos reales; el backend no rellena defaults). PROHIBIDO ejecutarla en cada turno de la matriz. Proporciona el score, la entidad asignada y el link de aplicación. Requisitos: ser mayor de edad y contar con ingresos demostrables.",
                 parameters={
                     "type": "object",
                     "properties": {
@@ -2986,7 +3079,7 @@ REGLAS ESTRICTAS DE USO:
 - Equivalencia verificada por `matches[0].searchBy` (`{_match_pivot_searchBy_text}`). `matches[0].name` = `moto_interest` = `[Moto_Nuestra]` = `{_match_pivot_name}`. `matches=1` si es el único resultado.
 - Condición verificada: `search_catalog`, `matches`, `moto_interest`, `matches[0].name`, `matches[0].price`, `matches[0].image_url`. `matches[0].image_url` verificado = `{_match_pivot_image}`; router adjunta la imagen verificada. No inventar imagen.
 - `match_price` verificado con `$` = `{_match_pivot_price}`. No inventar precio.
-- `[Ventaja]`: UNA frase breve, veraz, sin `[Ventaja]`, sin placeholders; todo lo afirmado debe estar literalmente respaldado por `matches[0].summary` o `matches[0].features`. No usar otras fuentes. No inventar `potencia`, `confort`, `mejor`, `superior`, `ideal`, `equivalente`. Si no puede verificarse, `UNKNOWN_REFERENCE`, no pivote.
+- `[Ventaja]`: UNA frase breve, veraz, sin `[Ventaja]`, sin placeholders; todo lo afirmado debe estar literalmente respaldado por `matches[0].summary` o `matches[0].features`. No usar otras fuentes. No inventar `potencia`, `confort`, `mejor`, `superior` ni `ideal`: prohibida cualquier afirmación comparativa sin respaldo literal. Si no puede verificarse, `UNKNOWN_REFERENCE`, no pivote.
 - `[Ventaja]` verified sources `matches[0].summary` / `matches[0].features`:
 --- match.summary / match.features begin ---
 {_match_pivot_advantage}
@@ -2994,7 +3087,7 @@ REGLAS ESTRICTAS DE USO:
 - ANULA instrucciones previas de saludo, presentación, primer contacto, cierre genérico, CRM anchor, FAQ, respuesta top result y fallback.
 - No saludes; no digas `Hola`, `Buenos días`, `Buenas tardes`, `Bienvenido`, no presentes Juan Pablo. No uses `_build_pcc_fallback`. No recomiendes otro match. No menciones otro modelo inventado.
 - OBLIGATORIO output máximo 4 líneas / 350 caracteres; image attached separately; no image markdown extra; no `Ficha Tecnica` extra; no `Recomendación TOP`. output canónico:
-1 `No manejo la {_competitor_ref} directamente, pero tengo la {_match_pivot_name} que es su equivalente ideal y superior por <[Ventaja verificada con match.summary/features]>.`
+1 `No manejo la {_competitor_ref} directamente, pero tengo la {_match_pivot_name} que es su equivalente por <[Ventaja verificada con match.summary/features]>.`
 2 `Ficha Tecnica: {_match_pivot_name}`
 3 `{_match_pivot_price}`   (precio verificado con `$`; `_render_verified_competitor_pivot` re-verifica)
 4 `<pregunta final única sin ?alt=media>`
@@ -3113,9 +3206,6 @@ REGLAS ESTRICTAS DE USO:
                             continue
                         _pivot_base_lines.append(_pivot_line)
                     base_instruction = "\n".join(_pivot_base_lines)
-                elif skip_greeting:
-                    base_instruction = self._assemble_skip_greeting_prompt(base_instruction, prospect_data, texto)
-
                 intercepcion_faq_xml = (
                     f"\n    <intercepcion_faq>{turn_intent.value}</intercepcion_faq>"
                     if is_faq_intercept and not force_competitor_pivot else ""
@@ -3179,7 +3269,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                 elif skip_greeting:
                     full_prompt += "\n[SYSTEM: STRICT RULE: DO NOT under any circumstance start your response with 'Hola', 'Buenos días', or any greeting. The conversation is ongoing. Jump straight into your answer.]\n"
                 else:
-                    full_prompt += "\n[SYSTEM: MANDATORY WARMTH: Preséntate de forma cálida y profesional como Juan Pablo, asesor de Auteco Las Motos. No seas parco ni directo. CRÍTICO: Si el usuario menciona una moto en este primer mensaje, DEBES usar la herramienta 'search_catalog' ANTES de generar tu saludo final.]\n"
+                    full_prompt += "\n[SYSTEM: MANDATORY WARMTH: Preséntate de forma cálida y profesional como Juan Pablo, asesor de AUTECO Las Motos. No seas parco ni directo. CRÍTICO: Si el usuario menciona una moto en este primer mensaje, DEBES usar la herramienta 'search_catalog' ANTES de generar tu saludo final.]\n"
 
                 if forced_instruction and not force_competitor_pivot:
                     full_prompt += f"\n[SYSTEM: ALERT: {forced_instruction}]\n"
@@ -3192,7 +3282,13 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                     full_prompt += anchor_context + "\n"
 
                 full_prompt += f"Usuario: {texto}\n\n"
-                full_prompt += f"[SISTEMA: Recuerda la ONE-SHOT RULE. Tu respuesta debe terminar con UNA (1) sola pregunta. Tienes prohibido repreguntar por los datos que ya están en <datos_ya_capturados>.]\n\n"
+                full_prompt += (
+                    "[SISTEMA: Recuerda la ONE-SHOT RULE. Tu respuesta debe terminar "
+                    "con UNA (1) sola pregunta, EXCEPTO en los cierres terminales "
+                    "R1, R2, R3 y R4 (ver <REGLA_DE_CIERRE_DE_FASE>), que no llevan "
+                    "pregunta. Tienes prohibido repreguntar por los datos que ya "
+                    "están en <datos_ya_capturados>.]\n\n"
+                )
                 
                 # --- REFUERZO DE IDENTIDAD v8.3 (Ventana de Atención Final) ---
                 # [BOT-BUILD-FIX-CATALOG-PROFILE-001-AMPLIADO-v2 / FIX-B]
@@ -3212,7 +3308,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                 if force_competitor_pivot:
                     # `CRITICAL IDENTITY`, FAQ and CRM anchors cannot override verified pivote.
                     pass
-                elif prospect_data and prospect_data.get("nombre"):
+                elif not skip_greeting and prospect_data and prospect_data.get("nombre"):
                     p_name = prospect_data.get("nombre")
                     has_occupation = bool(str(prospect_data.get("ocupacion") or "").strip())
                     if phase == "PHASE_3_CREDIT_PROFILING" or has_occupation:
@@ -3662,7 +3758,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                     _pivot_line_info = _extract_competitor_pivot(ai_response)
                                     _pivot_line = str((_pivot_line_info or {}).get("pivot_line", ""))
                                     _pivot_canonical = re.search(
-                                        r"\bque es su equivalente ideal y superior por\s+(?P<advantage>.+)$",
+                                        r"\bque es su equivalente por\s+(?P<advantage>.+)$",
                                         _pivot_line,
                                         re.IGNORECASE,
                                     )
@@ -3916,8 +4012,8 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                             "de 4 líneas/350 chars. Conserva el MISMO competidor "
                                             "y el MISMO modelo del catálogo, con la estructura "
                                             "canónica: 'No manejo la <competencia> directamente, "
-                                            "pero tengo la <modelo> que es su equivalente ideal y "
-                                            "superior por <ventaja breve>'. No inventes otro "
+                                            "pero tengo la <modelo> que es su equivalente por "
+                                            "<ventaja breve verificada>'. No inventes otro "
                                             "modelo, otra equivalencia ni un precio distinto. "
                                             "Emite SOLO: pivote + 'Ficha Tecnica: <modelo>' + "
                                             "precio ($) + pregunta de cierre + imagen Markdown. "
@@ -4339,13 +4435,12 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         break
                             if turn_intent == TurnIntent.FAQ_ONLY and faq_check_text and self._is_abstract_credit_faq(faq_check_text):
                                 reject_faq_msg = (
-                                    "[MANDATO FAQ CREDITO] Pregunta abstracta de requisitos detectada.\n"
-                                    "Responde SOLO con la informacion de credit_matrix_rules del system instruction:\n"
-                                    "- Empleados: Requieren Cedula, email, celular.\n"
-                                    "- Reportados: Requieren Cedula + 10% de inicial OBLIGATORIA.\n"
-                                    "- Extranjeros: Requieren PPT/PEP + Pasaporte + Direccion fisica.\n"
-                                    "- Brilla: Requieren Cedula + 2 ultimos recibos de gas pagados.\n"
-                                    "PROHIBIDO calcular cuotas, ejecutar simulacion o pedir Habeas Data."
+                                    "[MANDATO FAQ CREDITO] Pregunta abstracta de requisitos "
+                                    "detectada. Usa la respuesta de la herramienta query_faq "
+                                    "(base oficial vigente); no la reemplaces por memoria ni "
+                                    "por una copia incrustada. Retoma la pregunta pendiente "
+                                    "del embudo. PROHIBIDO calcular cuotas, ejecutar "
+                                    "simulacion o pedir Habeas Data."
                                 )
                                 logger.info(f"🛑 [TOOL REJECTION] FAQ abstracta detectada. Rechazando calculate_credit_score.")
                                 response_parts.append(types.Part.from_function_response(
@@ -4354,12 +4449,78 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                 ))
                                 continue
 
-                            # [BOT-BUILD-COHERENCE-WAVE07-02] Crédito Ciego determinista:
-                            # intercepta la invocación ANTES de la ejecución final e inyecta
-                            # los defaults (Brilla de Gases / Empleado / SMLV / Sin experiencia /
-                            # plan Sí / sin reportes / inicial 10%) si el LLM omitió parámetros.
-                            # No pisa valores del LLM ni del CRM (f_args > prospect_data > default).
-                            f_args = _apply_blind_credit_defaults(f_args, prospect_data)
+                            # [BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-05 + D-06]
+                            # Gate determinista de cierre PHASE_3:
+                            #   - Gas: CRM es la base; el argumento solo completa
+                            #     lo ausente; conflicto → sin confirmar → preguntar.
+                            #   - Matriz completa: los 8 datos (CRM + argumentos
+                            #     explícitos del turno, SIN defaults) deben existir.
+                            #     Si falta cualquiera: preguntar el siguiente
+                            #     pendiente y NO calcular score ni emitir cierre.
+                            closure_gas = _resolve_closure_gas(prospect_data, f_args)
+                            if phase == "PHASE_3_CREDIT_PROFILING":
+                                _, closure_pending = self._closure_profile_rows(
+                                    prospect_data, f_args, closure_gas
+                                )
+                                if closure_pending is not None:
+                                    pending_q = self._PROFILING_QUESTION_MAP[closure_pending]
+                                    if closure_pending == "Gas natural (Brilla)":
+                                        if _closure_gas_conflict(prospect_data, f_args):
+                                            reject_msg = (
+                                                "Acción denegada: el CRM y la herramienta "
+                                                "reportan valores distintos de gas natural; "
+                                                "el gas queda SIN CONFIRMAR. Tu única acción "
+                                                "permitida es preguntar: "
+                                                f"{pending_q} No invoques "
+                                                "calculate_credit_score hasta tener una "
+                                                "respuesta explícita Sí/No."
+                                            )
+                                        else:
+                                            reject_msg = (
+                                                "Acción denegada: falta confirmar "
+                                                "explícitamente si el prospecto tiene gas "
+                                                "natural antes del cierre. Tu única acción "
+                                                "permitida es preguntar: "
+                                                f"{pending_q} No invoques "
+                                                "calculate_credit_score hasta tener una "
+                                                "respuesta explícita Sí/No."
+                                            )
+                                    else:
+                                        reject_msg = (
+                                            "Acción denegada: el perfil no tiene los 8 datos "
+                                            "de la matriz para el cierre (falta "
+                                            f"{closure_pending}). Tu única acción permitida "
+                                            "es preguntar: "
+                                            f"{pending_q} No invoques "
+                                            "calculate_credit_score hasta completar los "
+                                            "8 datos."
+                                        )
+                                    logger.info(
+                                        "🛑 [TOOL REJECTION] calculate_credit_score "
+                                        "denegado: cierre PHASE_3 sin perfil completo "
+                                        f"(pendiente={closure_pending})"
+                                    )
+                                    response_parts.append(
+                                        types.Part.from_function_response(
+                                            name=f_name,
+                                            response={"error": reject_msg},
+                                        )
+                                    )
+                                    continue
+
+                            if phase == "PHASE_3_CREDIT_PROFILING":
+                                # [D-06] Cierre: hidratar con datos canónicos del CRM y
+                                # NO inyectar defaults de perfil (solo parámetros de
+                                # simulación: entidad/inicial).
+                                f_args = self._hydrate_closure_args_from_crm(
+                                    f_args, prospect_data, closure_gas
+                                )
+                                f_args = _apply_closure_simulation_defaults(f_args)
+                            else:
+                                # [BOT-BUILD-COHERENCE-WAVE07-02] Crédito Ciego
+                                # determinista: la simulación inicial puede usar
+                                # valores por defecto (presentada como aproximada).
+                                f_args = _apply_blind_credit_defaults(f_args, prospect_data)
                             if term_request_known:
                                 # El texto del usuario es la autoridad: si pidió
                                 # 36 y el LLM envió 24 por inercia, gana el 36.
@@ -4380,6 +4541,7 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                             f_args["plazo_meses"] = tool_term
 
                             credit_res = "No disponible."
+                            res: Dict[str, Any] = {}
                             try:
                                 # [BOT-BRAIN-FINANCE-086] Bifurcación lineal: consentimiento Habeas Data
                                 is_accepted = (prospect_data or {}).get("habeas_data_accepted") is True
@@ -4407,7 +4569,16 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                             or (prospect_data or {}).get("ingresos_mensuales", "")
                                         )
                                         plan_celular_val = f_args.get("plan_celular") or (prospect_data or {}).get("plan_celular", "No")
-                                        tiene_gas_val = f_args.get("tiene_gas_natural", False) or (prospect_data or {}).get("tiene_gas_natural", False)
+                                        tiene_gas_val = (
+                                            closure_gas
+                                            if closure_gas is not None
+                                            else (
+                                                f_args.get("tiene_gas_natural", False)
+                                                or (prospect_data or {}).get(
+                                                    "tiene_gas_natural", False
+                                                )
+                                            )
+                                        )
                                         mora_y_paz_val = f_args.get("mora_y_paz_salvo", "") or (prospect_data or {}).get("mora_y_paz_salvo", "")
 
                                         score = await asyncio.to_thread(
@@ -4474,8 +4645,14 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         # rama ScoringService; de lo contrario R3/R4 y el
                                         # score pueden divergir cuando el LLM omite el dato.
                                         tiene_gas_val = (
-                                            f_args.get("tiene_gas_natural", False)
-                                            or (prospect_data or {}).get("tiene_gas_natural", False)
+                                            closure_gas
+                                            if closure_gas is not None
+                                            else (
+                                                f_args.get("tiene_gas_natural", False)
+                                                or (prospect_data or {}).get(
+                                                    "tiene_gas_natural", False
+                                                )
+                                            )
                                         )
                                         res = self.motor_financiero.evaluate_profile(
                                             ocupacion_y_contrato=f_args.get("ocupacion_y_contrato", ""),
@@ -4511,6 +4688,10 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                                         int(score_val), tiene_gas_val
                                                     )
                                                     route_source = "ssot"
+                                                    # [D-05] None = gas sin confirmar
+                                                    # (no es ruta inválida; no forzar R2).
+                                                    if cierre_ruta is None:
+                                                        route_source = "gas_unconfirmed"
                                                 except Exception:
                                                     logger.exception(
                                                         "[CIERRE-RUTA-LEGACY-H1] Fallo resolviendo "
@@ -4528,8 +4709,9 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                                 route_source = "fail_closed"
                                             # [BOT-BUILD-CIERRE-RUTA-LEGACY-H1] H-1: el SSOT
                                             # también debe validarse. Un retorno fuera de 1-4
-                                            # sin excepción no puede caer al else R1.
-                                            if cierre_ruta not in (1, 2, 3, 4):
+                                            # (y distinto de None=gas sin confirmar) no puede
+                                            # caer al else R1.
+                                            if cierre_ruta is not None and cierre_ruta not in (1, 2, 3, 4):
                                                 logger.warning(
                                                     "[CIERRE-RUTA-LEGACY-H1] SSOT devolvió ruta "
                                                     "inválida (%r); fail-closed R2.",
@@ -4576,7 +4758,20 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
 
                                     # [AUD-CIERRE-RUTAS-010] Selección de copywriting por ruta resuelta
                                     # post-JSON. score/entity/strategy del motor permanecen inalterados.
-                                    if res.get('cierre_ruta') == 3:
+                                    # [BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-04 + D-05]
+                                    closure_route = res.get('cierre_ruta')
+                                    if closure_route is None:
+                                        # Gas ausente/en conflicto: sin ruta de cierre; nunca R4.
+                                        _gas_q = self._PROFILING_QUESTION_MAP[
+                                            "Gas natural (Brilla)"
+                                        ]
+                                        credit_res = (
+                                            f"✅ Score: {res.get('score')} | {res.get('strategy')}\n"
+                                            "[SISTEMA: GAS NATURAL SIN CONFIRMAR. PROHIBIDO emitir "
+                                            "cierre R1-R4 o afirmar aprobación/rechazo. Pregunta al "
+                                            f"cliente: {_gas_q}]"
+                                        )
+                                    elif closure_route == 3:
                                         credit_res = (
                                             f"✅ RESULTADO: {res['score']} Puntos\n"
                                             f"- ESTRATEGIA: {res['strategy']}\n"
@@ -4585,19 +4780,16 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                             f"Como NO hay link digital, ESTÁS OBLIGADO a solicitar en este "
                                             f"mensaje las FOTOS de: 1. Cédula original y 2. Los dos últimos "
                                             f"recibos del gas natural. No cierres la sesión sin pedir esto.]"
+                                            f"\n\n{_CIERRE_COPY_R123}"
                                         )
-                                    elif res.get('cierre_ruta') == 2:
+                                    elif closure_route == 2:
                                         credit_res = (
-                                            "¡Perfecto! Para continuar con el estudio, envíame una foto clara "
+                                            "Para continuar con el estudio, envíame una foto clara "
                                             "de tu Cédula, PPT o Cédula de Extranjería.\n\n"
-                                            "Un compañero revisará estos datos y se contactará contigo para "
-                                            "ayudarte con el siguiente paso del estudio de crédito."
+                                            + _CIERRE_COPY_R123
                                         )
-                                    elif res.get('cierre_ruta') == 4:
-                                        credit_res = (
-                                            "Lastimosamente por esta ocasión no es posible aprobar el crédito "
-                                            "por las políticas de nuestros aliados financieros."
-                                        )
+                                    elif closure_route == 4:
+                                        credit_res = _CIERRE_COPY_R4
                                     else:
                                         # [COGNITIVE BRAKES v1.2 — BOT-LOGIC-1.2]
                                         # Ruta 1 (Banco): comportamiento vigente. PROHIBIDO emitir placeholders.
@@ -4728,6 +4920,9 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                                 f"{cuota_line}"
                                                 f"Link de Pre-aprobación: {res['link_url']}"
                                             )
+                                        # [D-04] R1: tras la instrucción del link de
+                                        # Banco de Bogotá, el copy final literal aprobado.
+                                        credit_res = f"{credit_res}\n\n{_CIERRE_COPY_R123}"
                                 elif is_accepted and not self.motor_financiero:
                                     credit_res = "Error: Motor financiero no conectado."
                                 elif not credit_exception and not paso1_gate.paso1_satisfied(
@@ -4891,7 +5086,27 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                     raise HabeasDataBypassInterrupt(_paso1_primary, _paso1_followup)
                                 raise HabeasDataBypassInterrupt(credit_res)
 
-                            credit_res += f"\n\n{funnel_instruction}"
+                            # [D-04] El copy final literal aprobado de R1-R4 es
+                            # el último bloque del resultado (después de la
+                            # instrucción operativa/funnel), sin texto añadido.
+                            _final_copy = None
+                            if phase == "PHASE_3_CREDIT_PROFILING":
+                                if res.get("cierre_ruta") in (1, 2, 3):
+                                    _final_copy = _CIERRE_COPY_R123
+                                elif res.get("cierre_ruta") == 4:
+                                    _final_copy = _CIERRE_COPY_R4
+                            if _final_copy and credit_res.endswith(_final_copy):
+                                _body = credit_res[: -len(_final_copy)].rstrip()
+                                if funnel_instruction:
+                                    _body = (
+                                        f"{_body}\n\n{funnel_instruction}"
+                                        if _body else funnel_instruction
+                                    )
+                                credit_res = (
+                                    f"{_body}\n\n{_final_copy}" if _body else _final_copy
+                                )
+                            else:
+                                credit_res += f"\n\n{funnel_instruction}"
                             response_parts.append(types.Part.from_function_response(
                                 name=f_name,
                                 response={"result": credit_res}
@@ -5121,8 +5336,8 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                - Una pregunta, un cambio de plazo ("¿y a 36 cuotas?"), una duda o "continuar" NO es aceptación: DEBE ser `false`.
                - Solo mapea a `true` ante una afirmación explícita; si el usuario NIEGA explícitamente o si el script legal NUNCA fue presentado, `false`.
             2. moto_interest:
-               - La moto o estilo (TVS/Victory del catálogo de Tienda Las Motos) por la que preguntó el usuario o en la que mostró interés.
-               - Este campo es INMUTABLE contra la competencia. Solo guarda modelos de Tienda Las Motos.
+               - La moto o estilo (TVS/Victory del catálogo de AUTECO Las Motos) por la que preguntó el usuario o en la que mostró interés.
+               - Este campo es INMUTABLE contra la competencia. Solo guarda modelos de AUTECO Las Motos.
                - REGLA DE PIVOTE: Si el usuario menciona una marca de la competencia (ej. Boxer, NKD) pero el bot ofreció un equivalente del catálogo (ej. TVS Sport 100), DEBES extraer el modelo del catálogo ofrecido (TVS Sport 100), NO la marca de competencia. Solo déjalo vacío si no hay NINGUNA moto del catálogo mencionada o recomendada en la conversación.
             3. Resumen: Un resumen ejecutivo de la situación del cliente enfocado en su perfil crediticio y moto de interés.
             4. moto_confirmada: 
@@ -5725,4 +5940,3 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
     # The LLM handles survey context-switching naturally via the Firestore system prompt.
     # Leaving this function was a liability: it could be accidentally re-activated and
     # would re-introduce the Python-bypasses-LLM antipattern we just fixed.
-

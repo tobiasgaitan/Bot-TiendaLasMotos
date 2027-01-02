@@ -837,7 +837,7 @@ Por ejemplo: "Doy 1 millón" o "Tengo 500mil".
             logger.exception(f"[BOT-ARQ-E2E-095] Fallo al obtener partners_config en _generate_generic_response: {e}")
             
         return f"""
-🏍️ **Simulación de Crédito - Tienda Las Motos**
+🏍️ **Simulación de Crédito - AUTECO Las Motos**
 
 Para ofrecerte la mejor opción de financiación, necesito algunos datos:
 

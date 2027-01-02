@@ -175,7 +175,7 @@ class NotificationService:
         # Format notification messages
         email_subject = f"🚨 Human Handoff Request - {user_phone}"
         email_body = f"""
-Human Handoff Alert - Tienda Las Motos Bot
+Human Handoff Alert - AUTECO Las Motos Bot
 
 User Phone: {user_phone}
 Reason: {reason}

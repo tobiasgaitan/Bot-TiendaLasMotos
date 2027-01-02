@@ -562,7 +562,7 @@ class JudgeService:
             return True, ""
             
         prompt = f"""
-        Actúa como un Auditor de Calidad para Tienda Las Motos.
+        Actúa como un Auditor de Calidad para AUTECO Las Motos.
         Tu misión es detectar si el bot ha inventado o alucinado especificaciones técnicas.
         
         CATÁLOGO (VERDAD ABSOLUTA):

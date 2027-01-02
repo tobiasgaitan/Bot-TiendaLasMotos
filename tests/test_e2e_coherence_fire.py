@@ -339,8 +339,8 @@ async def test_scenario_2_faq_query_uses_query_faq_not_catalog():
     assert len(sent) == 2
     payload_str = str(sent[1])
     assert "[ANCLA DE EMBUDO" in payload_str, "El function response no incluyó el ancla de embudo (Capa A)."
-    assert "¿me autorizas el tratamiento de tus datos?" in payload_str, \
-        "El ancla no porta la pregunta pendiente verbatim (script PASO 4)."
+    assert "¿me autorizas el tratamiento de tus datos personales de acuerdo con nuestra política de privacidad?" in payload_str, \
+        "El ancla no porta la pregunta pendiente verbatim (literal único D-02)."
     assert "política de privacidad" in text, \
         "El PHASE-GATE no retomó el embudo hacia la firma de Habeas Data."
     _assert_no_human_fallback(turn)
@@ -446,7 +446,7 @@ async def test_scenario_4_full_funnel_reset_to_profiling():
         [
             _fc_response("search_catalog", {"query": "Victory MRX 125"}),
             _text_response(
-                "¡Hola! Soy Juan Pablo de Tienda Las Motos. La Victory MRX 125 es una "
+                "¡Hola! Soy Juan Pablo de AUTECO Las Motos. La Victory MRX 125 es una "
                 "bestia deportiva. Precio: $9.129.000. "
                 "![Victory MRX 125](https://img.test/mrx125.jpg) "
                 "Ficha Tecnica: Deportiva 125cc. ¿Prefieres compra de contado o a crédito?"

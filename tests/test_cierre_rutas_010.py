@@ -99,11 +99,13 @@ def test_resolve_cierre_route_tabla_completa():
         assert svc.resolve_cierre_route(score, "Sí") == 3, f"score={score} con gas 'Sí'"
         assert svc.resolve_cierre_route(score, "si") == 3, f"score={score} con gas 'si'"
 
-    # R4 Rechazo sin gas
+    # R4 Rechazo con gas negativo EXPLÍCITO
     for score in (0, 200, 399, 400, 499):
         assert svc.resolve_cierre_route(score, False) == 4, f"score={score} sin gas False"
         assert svc.resolve_cierre_route(score, "No") == 4, f"score={score} sin gas 'No'"
-        assert svc.resolve_cierre_route(score, None) == 4, f"score={score} sin gas None"
+        # [D-05] Gas ausente/ambiguo NO es un "No": no produce R4 silencioso.
+        assert svc.resolve_cierre_route(score, None) is None, f"score={score} gas None"
+        assert svc.resolve_cierre_route(score, "tal vez") is None, f"score={score} gas ambiguo"
 
 
 def test_resolve_cierre_route_hueco_499():
@@ -191,6 +193,9 @@ async def test_incidente_530_no_gas_ruta_2():
         "moto_interest": "TVS Sport 100",
         "habeas_data_accepted": True,
         "habeas_data_accepted_sent": True,
+        # [D-06] Perfil 8/8 para que el gate de cierre PHASE_3 permita evaluar la ruta.
+        "gastos_mensuales": "500000",
+        "vivienda": "Arriendo",
         "tiene_gas_natural": "No",
     }
     history = [{"role": "model", "content": "Política de privacidad aceptada"}]
@@ -203,8 +208,11 @@ async def test_incidente_530_no_gas_ruta_2():
     result_text = _extract_function_result(captured_contents[1])
 
     # Vía B: el copywriting es de ruta 2 (revisión humana), no de Brilla.
-    assert "Un compañero revisará estos datos" in result_text, result_text
+    assert "¡Perfecto! Un compañero se contactará contigo para ayudarte con el siguiente paso del estudio de crédito." in result_text, result_text
     assert "Cédula, PPT o Cédula de Extranjería" in result_text, result_text
+    assert result_text.rstrip().endswith(
+        "¡Perfecto! Un compañero se contactará contigo para ayudarte con el siguiente paso del estudio de crédito."
+    )
     # El mandato Brilla (cédula + recibos de gas) NO debe aparecer para 530 sin gas.
     assert "Brilla de Gases" not in result_text, result_text
     assert "recibos del gas natural" not in result_text, result_text

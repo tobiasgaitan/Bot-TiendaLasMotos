@@ -249,7 +249,8 @@ async def test_whatsapp_handle_message_habeas_data_bypass_interrupt():
         mock_send_wa.assert_called_once_with(
             "+573192564288", 
             "Simulacion ciega + Habeas Data disclaimer", 
-            phone_number_id="1021779847693778"
+            phone_number_id="1021779847693778",
+            deterministic_legal=True,
         )
         
         # 3. Asegurar que no se llamó a set_human_help_status (que es parte del fallback)
@@ -264,7 +265,7 @@ async def test_whatsapp_handle_message_habeas_data_bypass_interrupt():
 # ============================================================================
 
 PASO1_PRELUDE = (
-    "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. Qué gusto saludarte.\n"
+    "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. Qué gusto saludarte.\n"
     "Ficha Tecnica: TVS Raider 125\n"
     "Precio: $9.999.000\n"
     "![TVS Raider 125](https://firebasestorage.googleapis.com/v0/b/tiendalasmotos/o/raider125.png?alt=media)\n"

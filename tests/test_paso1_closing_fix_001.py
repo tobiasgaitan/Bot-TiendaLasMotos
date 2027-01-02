@@ -42,7 +42,7 @@ IMG = "https://firebasestorage.googleapis.com/v0/b/tiendalasmotos-documents/o/x.
 BAD_IMG = "https://auteco.com.co/foto.webp"
 IDENTITY = "¿Con quién tengo el gusto?"
 PASO1_BODY = (
-    "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos.\n"
+    "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos.\n"
     "Ficha Tecnica: TVS SPORT 100 ELS\n"
     "💰 Precio: $6.649.999 (incluye SOAT, Matrícula y trámites)"
 )
@@ -99,7 +99,7 @@ def test_c4_sanitizer_does_not_duplicate_canonical():
     "caption",
     [
         PASO34,
-        "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos. ¿Con quién tengo el gusto?",
+        "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos. ¿Con quién tengo el gusto?",
         f"Ficha Tecnica: TVS Raider 125\n{IDENTITY}",
     ],
 )

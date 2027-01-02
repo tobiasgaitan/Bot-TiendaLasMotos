@@ -1,5 +1,5 @@
 """
-Tienda Las Motos - FastAPI Application
+AUTECO Las Motos - FastAPI Application
 Main application entry point with startup/shutdown lifecycle management.
 
 [BOT-BACKEND-BUGFIX-CONTAINER-CRASH-188]
@@ -295,7 +295,7 @@ async def lifespan(app: FastAPI):
     rejects requests with HTTP 503 until hydration completes.
     """
     # Startup
-    logger.info("🚀 Starting Auteco Las Motos Backend...")
+    logger.info("🚀 Starting AUTECO Las Motos Backend...")
     app.state.catalog_ready = False
     app.state.genai_client_ready = False
     app.state.genai_client_failed = False
@@ -339,7 +339,7 @@ async def lifespan(app: FastAPI):
     yield
     
     # Shutdown
-    logger.info("👋 Shutting down Auteco Las Motos Backend...")
+    logger.info("👋 Shutting down AUTECO Las Motos Backend...")
     # [BOT-BUILD-C5-069-GENAI-WARMUP-RETRY-001] Cancelación en shutdown: si la
     # tarea de inicialización no terminó, cancelarla y consumirla. No se cancela
     # el thread shielded del factory (sigue en el pool hasta terminar).
@@ -779,7 +779,7 @@ async def _run_deferred_initialization(app: FastAPI) -> None:
 
 # Create FastAPI application
 app = FastAPI(
-    title="Auteco Las Motos - WhatsApp Bot API",
+    title="AUTECO Las Motos - WhatsApp Bot API",
     description="Backend API for motorcycle sales automation via WhatsApp",
     version="1.0.0",
     lifespan=lifespan
@@ -886,7 +886,7 @@ def health_check():
             "startup_budget_s": startup_budget_s,
             "startup_terminal": startup_terminal,
             "memory_service_ready": memory_service_ready,
-            "service": "Auteco Las Motos Backend",
+            "service": "AUTECO Las Motos Backend",
             "v6_config": None
         }
 
@@ -922,7 +922,7 @@ def health_check():
 
     return {
         "status": "healthy",
-        "service": "Auteco Las Motos Backend",
+        "service": "AUTECO Las Motos Backend",
         "version": "6.0.0",
         "catalog_items": catalog_items_count,
         "catalog_ready": catalog_ready,
@@ -967,7 +967,7 @@ async def root():
         Welcome message
     """
     return {
-        "message": "Auteco Las Motos - WhatsApp Bot API",
+        "message": "AUTECO Las Motos - WhatsApp Bot API",
         "version": "6.0.0",
         "docs": "/docs"
     }

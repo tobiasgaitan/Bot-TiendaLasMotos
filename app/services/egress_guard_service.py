@@ -55,11 +55,16 @@ _PRIVACY_INTENT_TOKENS = ("politica", "privacidad", "habeas")
 MAX_MESSAGE_LINES = 4
 MAX_MESSAGE_CHARS = 350
 
-#: Anclas canónicas protegidas (§2.2, invariante 2): scripts deterministas
-#: generados por CÓDIGO (no verbosidad del LLM) cuyo contenido legal/financiero
-#: es obligatorio y no cabe en 350 chars junto a la pregunta de Habeas Data.
-#: Truncarlos destruiría cumplimiento (disclaimer de cuota). Un mensaje que
-#: contiene un ancla protegida queda EXENTO de la coerción de caracteres.
+#: [BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-03] Identificador del tipo de
+#: mensaje exento: "mensaje legal/financiero determinista". La exención NO se
+#: decide por el contenido (subcadenas que el LLM podría copiar) sino por la
+#: PROCEDENCIA: el call-site de egreso debe declarar
+#: `deterministic_legal=True` únicamente cuando despacha una plantilla
+#: generada por código del backend (p. ej. cuota + autorización de Habeas).
+DETERMINISTIC_LEGAL_MESSAGE_KIND = "mensaje legal/financiero determinista"
+
+#: Anclas canónicas de las plantillas deterministas (referencia documental y
+#: telemetría). NO conceden exención por sí solas: ver `enforce_length`.
 PROTECTED_ANCHORS = (
     "*Nota: Este es un valor aproximado.*",  # Script PASO 3 cuota enganche (prompt SSOT + ai_brain)
 )
@@ -345,20 +350,25 @@ def enforce_length(
     text: str,
     max_lines: int = MAX_MESSAGE_LINES,
     max_chars: int = MAX_MESSAGE_CHARS,
+    *,
+    deterministic_legal: bool = False,
 ) -> str:
     """
     Middleware coercitivo <REGLAS_DE_LONGITUD_Y_CONCISION_WHATSAPP> (§2.1):
     trunca PRIMERO por saltos de línea (máx. 4 segmentos \\n) y DESPUÉS por
     caracteres (máx. 350), preservando siempre la última pregunta interrogativa
     (invariante ONE-SHOT del embudo, §2.2).
+
+    [D-03] La única excepción es el "mensaje legal/financiero determinista":
+    el llamador debe declarar su PROCEDENCIA con ``deterministic_legal=True``
+    (plantilla generada por código del backend). Un texto del LLM que copie el
+    ancla o el literal legal NO obtiene la exención: entra con el flag por
+    defecto (False) y queda sujeto a la regla 4/350.
     """
     if not text:
         return text
 
-    # Invariante 2 (§2.2): los scripts canónicos deterministas (cuota enganche
-    # PASO 3 + Habeas) son exentos — truncarlos destruiría contenido legal
-    # obligatorio. La regla 4/350 gobierna la verbosidad del LLM, no el script legal.
-    if any(anchor in text for anchor in PROTECTED_ANCHORS):
+    if deterministic_legal:
         return text
 
     original_chars = len(text)

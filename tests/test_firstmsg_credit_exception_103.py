@@ -42,7 +42,7 @@ MOTO = "VICTORY NEW LIFE"
 PRICE = "$8.329.000 (incluye SOAT, Matrícula, y tramites)"
 IMAGE = "https://img.test/victory-new-life.png"
 PASO1_TEXT = (
-    "¡Hola! Soy Juan Pablo, asesor de Tienda Las Motos.\n"
+    "¡Hola! Soy Juan Pablo, asesor de AUTECO Las Motos.\n"
     f"Ficha Tecnica: {MOTO}\n"
     f"💰 Precio: {PRICE}\n"
     f"![{MOTO}]({IMAGE})\n"

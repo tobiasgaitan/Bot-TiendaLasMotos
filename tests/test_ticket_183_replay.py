@@ -313,7 +313,7 @@ async def test_replay_h1_route2_does_not_quote_banco() -> None:
     # El function_response inyecta el copy R2 y ningún artefacto R1.
     function_payload = captured_payloads[-1]
     result = function_payload[0].function_response.response["result"]
-    assert "Un compañero revisará estos datos" in result
+    assert "¡Perfecto! Un compañero se contactará contigo para ayudarte con el siguiente paso del estudio de crédito." in result
     assert "Cédula, PPT o Cédula de Extranjería" in result
     assert "COPY_PASO_3" not in result
     assert "cuotas a" not in result
