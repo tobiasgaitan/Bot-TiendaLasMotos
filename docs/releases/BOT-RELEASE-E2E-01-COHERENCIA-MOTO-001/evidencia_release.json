@@ -1,0 +1,140 @@
+{
+  "ticket": "BOT-RELEASE-E2E-01-COHERENCIA-MOTO-001",
+  "generated_at_utc": "2027-01-02T16:07:00Z",
+  "authorization": {
+    "granted_by": "Tobias",
+    "explicit_confirmation": "Autorizo commit, push y deploy",
+    "scope": "commit/push a beta, deploy de bot-tiendalasmotos-beta y rerun E2E con número de prueba autorizado",
+    "test_number_ref": "+57***4288"
+  },
+  "git": {
+    "head_base": "38ffe671e46daeb43e69c4cee909a18d38326b46",
+    "release_commit": "647e205714fcf1315a144de555370262c3aa9505",
+    "branch": "beta",
+    "origin_beta_after_push": "647e205714fcf1315a144de555370262c3aa9505",
+    "tracked_diff_sha256_pre_commit": "b3c4dcb5bbd6405104ff4788ccc697cda30d8948ff614a3f7a42b3334a182bd0",
+    "moto_identity_sha256": "26d998dcd8f2a12860afbf3f2fae8357711178df73353a822b32e121449e4589",
+    "test_e2e_01_sha256": "32969fe46bef5a1899ccf3ee3c5257df49068b021ca2174737b7ab5fa793b1fd",
+    "test_002_sha256": "fb9f2fd5501845c82af33df9d53426c309c3c8b69594f1fa7b40e5ca38a70988",
+    "push_hook": "git push normal, sin --no-verify; QA gate local PASS"
+  },
+  "workflow": {
+    "name": "Deploy Beta to Cloud Run",
+    "run_id": 53320627614,
+    "url": "https://github.com/tobiasgaitan/Bot-TiendaLasMotos/actions/runs/53320627614",
+    "head_sha": "647e205714fcf1315a144de555370262c3aa9505",
+    "conclusion": "success",
+    "jobs": {
+      "qa": "success",
+      "deploy": "success"
+    }
+  },
+  "cloud_run": {
+    "service": "bot-tiendalasmotos-beta",
+    "region": "us-central1",
+    "project": "tiendalasmotos",
+    "previous_revision": "bot-tiendalasmotos-beta-00592-4dv",
+    "new_revision": "bot-tiendalasmotos-beta-00593-2cf",
+    "ready": true,
+    "traffic_percent": 100,
+    "traffic_latest_revision": true,
+    "image_digest": "sha256:bb1be159e018e0ae386fceac207407857fadccf312b42ae8a277156ca12f1f11",
+    "url": "https://bot-tiendalasmotos-beta-mbdlq5hwgq-uc.a.run.app",
+    "health": {
+      "status": "healthy",
+      "service": "AUTECO Las Motos Backend",
+      "version": "6.0.0",
+      "catalog_items": 49,
+      "catalog_ready": true,
+      "genai_client_ready": true,
+      "memory_service_ready": true,
+      "readiness_phase": "ready"
+    },
+    "startup_logs": [
+      "CONFIGURATION LOADED",
+      "Waiting for application startup.",
+      "Application startup complete.",
+      "STARTUP TCP probe succeeded after 1 attempt",
+      "v8.0.0 configuration loaded successfully"
+    ],
+    "startup_errors": 0
+  },
+  "prompt": {
+    "local_len": 12799,
+    "local_sha256": "72a78a501246d092e5c38fdd0761f8a3df9b1f63481a06302dda3fc1698b1bc4",
+    "remote_pre_len": 12799,
+    "remote_post_len": 12799,
+    "remote_sha256": "72a78a501246d092e5c38fdd0761f8a3df9b1f63481a06302dda3fc1698b1bc4",
+    "parity_byte_exact": true,
+    "drift": false,
+    "synced": false,
+    "firestore_config_write": false
+  },
+  "tests": {
+    "local_suite": "2100 passed, 0 failed, 2 subtests passed, 1 warning",
+    "pre_push_qa_gate": "PASS — 2100/2100, Score 1.000",
+    "new_e2e_01_and_002": "24 passed"
+  },
+  "beta_e2e": {
+    "M-02": {
+      "status": "PASS",
+      "input": "Raider 125 a crédito",
+      "prospect": "nuevo (sin documento previo)",
+      "canonical_model": "TVS RAIDER 125",
+      "price": "$8.579.999 (incluye SOAT, Matrícula, y tramites)",
+      "image_url": "https://firebasestorage.googleapis.com/v0/b/tiendalasmotos.appspot.com/o/products%2F1772680717818_Raider-125.png?alt=media&token=829e2b59-4b3b-4f7c-8d5e-d2390e776eb9",
+      "moto_interest_persisted": "TVS RAIDER 125",
+      "moto_interes_persisted": "TVS RAIDER 125",
+      "initial": "$858,000",
+      "cuota_24m": "$466,353",
+      "paso1_delivered_moto": "TVS RAIDER 125",
+      "paso1_delivered_at_present": true,
+      "delivery_gate": "status=delivered waited_ms=2637",
+      "followup_dispatched": true,
+      "receipt_log": "[PASO1-RECEIPT] marked moto='TVS RAIDER 125'",
+      "mixed_models": false
+    },
+    "M-01_exploratory": {
+      "status": "NO VERIFICADO",
+      "note": "La definición oficial de M-01 no está en el repo. Sonda exploratoria con 'Hola, quiero ver la TVS RAIDER 125' entregó imagen+caption correctos pero el LLM omitió 'Juan Pablo'; el recibo se rechazó por copy no canónico. No se declara PASS de M-01."
+    },
+    "M-03": {
+      "status": "PENDIENTE",
+      "note": "Definición de M-03 no disponible en el repositorio."
+    },
+    "M-04_to_M-08": {
+      "status": "PENDIENTE / BLOCKED",
+      "note": "Escenarios no definidos en el repositorio; no se declara validación completa."
+    }
+  },
+  "cleanup": {
+    "test_prospect_doc_deleted": 1,
+    "processed_webhooks_deleted_for_test_number": 576,
+    "delivery_events_deleted_for_test_number": 163,
+    "prospect_exists_after": false,
+    "history_docs_remaining": 0,
+    "cleanup_method": "reset beta + borrado directo de documentos de prueba del número autorizado"
+  },
+  "rollback": {
+    "state": "preparado, NO ejecutado",
+    "target_revision": "bot-tiendalasmotos-beta-00592-4dv",
+    "target_ready": true,
+    "next_action_if_failure": "gcloud run services update-traffic bot-tiendalasmotos-beta --to-revisions bot-tiendalasmotos-beta-00592-4dv=100 --region us-central1 --project tiendalasmotos"
+  },
+  "not_touched": [
+    "main",
+    "produccion",
+    "prompt_firestore",
+    "configuracion_firestore",
+    "flags_llm_runtime",
+    "D-01..D-07",
+    "R1-R4",
+    "Habeas Data",
+    "F5.5"
+  ],
+  "limits": [
+    "M-02 PASS en beta; M-01/M-03/M-04..M-08 no completados por ausencia de definiciones en el repo y se marcan pendientes.",
+    "El fallo del recibo en la sonda M-01 exploratoria es un comportamiento del LLM omitiendo el saludo; no se declara M-01 PASS.",
+    "No se reanudó F5.5."
+  ]
+}
