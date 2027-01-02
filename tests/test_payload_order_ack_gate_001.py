@@ -26,6 +26,17 @@ from app.core.utils import PhoneNormalizer
 PHONE = "+573001112233"
 PHONE_RAW = "573001112233"
 WAMID_IMAGE = "wamid.IMAGE"
+FOLLOWUP_MOTO = "VICTORY NEW LIFE"
+
+
+def _followup_payload():
+    """Prueba positiva de PASO 1 entregado para la identidad exacta."""
+    return {
+        "_habeas_followup": "PASO34",
+        "moto_interest": FOLLOWUP_MOTO,
+        "paso1_delivered_at": "2026-01-01T00:00:00Z",
+        "paso1_delivered_moto": FOLLOWUP_MOTO,
+    }
 
 
 def _ms_with_event(event=None, side_effect=None) -> MagicMock:
@@ -50,7 +61,7 @@ async def _send_followup(ms, *, image_wamid=WAMID_IMAGE, text_mock=None):
     with patch.object(wa.memory_service_module, "memory_service", ms), \
          patch.object(wa, "_send_whatsapp_message", text_mock):
         sent = await wa._send_habeas_followup(
-            PHONE, {"_habeas_followup": "PASO34"}, image_wamid=image_wamid
+            PHONE, _followup_payload(), image_wamid=image_wamid
         )
     return sent, text_mock
 
@@ -107,7 +118,7 @@ async def test_6_gate_error_falls_back_to_103b_delay():
          patch.object(wa, "_send_whatsapp_message", text), \
          patch.object(wa, "_apply_payload_order_delay", delay):
         sent = await wa._send_habeas_followup(
-            PHONE, {"_habeas_followup": "PASO34"}, image_wamid=WAMID_IMAGE
+            PHONE, _followup_payload(), image_wamid=WAMID_IMAGE
         )
     assert sent is True
     delay.assert_awaited_once()
@@ -123,7 +134,7 @@ async def test_7_no_wamid_uses_legacy_delay():
          patch.object(wa, "_send_whatsapp_message", text), \
          patch.object(wa, "_apply_payload_order_delay", delay):
         sent = await wa._send_habeas_followup(
-            PHONE, {"_habeas_followup": "PASO34"}, image_wamid=None
+            PHONE, _followup_payload(), image_wamid=None
         )
     assert sent is True
     delay.assert_awaited_once()
@@ -141,7 +152,7 @@ async def test_8_gate_disabled_uses_legacy_delay(monkeypatch):
          patch.object(wa, "_send_whatsapp_message", text), \
          patch.object(wa, "_apply_payload_order_delay", delay):
         sent = await wa._send_habeas_followup(
-            PHONE, {"_habeas_followup": "PASO34"}, image_wamid=WAMID_IMAGE
+            PHONE, _followup_payload(), image_wamid=WAMID_IMAGE
         )
     assert sent is True
     delay.assert_awaited_once()
@@ -166,7 +177,7 @@ async def test_9_settle_after_ack_before_text(monkeypatch):
          patch.object(wa.asyncio, "sleep", fake_sleep), \
          patch.object(wa, "_send_whatsapp_message", fake_text):
         await wa._send_habeas_followup(
-            PHONE, {"_habeas_followup": "PASO34"}, image_wamid=WAMID_IMAGE
+            PHONE, _followup_payload(), image_wamid=WAMID_IMAGE
         )
 
     assert timeline == [("sleep", 0.2), ("text", True)]

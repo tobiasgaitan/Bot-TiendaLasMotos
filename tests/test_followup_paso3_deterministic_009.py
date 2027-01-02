@@ -592,7 +592,16 @@ async def _run_followup(
     text = AsyncMock(return_value=text_result)
     delay = AsyncMock(return_value=3.0)
     settle = AsyncMock(return_value=1.0)
-    data = {} if followup is None else {"_habeas_followup": followup}
+    data = (
+        {}
+        if followup is None
+        else {
+            "_habeas_followup": followup,
+            "moto_interest": MOTO,
+            "paso1_delivered_at": "2026-12-02T16:07:02Z",
+            "paso1_delivered_moto": MOTO,
+        }
+    )
     with patch.object(wa.memory_service_module, "memory_service", ms), \
          patch.object(wa, "_send_whatsapp_message", text), \
          patch.object(wa, "_apply_payload_order_delay", delay), \

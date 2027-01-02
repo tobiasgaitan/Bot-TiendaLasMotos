@@ -54,6 +54,17 @@ PASO34 = (
 )
 
 
+def _followup_payload():
+    """Estado con recibo exacto de PASO 1 (contrato E2E-01-002)."""
+    moto = "TVS SPORT 100 ELS"
+    return {
+        "_habeas_followup": "PASO34",
+        "moto_interest": moto,
+        "paso1_delivered_at": "2026-01-01T00:00:00Z",
+        "paso1_delivered_moto": moto,
+    }
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # Cierre de PASO 1
 # ─────────────────────────────────────────────────────────────────────────
@@ -231,7 +242,7 @@ async def _followup(ms, *, image_wamid, text_result=True):
          patch.object(wa, "_send_whatsapp_message", text), \
          patch.object(wa, "_apply_payload_order_delay", delay):
         sent = await _send_habeas_followup(
-            PHONE, {"_habeas_followup": "PASO34"}, image_wamid=image_wamid
+            PHONE, _followup_payload(), image_wamid=image_wamid
         )
     return sent, text, delay
 
@@ -342,7 +353,7 @@ async def test_g11_gate_failed_skips_settle(_gate_env):
          patch.object(wa, "_send_whatsapp_message", text), \
          patch.object(wa, "_apply_ack_settle", settle):
         await _send_habeas_followup(
-            PHONE, {"_habeas_followup": "PASO34"}, image_wamid="wamid.IMAGE"
+            PHONE, _followup_payload(), image_wamid="wamid.IMAGE"
         )
     settle.assert_not_called()
     text.assert_awaited_once()

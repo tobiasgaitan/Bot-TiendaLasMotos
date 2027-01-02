@@ -372,7 +372,13 @@ def has_receipt(prospect_data: Optional[Dict[str, Any]]) -> bool:
 
 
 def receipt_matches_moto(prospect_data: Optional[Dict[str, Any]]) -> bool:
-    """True si el recibo corresponde a la moto_interest actual (N3)."""
+    """True solo si el recibo corresponde EXACTAMENTE a la moto_interest actual.
+
+    [BOT-BUILD-E2E-01-002] Comparación normalizada exacta, sin prefijo ni
+    subcadena: un recibo de "TVS RAIDER 125" NO satisface a
+    "TVS RAIDER 125 RACING" ni viceversa. Sin identidad actual no hay prueba
+    positiva de entrega para esa identidad.
+    """
     if not prospect_data:
         return False
     receipt = normalize_moto(prospect_data.get(RECEIPT_MOTO_FIELD))
@@ -381,8 +387,8 @@ def receipt_matches_moto(prospect_data: Optional[Dict[str, Any]]) -> bool:
         # Recibo sin moto: solo es válido si el CRM tampoco tiene moto aún.
         return not current
     if not current:
-        return True
-    return receipt == current or receipt in current or current in receipt
+        return False
+    return receipt == current
 
 
 def has_legacy_exemption(prospect_data: Optional[Dict[str, Any]]) -> bool:

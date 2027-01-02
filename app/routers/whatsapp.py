@@ -1490,10 +1490,14 @@ async def _pipeline_media_vision(
 
                             # [BOT-BUILD-PAYLOAD-ORDER-103B] Segundo payload
                             # (PASO 3/4) después del PASO 1, con delay de orden.
+                            # [BOT-BUILD-E2E-01-002] Se pasa el prospect_data real
+                            # (identidad/recibo íntegros), nunca un dict efímero.
                             if followup:
+                                if isinstance(prospect_data, dict):
+                                    prospect_data["_habeas_followup"] = followup
                                 await _send_habeas_followup(
                                     user_phone,
-                                    {"_habeas_followup": followup},
+                                    prospect_data,
                                     phone_number_id=phone_number_id,
                                 )
                             return
@@ -2152,6 +2156,40 @@ async def _apply_ack_settle() -> float:
     return settle
 
 
+def _has_positive_paso1_delivery(prospect_data: Optional[Dict[str, Any]]) -> bool:
+    """Prueba positiva y exacta de PASO 1 entregado para la moto actual.
+
+    [BOT-BUILD-E2E-01-002] Solo dos evidencias abren el followup:
+      1) marca efímera del egreso de este turno (`_paso1_receipt_marked`) con
+         la MISMA identidad (`_paso1_receipt_marked_moto`), o
+      2) recibo persistido (`paso1_delivered_at` + `paso1_delivered_moto`)
+         cuya moto coincide EXACTAMENTE con `moto_interest`.
+    Sin `moto_interest` no hay identidad verificable => False. La exención
+    legacy/histórica NO se usa aquí (no es prueba de este PASO 1 canónico).
+    """
+    if not isinstance(prospect_data, dict):
+        return False
+    current = str(prospect_data.get("moto_interest") or "").strip()
+    if not current:
+        return False
+    try:
+        from app.services import paso1_gate
+        normalize = paso1_gate.normalize_moto
+    except Exception:
+        return False
+    if prospect_data.get("_paso1_receipt_marked") is True:
+        marked_moto = str(prospect_data.get("_paso1_receipt_marked_moto") or "").strip()
+        if marked_moto and normalize(marked_moto) == normalize(current):
+            return True
+    try:
+        return bool(
+            paso1_gate.has_receipt(prospect_data)
+            and paso1_gate.receipt_matches_moto(prospect_data)
+        )
+    except Exception:
+        return False
+
+
 async def _send_habeas_followup(
     user_phone: str,
     prospect_data: Optional[Dict[str, Any]],
@@ -2173,6 +2211,22 @@ async def _send_habeas_followup(
         followup = str(prospect_data.pop("_habeas_followup", "") or "")
     if not followup:
         logger.warning("[PAYLOAD-ORDER] followup_skipped reason=empty_followup")
+        return False
+
+    # [BOT-BUILD-E2E-01-002] Guarda INCONDICIONAL fail-closed: la cuota PASO
+    # 3/4 solo se envía con prueba positiva de PASO 1 entregado para la
+    # identidad EXACTA actual. No depende de que moto_interest exista y no
+    # acepta exención legacy/histórica por sí sola.
+    if not _has_positive_paso1_delivery(prospect_data):
+        _followup_moto = (
+            str(prospect_data.get("moto_interest") or "").strip()
+            if isinstance(prospect_data, dict)
+            else ""
+        )
+        logger.warning(
+            f"[PASO1-RECEIPT] followup_blocked reason=paso1_not_delivered "
+            f"moto={_followup_moto!r}"
+        )
         return False
 
     # El wamid debe ser un id real: _send_whatsapp_image preserva `True` como
@@ -2576,12 +2630,12 @@ async def _maybe_mark_paso1_delivered(
 
         memory_service = memory_service_module.memory_service
         if memory_service is None:
-            return
+            return False
         if not paso1_gate.is_gate_enabled(config_loader):
-            return
+            return False
         moto = (prospect_data or {}).get("moto_interest") or ""
         if not str(moto).strip():
-            return
+            return False
         if not paso1_gate.is_paso1_candidate(
             response_text, moto, image_delivered=image_delivered
         ):
@@ -2589,13 +2643,13 @@ async def _maybe_mark_paso1_delivered(
                 f"[PASO1-RECEIPT-REJECT] phone={user_phone} moto={moto!r} "
                 f"reason=degraded_or_noncanonical_copy trace_id={trace_id or 'n/a'}"
             )
-            return
+            return False
         if not paso1_gate.is_canonical_moto(moto, catalog):
             logger.info(
                 f"[PASO1-RECEIPT-REJECT] phone={user_phone} moto={moto!r} "
                 f"reason=noncanonical_moto trace_id={trace_id or 'n/a'}"
             )
-            return
+            return False
         marked = await memory_service.mark_paso1_delivered(
             user_phone, moto=moto, trace_id=trace_id
         )
@@ -2603,11 +2657,16 @@ async def _maybe_mark_paso1_delivered(
             # El PASO 1 ya se entregó: el techo de rebotes de este teléfono
             # arranca limpio si más adelante cambia de moto.
             paso1_gate.clear_phone_state(user_phone)
+            if isinstance(prospect_data, dict):
+                prospect_data["_paso1_receipt_marked"] = True
+                prospect_data["_paso1_receipt_marked_moto"] = str(moto).strip()
+        return bool(marked)
     except Exception:
         logger.exception(
             f"❌ [PASO1-RECEIPT] No se pudo marcar el PASO 1 para {user_phone}; "
             f"el egreso continúa (fail-open)."
         )
+        return False
 
 
 async def _pipeline_egress(
@@ -2658,6 +2717,7 @@ async def _pipeline_egress(
     if prospect_data and isinstance(prospect_data, dict):
         catalog_top_name = prospect_data.pop("_catalog_top_name", None)
         catalog_top_image = prospect_data.pop("_catalog_top_image", None)
+        prospect_data.pop("_catalog_top_price", None)
 
     # [BOT-BUILD-COHERENCIA-JUAN-PABLO-001 / D-03] Procedencia determinista:
     # solo un cortocircuito backend (p. ej. HabeasDataBypassInterrupt con la

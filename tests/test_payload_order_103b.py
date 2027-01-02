@@ -57,6 +57,17 @@ PASO34 = (
 )
 
 
+def _followup_payload():
+    """Estado real con recibo exacto vigente (contrato E2E-01-002)."""
+    moto = "VICTORY NEW LIFE"
+    return {
+        "_habeas_followup": PASO34,
+        "moto_interest": moto,
+        "paso1_delivered_at": "2026-01-01T00:00:00Z",
+        "paso1_delivered_moto": moto,
+    }
+
+
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
     monkeypatch.delenv("PAYLOAD_ORDER_DELAY_S", raising=False)
@@ -90,7 +101,7 @@ async def test_1_dispatch_order_image_then_delay_then_text(monkeypatch):
             PHONE, CANONICAL_IMAGE, caption=PASO1, phone_number_id="pnid"
         )
         await _send_habeas_followup(
-            PHONE, {"_habeas_followup": PASO34}, phone_number_id="pnid"
+            PHONE, _followup_payload(), phone_number_id="pnid"
         )
 
     assert timeline == ["image", "delay", "text"]
@@ -148,7 +159,7 @@ async def test_3_followup_waits_for_delay(monkeypatch):
     with patch.object(wa, "_apply_payload_order_delay", fake_delay), \
          patch.object(wa, "_send_whatsapp_message", fake_text):
         sent = await _send_habeas_followup(
-            PHONE, {"_habeas_followup": PASO34}, phone_number_id="pnid"
+            PHONE, _followup_payload(), phone_number_id="pnid"
         )
 
     assert sent is True
@@ -174,7 +185,7 @@ async def test_4_fail_open_when_delay_is_interrupted(monkeypatch, caplog):
          patch.object(wa.asyncio, "sleep", interrupted_sleep), \
          patch.object(wa, "_send_whatsapp_message", fake_text):
         sent_ok = await _send_habeas_followup(
-            PHONE, {"_habeas_followup": PASO34}, phone_number_id="pnid"
+            PHONE, _followup_payload(), phone_number_id="pnid"
         )
 
     assert sent_ok is True
@@ -200,7 +211,7 @@ async def test_5_delay_precedes_text_to_guard_meta_timestamps(monkeypatch):
     with patch.object(wa.asyncio, "sleep", fake_sleep), \
          patch.object(wa, "_send_whatsapp_message", fake_text):
         await _send_habeas_followup(
-            PHONE, {"_habeas_followup": PASO34}, phone_number_id="pnid"
+            PHONE, _followup_payload(), phone_number_id="pnid"
         )
 
     assert timeline[0] == ("sleep", 3.0)
@@ -221,7 +232,7 @@ async def test_6_followup_content_is_unchanged():
     with patch.object(wa, "_apply_payload_order_delay", AsyncMock(return_value=3.0)), \
          patch.object(wa, "_send_whatsapp_message", fake_text):
         await _send_habeas_followup(
-            PHONE, {"_habeas_followup": PASO34}, phone_number_id="pnid"
+            PHONE, _followup_payload(), phone_number_id="pnid"
         )
 
     assert sent["text"] == PASO34
@@ -293,6 +304,10 @@ def _integration_prospect():
         "celular": PHONE,
         "ai_summary": "Resumen previo",
         "human_help_requested": False,
+        # [BOT-BUILD-E2E-01-002] El followup exige recibo exacto de PASO 1.
+        "moto_interest": "VICTORY NEW LIFE",
+        "paso1_delivered_at": "2026-01-01T00:00:00Z",
+        "paso1_delivered_moto": "VICTORY NEW LIFE",
     }
 
 

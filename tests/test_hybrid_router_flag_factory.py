@@ -114,7 +114,12 @@ _C4_PINNED_HASHES: dict[str, str] = {
     # excepción de longitud por procedencia determinista, copy R1-R4, precedencia
     # de gas, gate de matriz completa en PHASE_3 y frase de competencia sin
     # superlativo automático. Sin tocar Firestore.
-    "app/services/ai_brain.py": "de773e8d252f153750285cca6584f7de3b5363800622e04f56c4bdc58be35127",
+    # [BOT-BUILD-E2E-01-COHERENCIA-MOTO-001] Re-pin bajo la orden literal del
+    # ticket: identidad canónica única de moto (stash+CRM+precio), resolución
+    # determinista de consultas ambiguas, guarda fail-closed identidad/precio
+    # antes de cotizar y propagación de cambio de modelo en el mismo turno.
+    # Sin cambios en prompts.py, personality.json ni Firestore.
+    "app/services/ai_brain.py": "d35871e0f109d546d5ce69df6aeacfe2f3422c83be22ac7b04c7c6e2b92a8356",
     "app/core/prompts.py": "0f7b0e40595b0c4f4f2c856f4bb77e34de2f4d4a0ecb2d82e797a2791de1dfe5",
     "app/core/personality.json": "9b748a17bb2af218faa590e820661170e7e43aa0196612634bb52ae83c8f8dfe",
 }

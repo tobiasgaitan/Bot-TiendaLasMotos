@@ -28,6 +28,7 @@ from app.services.scoring_service import (
 from app.services.financial_service import SIMULATION_ENTITY
 from app.services import credit_term
 from app.services import paso1_gate
+from app.services import moto_identity
 from app.services.datacredito_extraction import (
     classify_datacredito_answer,
     is_datacredito_question,
@@ -88,6 +89,19 @@ _PASO1_CREDIT_EXCEPTION_MANDATE = (
     "antes de la simulación: el followup del mismo turno entrega la cuota y la "
     "autorización de datos. El cierre del PASO 1 es la pregunta canónica sobre "
     "la moto, nunca una pregunta de identidad."
+)
+
+# [BOT-BUILD-E2E-01-COHERENCIA-MOTO-001] Guarda fail-closed de identidad/precio.
+# Si la identidad o el precio de la moto mostrada no coincide con la base usada
+# para calcular la cuota, NO se emite información financiera: se pregunta.
+_QUOTE_IDENTITY_GUARD_MESSAGE = (
+    "Antes de cotizar necesito confirmar el modelo exacto de la moto y su "
+    "precio vigente. ¿Me confirmas cuál de las variantes quieres?"
+)
+_QUOTE_IDENTITY_GUARD_TOOL_ERROR = (
+    "[GUARDA IDENTIDAD/PRECIO] El modelo o el precio de la moto mostrada no "
+    "coinciden con la base de cálculo. PROHIBIDO cotizar, simular o mencionar "
+    "cuota/inicial en este turno. Pide al cliente confirmar la variante exacta."
 )
 
 
@@ -2148,6 +2162,18 @@ La FAQ no avanza el embudo. {one_shot}
                     forced_phase=turn_phase,
                 )
 
+            # [BOT-BUILD-E2E-01] Guarda fail-closed: si la identidad/precio no
+            # coincide, se devuelve la pregunta de confirmación sin reintentar
+            # ni degradar a una respuesta con precio/cuota.
+            if prospect_data and prospect_data.get("_quote_guard_blocked"):
+                logger.warning(
+                    "[QUOTE-GUARD] return_safe_clarification reason=%s moto=%r shown=%r",
+                    prospect_data.get("_quote_guard_blocked"),
+                    prospect_data.get("moto_interest"),
+                    prospect_data.get("_catalog_top_name"),
+                )
+                return _QUOTE_IDENTITY_GUARD_MESSAGE
+
             # --- PHASE-GATE FÍSICO (Bypass de Habeas Data) ---
             # AUDIT P1 (2.2): Interceptor de Respuesta.
             # Si el usuario NO ha aceptado Habeas Data, bloqueamos cualquier pregunta de crédito.
@@ -2694,6 +2720,8 @@ REGLAS ESTRICTAS DE USO:
         if prospect_data is not None:
             prospect_data.pop("_competitor_pivot_validated", None)
             prospect_data.pop("_competitor_pivot_context", None)
+            # [BOT-BUILD-E2E-01] Guarda de identidad/precio turn-scoped.
+            prospect_data.pop("_quote_guard_blocked", None)
         
         # 0. AUDIT PROBE (Garantizada al inicio de la inferencia)
         logger.info(f"🔍 [AUDIT PII] conversation_text: {texto}")
@@ -2778,6 +2806,16 @@ REGLAS ESTRICTAS DE USO:
                     )
                 )
             except Paso1CreditExceptionFollowupError as _force_exc:
+                if _force_exc.reason in ("identity_mismatch", "price_mismatch"):
+                    logger.warning(
+                        "[QUOTE-GUARD] blocked reason=%s moto=%r shown=%r",
+                        _force_exc.reason,
+                        str((prospect_data or {}).get("moto_interest") or ""),
+                        str((prospect_data or {}).get("_catalog_top_name") or ""),
+                    )
+                    if prospect_data is not None:
+                        prospect_data["_quote_guard_blocked"] = _force_exc.reason
+                    return _QUOTE_IDENTITY_GUARD_MESSAGE
                 logger.warning(
                     "[PASO1-CREDIT-FORCE-RESULT] outcome=%s moto=%r",
                     _force_exc.reason,
@@ -3642,6 +3680,10 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                         try:
                             # Safely extract text from components
                             ai_response = "".join([part.text for part in candidate.content.parts if part.text]).strip()
+                            # [BOT-BUILD-E2E-01] Si la guarda identidad/precio bloqueó
+                            # la cotización, nunca se devuelve texto financiero del LLM.
+                            if prospect_data and prospect_data.get("_quote_guard_blocked"):
+                                return _QUOTE_IDENTITY_GUARD_MESSAGE
                             if not ai_response:
                                 logger.error(f"🚨 [AI FALLBACK REASON]: Empty AI Text Response (Turn final) for {user_name}")
                                 if search_catalog_called and catalog_returned_results and matches:
@@ -4215,6 +4257,25 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         
                                         # Llamada estructurada certificada en v9.9.7
                                         matches = self._catalog_service.search_items(query)
+                                        # [BOT-BUILD-E2E-01] Una sola identidad canónica por
+                                        # turno: resolución determinista del TOP RESULT y
+                                        # reordenamiento para que todas las capas usen el mismo.
+                                        if matches:
+                                            _canonical_top = moto_identity.resolve_canonical_item(
+                                                self._catalog_service, query, matches=matches
+                                            )
+                                            if _canonical_top is not None:
+                                                _canon_norm = moto_identity.normalize_moto(
+                                                    _canonical_top.get("name")
+                                                )
+                                                matches = [_canonical_top] + [
+                                                    m
+                                                    for m in matches
+                                                    if m is not _canonical_top
+                                                    and moto_identity.normalize_moto(
+                                                        m.get("name")
+                                                    ) != _canon_norm
+                                                ]
                                         
                                         t_end = time.perf_counter()
                                         latency = t_end - t_start
@@ -4358,22 +4419,21 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         "cuando el usuario pida el valor exacto de las cuotas.]"
                                     )
                                 if prospect_data is not None and matches:
-                                    # [BOT-BUILD-EGRESS-CANON-015] Stash ephemeral TOP RESULT metadata for
-                                    # deterministic egress image injection and alignment guardrails.
+                                    # [BOT-BUILD-E2E-01] Identidad canónica única:
+                                    # nombre, imagen, precio y moto_interest salen del
+                                    # MISMO item y se actualizan juntos (incluido cambio
+                                    # de modelo dentro del mismo turno).
                                     top_item = matches[0]
-                                    prospect_data["_catalog_top_name"] = top_item.get("name", "")
-                                    prospect_data["_catalog_top_image"] = (
-                                        top_item.get("image_url") or top_item.get("imagen_url") or ""
-                                    )
+                                    self._stash_catalog_top_result(prospect_data, top_item)
                                     logger.info(
                                         f"💾 [EGRESS-CANON] Stashed _catalog_top_name='{prospect_data['_catalog_top_name']}' "
-                                        f"_catalog_top_image='{prospect_data['_catalog_top_image']}'"
+                                        f"_catalog_top_image='{prospect_data['_catalog_top_image']}' "
+                                        f"_catalog_top_price='{prospect_data['_catalog_top_price']}'"
                                     )
-                                    # [BOT-BUILD-REGRESSION-TRIAGE-COMPETENCIA-CUOTA-203]
-                                    # Competitor queries must pivot the prospect interest to the catalog alternative.
-                                    if is_competitor_query or not prospect_data.get("moto_interest"):
-                                        prospect_data["moto_interest"] = top_item["name"]
-                                        logger.info(f"💾 Updated prospect_data['moto_interest'] to '{top_item['name']}' in tool execution (competitor={is_competitor_query}).")
+                                    logger.info(
+                                        f"💾 [MOTO-CANON] Turn canonical moto_interest="
+                                        f"'{prospect_data['moto_interest']}' (competitor={is_competitor_query})"
+                                    )
                             
                             if not force_competitor_pivot:
                                 search_results += f"\n\n{funnel_instruction}"
@@ -4803,21 +4863,36 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                         inicial_sim: Optional[float] = None
                                         cuota_val = 0.0
 
+                                        _quote_guard_item = None
                                         if moto_name and self.motor_financiero:
+                                            # [BOT-BUILD-E2E-01] Guarda fail-closed:
+                                            # exact canonical item + identidad/precio
+                                            # mostrados deben coincidir antes de cotizar.
+                                            _quote_guard_item, _quote_guard_reason = (
+                                                self._resolve_quote_item(prospect_data)
+                                            )
+                                            if _quote_guard_item is None:
+                                                logger.warning(
+                                                    "[QUOTE-GUARD] blocked reason=%s moto=%r shown=%r",
+                                                    _quote_guard_reason,
+                                                    moto_name,
+                                                    str((prospect_data or {}).get("_catalog_top_name") or ""),
+                                                )
+                                                if prospect_data is not None:
+                                                    prospect_data["_quote_guard_blocked"] = _quote_guard_reason
+
+                                        if moto_name and self.motor_financiero and _quote_guard_item is not None:
                                             # We attempt a quick lookup to get the price
                                             m_price = 0
                                             moto_cc = 0.0
                                             category = "motos"
-                                            if self._catalog_service:
-                                                m_results = self._catalog_service.search_items(moto_name)
-                                                if m_results:
-                                                    first_match = m_results[0]
-                                                    m_price = self._parse_raw_price(
-                                                        first_match.get('raw_price'),
-                                                        first_match.get('price')
-                                                    )
-                                                    moto_cc = float(first_match.get("cc", 0.0) or 0.0)
-                                                    category = first_match.get("category", "motos") or "motos"
+                                            first_match = _quote_guard_item
+                                            m_price = self._parse_raw_price(
+                                                first_match.get('raw_price'),
+                                                first_match.get('price')
+                                            )
+                                            moto_cc = float(first_match.get("cc", 0.0) or 0.0)
+                                            category = first_match.get("category", "motos") or "motos"
 
                                             if m_price <= 0:
                                                 import traceback
@@ -4957,16 +5032,31 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                     moto_cc = 0.0
                                     category = "motos"
                                     moto_name = (prospect_data or {}).get("moto_interest", "")
-                                    if moto_name and self._catalog_service:
-                                        m_results = self._catalog_service.search_items(moto_name)
-                                        if m_results:
-                                            first_match = m_results[0]
-                                            m_price = self._parse_raw_price(
-                                                first_match.get('raw_price'),
-                                                first_match.get('price')
-                                            )
-                                            moto_cc = float(first_match.get("cc", 0.0) or 0.0)
-                                            category = first_match.get("category", "motos") or "motos"
+                                    _quote_guard_item, _quote_guard_reason = (
+                                        self._resolve_quote_item(prospect_data)
+                                    )
+                                    if _quote_guard_item is None:
+                                        logger.warning(
+                                            "[QUOTE-GUARD] blocked reason=%s moto=%r shown=%r",
+                                            _quote_guard_reason,
+                                            moto_name,
+                                            str((prospect_data or {}).get("_catalog_top_name") or ""),
+                                        )
+                                        if prospect_data is not None:
+                                            prospect_data["_quote_guard_blocked"] = _quote_guard_reason
+                                            prospect_data["_credit_tool_rejected_this_turn"] = True
+                                        response_parts.append(types.Part.from_function_response(
+                                            name=f_name,
+                                            response={"error": _QUOTE_IDENTITY_GUARD_TOOL_ERROR},
+                                        ))
+                                        continue
+                                    first_match = _quote_guard_item
+                                    m_price = self._parse_raw_price(
+                                        first_match.get('raw_price'),
+                                        first_match.get('price')
+                                    )
+                                    moto_cc = float(first_match.get("cc", 0.0) or 0.0)
+                                    category = first_match.get("category", "motos") or "motos"
 
                                     if m_price <= 0:
                                         logger.warning(f"⚠️ [Catalog Lock] No se pudo encontrar el precio real para la moto '{moto_name}'. Evitando simulación inventada.")
@@ -5041,13 +5131,28 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                                 moto_cc = 0.0
                                 category = "motos"
                                 moto_name = (prospect_data or {}).get("moto_interest", "")
-                                if moto_name and self._catalog_service:
-                                    m_results = self._catalog_service.search_items(moto_name)
-                                    if m_results:
-                                        first_match = m_results[0]
-                                        m_price = self._parse_raw_price(first_match.get('raw_price'), first_match.get('price'))
-                                        moto_cc = float(first_match.get("cc", 0.0) or 0.0)
-                                        category = first_match.get("category", "motos") or "motos"
+                                _quote_guard_item, _quote_guard_reason = (
+                                    self._resolve_quote_item(prospect_data)
+                                )
+                                if _quote_guard_item is None:
+                                    logger.warning(
+                                        "[QUOTE-GUARD] blocked reason=%s moto=%r shown=%r",
+                                        _quote_guard_reason,
+                                        moto_name,
+                                        str((prospect_data or {}).get("_catalog_top_name") or ""),
+                                    )
+                                    if prospect_data is not None:
+                                        prospect_data["_quote_guard_blocked"] = _quote_guard_reason
+                                        prospect_data["_credit_tool_rejected_this_turn"] = True
+                                    response_parts.append(types.Part.from_function_response(
+                                        name=f_name,
+                                        response={"error": _QUOTE_IDENTITY_GUARD_TOOL_ERROR},
+                                    ))
+                                    continue
+                                first_match = _quote_guard_item
+                                m_price = self._parse_raw_price(first_match.get('raw_price'), first_match.get('price'))
+                                moto_cc = float(first_match.get("cc", 0.0) or 0.0)
+                                category = first_match.get("category", "motos") or "motos"
 
                                 if m_price <= 0:
                                     logger.warning(f"⚠️ [Catalog Lock] No se pudo encontrar el precio real para la moto '{moto_name}'. Evitando simulación inventada.")
@@ -5251,6 +5356,8 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                         break
                 
                 logger.error(f"🚨 [AI FALLBACK REASON]: Tool loop exited without generating text in {turns} turns for {user_name}")
+                if prospect_data and prospect_data.get("_quote_guard_blocked"):
+                    return _QUOTE_IDENTITY_GUARD_MESSAGE
                 if search_catalog_called and catalog_returned_results and matches:
                     _top = matches[0]
                     if credit_exception or (prospect_data and prospect_data.get("_credit_tool_rejected_this_turn")):
@@ -5693,6 +5800,124 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
             return str(price)
         return str(item.get("precio") or "")
 
+    def _commit_canonical_moto(
+        self, prospect_data: Optional[Dict[str, Any]], name: str
+    ) -> None:
+        """[BOT-BUILD-E2E-01] Actualiza moto_interest a la decisión canónica del turno.
+
+        Reemplaza la regla histórica que solo escribía `moto_interest` si estaba
+        vacío. Un cambio de modelo en el mismo turno debe propagarse a CRM,
+        cotización y recibo, no quedar gobernado por un interés anterior.
+        """
+        if prospect_data is None or not str(name or "").strip():
+            return
+        prospect_data["moto_interest"] = str(name).strip()
+
+    def _stash_catalog_top_result(
+        self,
+        prospect_data: Optional[Dict[str, Any]],
+        item: Dict[str, Any],
+    ) -> None:
+        """Guarda la identidad canónica completa (nombre/imagen/precio) del Top Result.
+
+        Todos los campos provienen del MISMO item y se actualiza también
+        `moto_interest`; así caption, CRM y cotización no pueden divergir.
+        """
+        if prospect_data is None or not isinstance(item, dict):
+            return
+        name = str(item.get("name") or "").strip()
+        image = str(item.get("image_url") or item.get("imagen_url") or "").strip()
+        price = self._canonical_top_price(item) or ""
+        if not name:
+            return
+        prospect_data["_catalog_top_name"] = name
+        prospect_data["_catalog_top_image"] = image
+        prospect_data["_catalog_top_price"] = price
+        self._commit_canonical_moto(prospect_data, name)
+
+    def _quote_identity_conflict(
+        self,
+        prospect_data: Optional[Dict[str, Any]],
+        canonical_item: Dict[str, Any],
+        catalog: Any = None,
+    ) -> str:
+        """Devuelve motivo de conflicto si lo mostrado no coincide con lo cotizado."""
+        data = prospect_data or {}
+        effective_catalog = catalog if catalog is not None else self._catalog_service
+        canonical_name = str(canonical_item.get("name") or "").strip()
+        shown_name = str(data.get("_catalog_top_name") or "").strip()
+        if shown_name and canonical_name:
+            if moto_identity.normalize_moto(shown_name) != moto_identity.normalize_moto(
+                canonical_name
+            ):
+                # Solo bloquea si lo mostrado resuelve a una ficha canónica real.
+                # Un stash legado/centinela irresoluble no debe romper flujos previos.
+                shown_item = (
+                    moto_identity.resolve_exact_item(effective_catalog, shown_name)
+                    if effective_catalog is not None
+                    else None
+                )
+                if shown_item is not None:
+                    return "identity_mismatch"
+
+        shown_price = str(data.get("_catalog_top_price") or "").strip()
+        if shown_price:
+            shown_amount = moto_identity.price_amount(shown_price)
+            expected_amount = moto_identity.price_amount(
+                self._canonical_top_price(canonical_item)
+            )
+            if expected_amount is None:
+                raw_amount = self._parse_raw_price(
+                    canonical_item.get("raw_price"), canonical_item.get("price")
+                )
+                try:
+                    expected_amount = int(round(float(raw_amount)))
+                except (TypeError, ValueError):
+                    expected_amount = None
+            if (
+                shown_amount is not None
+                and expected_amount is not None
+                and shown_amount != expected_amount
+            ):
+                return "price_mismatch"
+        return ""
+
+    def _resolve_quote_item(
+        self, prospect_data: Optional[Dict[str, Any]]
+    ) -> Tuple[Optional[Dict[str, Any]], str]:
+        """Resuelve la ficha EXACTA a cotizar y valida identidad/precio mostrados.
+
+        Fail-closed: None + reason si no hay catálogo, la moto no es canónica o
+        lo mostrado difiere de la base de cálculo.
+        """
+        data = prospect_data or {}
+        moto_name = str(data.get("moto_interest") or "").strip()
+        if not moto_name:
+            return None, "moto_unavailable"
+        catalog = self._catalog_service
+        if catalog is None:
+            return None, "catalog_unavailable"
+        # Nombre exacto: su propia ficha. Consulta ambigua/no canónica (p. ej.
+        # "Raider 125"): resolución determinista del catálogo, la misma que usa
+        # la búsqueda; si resuelve, se fija como identidad canónica del turno.
+        item = moto_identity.resolve_exact_item(catalog, moto_name)
+        if item is None:
+            item = moto_identity.resolve_canonical_item(catalog, moto_name)
+        if item is None:
+            return None, "moto_not_canonical"
+        conflict = self._quote_identity_conflict(data, item, catalog)
+        if conflict:
+            return None, conflict
+        canonical_name = str(item.get("name") or "").strip()
+        if (
+            canonical_name
+            and moto_identity.normalize_moto(canonical_name)
+            != moto_identity.normalize_moto(moto_name)
+            and isinstance(prospect_data, dict)
+        ):
+            self._commit_canonical_moto(prospect_data, canonical_name)
+        return item, ""
+
     def _build_paso1_credit_exception_followup(
         self,
         prospect_data: Optional[Dict[str, Any]],
@@ -5728,17 +5953,43 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
                     moto_name,
                 )
                 matches = []
-            target = paso1_gate.normalize_moto(moto_name)
-            for item in matches:
-                if isinstance(item, dict) and paso1_gate.normalize_moto(
-                    item.get("name", "")
-                ) == target:
-                    match = item
-                    break
+            # [BOT-BUILD-E2E-01] Exact-match canónico primero; nunca cotizar
+            # una variante distinta por fuzzy/orden de resultados.
+            match = moto_identity.resolve_exact_item(
+                self._catalog_service, moto_name, matches=matches
+            )
+            if match is None:
+                # Consulta ambigua (p. ej. "Raider 125"): misma resolución
+                # determinista que usa search_catalog, aplicada a TODO el payload.
+                match = moto_identity.resolve_canonical_item(
+                    self._catalog_service, moto_name, matches=matches
+                )
+            if match is None:
+                target = paso1_gate.normalize_moto(moto_name)
+                for item in matches:
+                    if isinstance(item, dict) and paso1_gate.normalize_moto(
+                        item.get("name", "")
+                    ) == target:
+                        match = item
+                        break
             if match is None and len(matches) == 1 and isinstance(matches[0], dict):
                 match = matches[0]
         if match is None:
             raise Paso1CreditExceptionFollowupError("moto_unavailable")
+
+        # [BOT-BUILD-E2E-01] Guarda fail-closed: si la identidad/precio mostrados
+        # no coinciden con la ficha canónica usada para calcular, no se cotiza.
+        _conflict = self._quote_identity_conflict(
+            data, match, self._catalog_service
+        )
+        if _conflict:
+            logger.warning(
+                "[QUOTE-GUARD] blocked reason=%s moto=%r shown=%r",
+                _conflict,
+                moto_name,
+                str(data.get("_catalog_top_name") or ""),
+            )
+            raise Paso1CreditExceptionFollowupError(_conflict)
 
         m_price = self._parse_raw_price(
             match.get("raw_price"), match.get("price")
@@ -5844,9 +6095,15 @@ Utiliza la <instruccion_de_cierre> para orientar tu respuesta final de forma nat
 
         if top_name and self._catalog_service and (not top_image or not top_price):
             try:
-                matches = self._catalog_service.search_items(top_name)
-                if matches:
-                    item = matches[0]
+                item = moto_identity.resolve_exact_item(
+                    self._catalog_service, top_name
+                )
+                if item is None:
+                    matches = self._catalog_service.search_items(top_name)
+                    item = moto_identity.resolve_canonical_item(
+                        self._catalog_service, top_name, matches=matches
+                    )
+                if item:
                     top_name = str(item.get("name") or top_name)
                     top_image = top_image or str(
                         item.get("image_url") or item.get("imagen_url") or ""
