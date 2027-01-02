@@ -1,0 +1,16 @@
+{
+  "ticket": "BOT-PLAN-HARDENING-EGRESS-FUNNEL-001 / FIX-E",
+  "timestamp_utc": "2027-01-02T01:30:11.937184+00:00",
+  "target": "configuracion/juan_pablo_personality.system_instruction",
+  "check_only": false,
+  "drift_detected_pre": true,
+  "write_executed": true,
+  "local_sha256": "72a78a501246d092e5c38fdd0761f8a3df9b1f63481a06302dda3fc1698b1bc4",
+  "remote_sha256_post": "72a78a501246d092e5c38fdd0761f8a3df9b1f63481a06302dda3fc1698b1bc4",
+  "assertions": {
+    "parity_byte_exact": true,
+    "crediorbe_eradicated_remote": true,
+    "brilla_and_habeas_literal_present_remote": true
+  },
+  "all_assertions_passed": true
+}

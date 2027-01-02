@@ -1,0 +1,26 @@
+{
+  "revision": "bot-tiendalasmotos-beta-00592-4dv",
+  "window_start_utc": "2027-01-02T01:39:35Z",
+  "window_end_utc": "2027-01-02T02:11:18Z",
+  "log_entries": 299,
+  "http_requests": 96,
+  "http_methods": {
+    "GET": 96
+  },
+  "http_statuses": {
+    "200": 96
+  },
+  "http_paths": {
+    "/health": 96
+  },
+  "user_agents": {
+    "GoogleStackdriverMonitoring-UptimeChecks(https://cloud.google.com/monitoring)": 95,
+    "curl/8.7.1": 1
+  },
+  "severity_counts": {
+    "None": 202,
+    "INFO": 97
+  },
+  "error_count": 0,
+  "warning_count": 0
+}

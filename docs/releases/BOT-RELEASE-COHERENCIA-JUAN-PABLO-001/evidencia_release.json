@@ -1,0 +1,196 @@
+{
+  "ticket": "BOT-RELEASE-COHERENCIA-JUAN-PABLO-001",
+  "generated_at_utc": "2027-01-02T01:40:57.776455+00:00",
+  "base_commit": "586d4013cb36e90847d20295780f1ce60df273e9",
+  "release_commit": "70b1c48ad68fbb7003f7f71066c093876cdc65ca",
+  "workflow": {
+    "name": "Deploy Beta to Cloud Run",
+    "run_id": 53228768909,
+    "url": "https://github.com/tobiasgaitan/Bot-TiendaLasMotos/actions/runs/53228768909",
+    "head_sha": "70b1c48ad68fbb7003f7f71066c093876cdc65ca",
+    "attempt_1": {
+      "conclusion": "success",
+      "revision": "bot-tiendalasmotos-beta-00591-62z"
+    },
+    "attempt_2": {
+      "conclusion": "success",
+      "reason": "revision nueva posterior al sync para cargar prompt nuevo en instancias nuevas",
+      "revision": "bot-tiendalasmotos-beta-00592-4dv"
+    }
+  },
+  "prompt": {
+    "local_len": 12799,
+    "local_sha256": "72a78a501246d092e5c38fdd0761f8a3df9b1f63481a06302dda3fc1698b1bc4",
+    "remote_pre_len": 11539,
+    "remote_pre_sha256": "dc66f8576b98871ef99821027eb709ce6de4146da65cec2ba23e767e4a2be84c",
+    "remote_pre_update_time_utc": "2026-12-03T05:38:21.980038+00:00",
+    "remote_post_len": 12799,
+    "remote_post_sha256": "72a78a501246d092e5c38fdd0761f8a3df9b1f63481a06302dda3fc1698b1bc4",
+    "remote_post_update_time_utc": "2027-01-02T01:30:11.717513+00:00",
+    "backup_path": "/private/var/folders/wv/332j5kzn75d7kjnsj6l_3hhc0000gn/T/opencode/release_coherencia_001/backup_system_instruction_20270101.json",
+    "backup_verified_restorable": true,
+    "sync_evidence_file": "scripts/evidence/fix_e_prompt_sync_20270102T013011Z.json",
+    "sync_assertions": {
+      "parity_byte_exact": true,
+      "crediorbe_eradicated_remote": true,
+      "brilla_and_habeas_literal_present_remote": true
+    },
+    "firestore_fields_after": [
+      "system_instruction",
+      "synced_at",
+      "synced_by"
+    ],
+    "synced_at_unchanged": "2026-08-20T18:30:19.577662Z",
+    "synced_by_unchanged": "patch_prompt_ficha_tecnica_086"
+  },
+  "revisions": {
+    "previous": {
+      "name": "bot-tiendalasmotos-beta-00590-rmd",
+      "ready": true,
+      "image_digest": "sha256:f217368cd8d172a539bf478006bb03911891111474415490cce4825668c3245e"
+    },
+    "intermediate_no_longer_serving": {
+      "name": "bot-tiendalasmotos-beta-00591-62z",
+      "image_digest": "sha256:d9551c773372bef9bea8c0c4b57ff468f15cec38c17da0d51412968c4d7b77e5"
+    },
+    "final": {
+      "name": "bot-tiendalasmotos-beta-00592-4dv",
+      "ready": true,
+      "traffic_percent": 100,
+      "image_digest": "sha256:a68944166d9247cc02065ff10b7077e711472f075b6a9047c21879b49a9e74e8",
+      "config_loaded_at_utc": "2027-01-02T01:39:35.873238Z"
+    }
+  },
+  "tests": {
+    "pre_sync_suite": "2014 passed, 1 failed (parity guard expected drift), 2 subtests passed",
+    "post_sync_suite": "2015 passed, 0 failed, 2 subtests passed",
+    "targeted_smoke_pytest": "65 passed (test_bot_build_coherencia_juan_pablo_001.py 32 + test_bot_aud_coherencia_juan_pablo_001.py 7 + test_egress_guard_service.py)",
+    "smoke_script": "10/10 PASS",
+    "smoke_script_log": "/private/var/folders/wv/332j5kzn75d7kjnsj6l_3hhc0000gn/T/opencode/release_coherencia_001/smoke_final.log"
+  },
+  "deployment_beta_url": "https://bot-tiendalasmotos-beta-mbdlq5hwgq-uc.a.run.app",
+  "health": {
+    "status": "healthy",
+    "service": "AUTECO Las Motos Backend",
+    "version": "6.0.0",
+    "memory_service_ready": true
+  },
+  "rollback_ready": {
+    "backup_prompt_sha256": "dc66f8576b98871ef99821027eb709ce6de4146da65cec2ba23e767e4a2be84c",
+    "backup_length": 11539,
+    "previous_revision": "bot-tiendalasmotos-beta-00590-rmd",
+    "previous_revision_ready": true
+  },
+  "not_touched": [
+    "main",
+    "produccion",
+    "flags proveedor/qwen/hybrid",
+    "datos de prospectos",
+    "reglas Firestore",
+    "LOW N-4/N-5/N-6"
+  ],
+  "window_notes": {
+    "attempt_1_revision": "bot-tiendalasmotos-beta-00591-62z",
+    "attempt_1_loaded_config_at_utc": "2027-01-02T01:30:05.103894Z",
+    "firestore_sync_at_utc": "2027-01-02T01:30:11.717513Z",
+    "note": "00591 cargó config antes del sync y la mantuvo en caché; se rerun del workflow para crear 00592 posterior al sync. 00592 cargó config 01:39:35Z y sirve 100%. 00591 quedó sin tráfico.",
+    "final_state_consistent": true
+  },
+  "durable_package": {
+    "path": "docs/releases/BOT-RELEASE-COHERENCIA-JUAN-PABLO-001/",
+    "sha256_manifest": "docs/releases/BOT-RELEASE-COHERENCIA-JUAN-PABLO-001/SHA256SUMS",
+    "closure_record": ".planning/releases/BOT-RELEASE-COHERENCIA-JUAN-PABLO-001-CLOSURE.md",
+    "persisted_at_utc": "2027-01-02T02:11:56.241309+00:00"
+  },
+  "push_exception": {
+    "used_no_verify": true,
+    "commit": "70b1c48ad68fbb7003f7f71066c093876cdc65ca",
+    "branch": "beta",
+    "why": "pre-push hook runs same pytest suite and failed only on expected parity drift before Firestore sync (2014 passed, 1 failed expected); remote workflow QA passed",
+    "authorization": "explicit release authorization from Tobias for push to beta of 70b1c48 if needed to trigger deploy-beta.yml",
+    "status": "excepción explícita documentada; no práctica normal"
+  },
+  "alignment_window_00591": {
+    "window_start_utc": "2027-01-02T01:30:05Z",
+    "window_end_utc": "2027-01-02T01:39:35Z",
+    "revision": "bot-tiendalasmotos-beta-00591-62z",
+    "config_loaded_at_utc": "2027-01-02T01:30:05.103894Z",
+    "firestore_synced_at_utc": "2027-01-02T01:30:11.713+00:00",
+    "logs_reviewed": "Cloud Logging Cloud Run request + app logs for revision 00591-62z",
+    "log_entries": 161,
+    "http_requests": 33,
+    "http_methods": {
+      "GET": 33
+    },
+    "http_statuses": {
+      "200": 31,
+      "404": 2
+    },
+    "http_paths": {
+      "/health": 29,
+      "/favicon.ico": 2,
+      "/": 2
+    },
+    "post_webhooks": 0,
+    "business_messages_or_router_logs": 0,
+    "user_agents": {
+      "GoogleStackdriverMonitoring-UptimeChecks": 28,
+      "curl/8.7.1": 1,
+      "Chrome browser root/favicon": 4
+    },
+    "summary_file": "logs_00591_window_summary.json",
+    "finding": "NO_HUBO_TRAFICO_DE_NEGOCIO; solo health/uptime checks y GET root/favicon; cero POST/webhook; no respuestas incorrectas a usuarios"
+  },
+  "observation_phase": {
+    "revision": "bot-tiendalasmotos-beta-00592-4dv",
+    "window_start_utc": "2027-01-02T01:39:35Z",
+    "window_end_utc": "2027-01-02T02:11:18Z",
+    "duration_minutes": 31.7,
+    "health_at_end": {
+      "status": "healthy",
+      "service": "AUTECO Las Motos Backend",
+      "version": "6.0.0",
+      "catalog_ready": true,
+      "genai_client_ready": true,
+      "memory_service_ready": true,
+      "readiness_phase": "ready"
+    },
+    "log_entries": 299,
+    "http_requests": 96,
+    "http_methods": {
+      "GET": 96
+    },
+    "http_statuses": {
+      "200": 96
+    },
+    "http_paths": {
+      "/health": 96
+    },
+    "error_count": 0,
+    "warning_count": 0,
+    "post_webhooks": 0,
+    "business_messages": 0,
+    "parity_check_after_observation": "parity_byte_exact=true, crediorbe_eradicated_remote=true, brilla_and_habeas_literal_present_remote=true, no drift",
+    "summary_file": "logs_00592_observation_summary.json",
+    "observation_scope": "real beta logs/health; no real WhatsApp traffic arrived in window"
+  },
+  "rollback_status": {
+    "state": "preparado y comprobado (NO ejecutado; sin drill de restauración)",
+    "backup_verified_len": 11539,
+    "backup_verified_sha256": "dc66f8576b98871ef99821027eb709ce6de4146da65cec2ba23e767e4a2be84c",
+    "previous_revision": "bot-tiendalasmotos-beta-00590-rmd",
+    "previous_revision_ready": true,
+    "note": "no es rollback verificado en ejecución; requiere drill para llamarse así"
+  },
+  "anexo_cierre": {
+    "created_doc_only": true,
+    "no_code_changes": true,
+    "pending": "F5.5/main/producción requieren orden explícita separada",
+    "low_backlog_untouched": [
+      "N-4a",
+      "N-4b",
+      "N-5",
+      "N-6"
+    ]
+  }
+}

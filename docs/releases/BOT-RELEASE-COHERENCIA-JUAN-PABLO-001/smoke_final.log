@@ -1,0 +1,28 @@
+============================================================
+🔧 CONFIGURATION LOADED
+============================================================
+GCP Project ID: tiendalasmotos
+Secret Name: FIREBASE_CREDENTIALS
+Storage Bucket: tiendalasmotos-documents
+Webhook Verify Token: ✅ SET
+WhatsApp Token: ✅ FOUND
+Phone Number ID: ✅ FOUND
+WhatsApp App Secret: ✅ SET
+WhatsApp API Version: v21.0
+Port: 8080
+Admin API Key: ✅ SECURE
+Cloud Tasks Queue: ⚠️ NOT SET (Using local fallback)
+Task Processor URL: ⚠️ NOT SET (Using local fallback)
+============================================================
+
+PASS prompt_len_12799_sha
+PASS brand_auteco_visible
+PASS habeas_unique_literal
+PASS legal_deterministic_intact
+PASS llm_imitation_truncated_4_350
+PASS gas_absent_or_conflict_asks_not_r4
+PASS phase3_7_of_8_asks_plan
+PASS r1_r3_instructions_and_copy_terminal
+PASS r4_copy_terminal_and_precedence
+PASS advantage_requires_verified_source
+SMOKE_RESULT passed=10/10 failed=[]

@@ -1,0 +1,4 @@
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+1 failed, 2014 passed, 1 warning, 2 subtests passed in 116.79s (0:01:56)

@@ -1,0 +1,31 @@
+{
+  "revision": "bot-tiendalasmotos-beta-00591-62z",
+  "window_start_utc": "2027-01-02T01:30:05Z",
+  "window_end_utc": "2027-01-02T01:39:35Z",
+  "log_entries": 161,
+  "http_requests": 33,
+  "http_methods": {
+    "GET": 33
+  },
+  "http_statuses": {
+    "200": 31,
+    "404": 2
+  },
+  "http_paths": {
+    "/health": 29,
+    "/favicon.ico": 2,
+    "/": 2
+  },
+  "user_agents": {
+    "GoogleStackdriverMonitoring-UptimeChecks(https://cloud.google.com/monitoring)": 28,
+    "curl/8.7.1": 1,
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36": 4
+  },
+  "severity_counts": {
+    "None": 127,
+    "INFO": 32,
+    "WARNING": 2
+  },
+  "error_count": 0,
+  "warning_count": 2
+}
